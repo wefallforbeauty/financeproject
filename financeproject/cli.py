@@ -2721,6 +2721,69 @@ def _risk_free(text: str | None) -> float | None:
     return None if text is None else float(_percent(text, "--risk-free") * 100)
 
 
+UnitOption = Annotated[
+    str,
+    typer.Option(
+        "--unit",
+        help="What returns are measured in: try (default), usd, gold (grams) or real (real TRY). Cash stays lira cash, valued in it",
+    ),
+]
+MaxWeightOption = Annotated[
+    Optional[str],
+    typer.Option("--max-weight", help="The most any holding may be in least risk, the best ratio and the frontier, % (default: no cap)"),
+]
+ExpectedOption = Annotated[
+    str,
+    typer.Option("--expected-returns", help="How the means are estimated for the best ratio: sample (default), bayes-stein or black-litterman"),
+]
+AlsoOption = Annotated[
+    Optional[list[str]],
+    typer.Option("--also", help="A commodity you do not hold, weighed all the same (repeatable), for example TEFAS.AFT"),
+]
+MoreOption = Annotated[bool, typer.Option("--more", help="Show more: the share of each portfolio's risk, equal risk contribution, robust tests")]
+
+
+def _more_options(unit: str, max_weight: str | None, expected: str, also: list[str] | None) -> dict:
+    """The options of the more parts, as the portfolio reports take them."""
+    from financeproject.core import portfolio as pf
+    from financeproject.reports.investments import GOLD_UNIT, REAL
+
+    units = {"try": "TRY", "tl": "TRY", "real": REAL, "real try": REAL, "usd": "USD", "dollar": "USD", "gold": GOLD_UNIT, "gold (g)": GOLD_UNIT}
+    ways = {"sample": pf.SAMPLE_MEANS, "bayes-stein": pf.BAYES_STEIN, "black-litterman": pf.BLACK_LITTERMAN}
+    if unit.strip().lower() not in units:
+        raise FinanceError("--unit is one of: try, usd, gold, real.")
+    way = ways.get(expected.strip().lower().replace("_", "-"))
+    if way is None:
+        raise FinanceError(f"--expected-returns is one of: {', '.join(ways)}.")
+    cap = None if max_weight is None else float(_percent(max_weight, "--max-weight"))
+    return {"unit": units[unit.strip().lower()], "cap": cap, "returns": way, "also": tuple(also or ())}
+
+
+def _option_lines(report) -> None:
+    """What the more options did, in a line each (nothing when none was used)."""
+    from financeproject.core import portfolio as pf
+    from financeproject.reports.portfolio import MEANS_LABELS, TRY_UNIT
+
+    sample = report.sample
+    if sample.unit != TRY_UNIT:
+        console.print(
+            f"[dim]Measured in {escape(sample.unit)}; cash is lira cash at the policy rate, valued in it, so it moves with the exchange "
+            "rate (or prices) too.[/]"
+        )
+        if sample.cpi_extrapolated:
+            console.print("[dim]The period ends after the last CPI month: prices are held constant since.[/]")
+    if sample.candidates:
+        console.print(f"[dim]Not held, weighed all the same: {', '.join(escape(c) for c in sample.candidates)}[/]")
+    if report.cap is not None:
+        console.print(
+            f"[dim]At most {_pct(report.cap, 0)} in any holding in least risk and the best ratio; hierarchical risk parity and "
+            "equal risk contribution follow their own rules.[/]"
+        )
+    if report.returns != pf.SAMPLE_MEANS:
+        extra = f", shrunk {_pct(getattr(report, 'returns_shrink', None), 0)} towards one value" if getattr(report, "returns_shrink", None) is not None else ""
+        console.print(f"[dim]The best ratio is chosen from means estimated as: {MEANS_LABELS[report.returns]}{extra}.[/]")
+
+
 @app.command()
 @guarded
 def frontier(
@@ -2732,9 +2795,17 @@ def frontier(
     risk_free: RiskFreeOption = None,
     covariance: CovarianceOption = "shrunk",
     draws: Annotated[int, typer.Option(help="Resampled histories behind the ranges of the weights (0: none)")] = 200,
+    unit: UnitOption = "try",
+    max_weight: MaxWeightOption = None,
+    expected_returns: ExpectedOption = "sample",
+    also: AlsoOption = None,
+    more: MoreOption = False,
 ) -> None:
     """Portfolios of the holdings: yours, equal weights, least risk, best return for its risk and hierarchical
-    risk parity, with the efficient frontier and how much the weights depend on the sample. Not advice."""
+    risk parity, with the efficient frontier and how much the weights depend on the sample. Not advice.
+
+    More: --unit, --max-weight, --expected-returns and --also change what is weighed and how; --more adds the
+    share of each portfolio's risk that every holding brings and the equal risk contribution portfolio."""
     from financeproject.reports.portfolio import LABELS, frontier_report
 
     if not 0 <= draws <= 2000:
@@ -2743,14 +2814,23 @@ def frontier(
         report = frontier_report(
             s, start=parse_date(start) if start else None, end=parse_date(end) if end else None, paths=account,
             frequency=frequency, risk_free=_risk_free(risk_free), method=covariance, draws=draws,
+            **_more_options(unit, max_weight, expected_returns, also),
         )
     sample = report.sample
     _sample_lines(sample, "Portfolios of the holdings")
-    t = table("Holding", "Value TRY>", "Share now>", "A year, in the window>", "Above cash a year>", "90 % range>", "Volatility>", "Ratio>")
+    _option_lines(report)
+    from financeproject.core import portfolio as pf
+
+    estimated = report.returns != pf.SAMPLE_MEANS
+    t = table(
+        "Holding", "Value TRY>", "Share now>", "A year, in the window>", "Above cash a year>", "90 % range>",
+        *(["Expected above cash>"] if estimated else []), "Volatility>", "Ratio>",
+    )
     for a in report.assets:
         t.add_row(
-            escape(a.code), money(a.value, 0), _pct(a.weight, 1), _pct(a.grew, 1), _pct(a.excess, 1),
-            f"{_pct(a.low, 0)} … {_pct(a.high, 0)}", _pct(a.volatility, 1), "—" if a.sharpe is None else f"{a.sharpe:.2f}",
+            escape(a.code) + (" (not held)" if a.candidate else ""), money(a.value, 0), _pct(a.weight, 1), _pct(a.grew, 1),
+            _pct(a.excess, 1), f"{_pct(a.low, 0)} … {_pct(a.high, 0)}", *([_pct(a.expected, 1)] if estimated else []),
+            _pct(a.volatility, 1), "—" if a.sharpe is None else f"{a.sharpe:.2f}",
         )
     console.print(t)
     console.print(f"[dim]Cash returned {_pct(report.cash_grew, 1)} a year in the window.[/]")
@@ -2774,6 +2854,28 @@ def frontier(
         "Efficient frontier (volatility → above cash a year): "
         + ", ".join(f"{_pct(v, 1)} → {_pct(x, 1)}" for v, x in [*shown[:6], report.frontier[-1]])
     )
+    if more:
+        console.print("\n[bold]More[/]")
+        erc = report.erc
+        t = table("Portfolio", *(f"{escape(c)}>" for c in sample.codes), "Above cash a year>", "Volatility>", "Ratio>")
+        t.add_row(
+            LABELS[erc.key], *(_pct(w, 0) for w in erc.weights), _pct(erc.excess, 1), _pct(erc.volatility, 1),
+            "—" if erc.sharpe is None else f"{erc.sharpe:.2f}",
+        )
+        if erc.low is not None:
+            t.add_row("  its range", *(f"{_pct(lo, 0)} … {_pct(hi, 0)}" for lo, hi in zip(erc.low, erc.high)), "", "", "")
+        console.print(t)
+        t = table("Share of the portfolio's risk from", *(f"{escape(c)}>" for c in sample.codes))
+        for key, shares in report.contributions.items():
+            t.add_row(LABELS[key], *(_pct(x, 0) for x in shares))
+        console.print(t)
+        for key, widest in report.over_cap:
+            console.print(f"[dim]{LABELS[key]} has {_pct(widest, 0)} in one holding: the cap does not apply to it.[/]")
+        console.print(
+            "[dim]A share is the holding's weight times how much the variance moves when it grows, over the variance: a share above "
+            "the weight says the holding moves with the rest; a negative one, that it offsets them. Equal risk contribution gives every "
+            "holding the same share.[/]"
+        )
     how = f"with the correlations shrunk towards their average by {_pct(report.shrinkage, 0)} (Ledoit-Wolf)" if report.shrinkage is not None else "of the sample"
     console.print(
         f"[dim]Returns are measured above cash; the ratio is return above cash over volatility (Sharpe). Covariance {how}. "
@@ -2795,16 +2897,29 @@ def backtest(
     covariance: CovarianceOption = "shrunk",
     window: Annotated[Optional[int], typer.Option(help="Periods behind each choice (default: 52 weeks, 250 days or 36 months; at most half the history)")] = None,
     step: Annotated[Optional[int], typer.Option(help="Periods between rebalancings (default: about a month)")] = None,
+    unit: UnitOption = "try",
+    max_weight: MaxWeightOption = None,
+    expected_returns: ExpectedOption = "sample",
+    also: AlsoOption = None,
+    cost: Annotated[Optional[str], typer.Option("--cost", help="Costs of trading: % of every amount bought or sold at a rebalancing (default: none)")] = None,
+    more: MoreOption = False,
 ) -> None:
-    """Out of sample: each portfolio chosen from the past only, held, chosen again; how it did against equal weights."""
+    """Out of sample: each portfolio chosen from the past only, held, chosen again; how it did against equal weights.
+
+    More: --unit, --max-weight, --expected-returns, --also and --cost change what is weighed and how; --more adds the
+    equal risk contribution portfolio and the test of the Sharpe ratios that allows for autocorrelation and heavy tails."""
     from financeproject.reports.portfolio import LABELS, walk_report
 
     with ledger(ctx) as s:
         report = walk_report(
             s, start=parse_date(start) if start else None, end=parse_date(end) if end else None, paths=account,
             frequency=frequency, risk_free=_risk_free(risk_free), method=covariance, window=window, step=step,
+            cost=0.0 if cost is None else float(_percent(cost, "--cost")), **_more_options(unit, max_weight, expected_returns, also),
         )
     _sample_lines(report.sample, "Out of sample")
+    _option_lines(report)
+    if report.cost:
+        console.print(f"[dim]Costs: {_pct(report.cost, 2)} of every amount bought or sold at a rebalancing, taken off the returns below.[/]")
     console.print(
         f"Chosen from the {report.window} periods before, held for {report.step}, from {report.days[0]} to "
         f"{report.days[-1]} ({report.tested} periods). Cash returned {_pct(report.cash_grew, 1)} a year."
@@ -2820,6 +2935,30 @@ def backtest(
     fallbacks = next((line.fallbacks for line in report.lines if line.key == "max_sharpe"), 0)
     if fallbacks:
         console.print(f"[dim]Best return for its risk: at {fallbacks} of the rebalancings nothing had beaten cash, and least risk was held instead.[/]")
+    if more:
+        console.print("\n[bold]More[/]")
+        t = table("Portfolio", "A year>", "Above cash>", "Volatility>", "Ratio>", "Largest fall>", "Traded each time>", "Against 1/N>", "p>")
+        for line in report.extra:
+            t.add_row(
+                LABELS[line.key], _pct(line.grew, 1), _pct(line.excess, 1), _pct(line.volatility, 1),
+                "—" if line.sharpe is None else f"{line.sharpe:.2f}", _pct(line.drawdown, 1), _pct(line.turnover, 1),
+                _pct(line.ahead[-1], 1), "—" if line.p_value is None else f"{line.p_value:.2f}",
+            )
+        console.print(t)
+        t = table("Same Sharpe ratio as 1/N?", "p (Jobson-Korkie)>", "p (robust)>", *(["Costs a year>"] if report.cost else []))
+        for line in (*report.lines, *report.extra):
+            if line.key == "equal":
+                continue
+            t.add_row(
+                LABELS[line.key], "—" if line.p_value is None else f"{line.p_value:.2f}",
+                "—" if line.robust_p is None else f"{line.robust_p:.2f}", *([_pct(line.fees, 2)] if report.cost else []),
+            )
+        console.print(t)
+        console.print(
+            "[dim]Robust p: the same question as p, answered by the test of Ledoit and Wolf (2008), which allows for returns that "
+            "follow one another and for heavy tails (blocks of consecutive periods drawn again 1,000 times). Where the two differ, "
+            "trust the robust one.[/]"
+        )
     console.print(
         "[dim]Against 1/N: its growth over that of equal weights. p: the chance of a difference in the ratios at "
         "least this large if the two were equally good (Jobson-Korkie, Memmel); under 0.05 is rare in a history this "
