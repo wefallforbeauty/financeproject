@@ -15,8 +15,8 @@ counts as cash and is left out: its ratio of return to risk would divide by
 almost nothing.
 
 **The more parts** (05b) are options and extra results, shown under "more" in the interface: the same
-reports measured in dollars, grams of gold or real lira (cash stays lira cash, valued in that unit); holdings the
-ledger knows but the accounts do not hold, looked at as candidates; a cap on every holding; other estimates of
+reports measured in dollars, grams of gold or real lira (cash is then that unit itself, earning nothing unless a
+rate is given); holdings the ledger knows but the accounts do not hold, looked at as candidates; a cap on every holding; other estimates of
 the means for the best ratio (Bayes–Stein, Black–Litterman); the equal risk contribution portfolio and the share
 of each portfolio's risk that every holding brings; trading costs and a test of the Sharpe ratios that allows
 for autocorrelation and heavy tails, out of sample.
@@ -86,6 +86,8 @@ LABELS = {
 }
 """How the reports name the portfolios."""
 TRY_UNIT = "TRY"
+UNIT_CASH = "unit"
+"""The source of the cash rate when the unit is not lira: the unit itself, which earns nothing."""
 MEANS_LABELS = {
     pf.SAMPLE_MEANS: "The window's own means",
     pf.BAYES_STEIN: "Shrunk towards a common value (Bayes-Stein)",
@@ -111,10 +113,11 @@ class Sample:
     frequency: str
     accounts: tuple[str, ...]
     rate_source: str
+    """``given`` (by hand), ``unit`` (the unit itself, in dollars, gold or real lira), ``bundled`` or the policy rate."""
     cash_now: float
     """What cash earns a year at the rate of the last day (compounded)."""
     rate_from: date | None
-    """The day the rate in force took effect (``None`` for a rate given)."""
+    """The day the rate in force took effect (``None`` for a rate given and for cash in another unit)."""
     cash_like: tuple[str, ...] = ()
     unpriced: tuple[str, ...] = ()
     sparse: tuple[str, ...] = ()
@@ -123,7 +126,7 @@ class Sample:
     """The asset whose prices start last."""
     jumps: tuple[tuple[str, date, float], ...] = ()
     unit: str = TRY_UNIT
-    """What the returns are measured in (cash is lira cash, valued in it)."""
+    """What the returns are measured in. In dollars, gold or real lira cash is the unit itself."""
     candidates: tuple[str, ...] = ()
     """Holdings that are looked at without being held (their weight now is zero)."""
     cpi_extrapolated: bool = False
@@ -273,9 +276,12 @@ def build_sample(
     """The holdings' returns from ``start`` (default: as far back as every holding has prices, at most
     ``years`` years) to ``end``. ``risk_free`` is a yearly rate in per cent that replaces the policy rate.
 
-    ``unit`` is what returns are measured in (TRY, real TRY, USD, grams of gold); the lira's cash is valued in it
-    too, so that the returns above cash keep their meaning. ``also`` lists commodities that are not held and are
-    looked at all the same: they take part with a weight of zero now."""
+    ``unit`` is what returns are measured in (TRY, real TRY, USD, grams of gold). In lira cash is lira at the policy
+    rate; in another unit cash is that unit itself, which earns nothing unless ``risk_free`` gives a rate, and the
+    holdings that do not move against it (dollars in dollars) count as cash. Lira cash valued in the unit would
+    move with it, and the returns above it would hardly depend on the unit at all (a lira return above lira cash,
+    times the unit's own change). ``also`` lists commodities that are not held and are looked at all the same:
+    they take part with a weight of zero now."""
     if frequency not in PERIODS:
         raise FinanceError(f"The frequency is one of: {', '.join(PERIODS)}.")
     check_options(unit, None, pf.SAMPLE_MEANS)
@@ -334,6 +340,8 @@ def build_sample(
             raise FinanceError("The risk-free rate must be above −100 %.")
         rates, source, rate_from = constant(risk_free), "given", None
         cash_now = risk_free / 100
+    elif unit != TRY_UNIT:
+        rates, source, rate_from, cash_now = constant(0.0), UNIT_CASH, None, 0.0
     else:
         rates, source = load_rates(session)
         if not rates or rates.first > days[0]:
@@ -341,8 +349,6 @@ def build_sample(
         rate_from, rate = rates.last()
         cash_now = effective_annual(rate)
     cash = np.array(rates.period_returns(days))
-    if factors is not None:
-        cash = (1 + cash) * (factors[1:] / factors[:-1]) - 1  # lira cash, valued in the unit
     volatility = (returns - cash[:, None]).std(axis=0, ddof=1) * math.sqrt(PERIODS[frequency])
     usable = [j for j in range(len(codes)) if codes[j] not in sparse]
     keep = [j for j in usable if volatility[j] >= CASH_LIKE]

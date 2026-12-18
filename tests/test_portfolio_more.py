@@ -51,37 +51,49 @@ def add_fund(session, code="EXTRA.X", seed=9, drift=0.001, priced=True):
 
 
 def add_gold(session):
-    day = FIRST
+    """Gold in dollars a gram, a price every day (it is quoted on weekends too), moving a little."""
+    rng, price, day = random.Random(2), 100.0, FIRST
     while day <= END:
-        upsert_price(session, "XAU_G", "USD", day, D("100") + D(day.toordinal() % 7), "test")
+        price *= 1 + rng.gauss(0.0003, 0.008)
+        upsert_price(session, "XAU_G", "USD", day, D(f"{price:.4f}"), "test")
         day += timedelta(days=1)
 
 
 # --------------------------------------------------------------------------- units
 
 
-def test_returns_and_cash_are_measured_in_the_unit(held):
+def test_returns_are_measured_in_the_unit_and_cash_is_the_unit_itself(held):
     s = held
     plain = build_sample(s, end=END)
     dollars = build_sample(s, end=END, unit="USD")
-    assert dollars.unit == "USD" and plain.unit == "TRY" and dollars.codes == plain.codes and dollars.days == plain.days
-    assert dollars.weights == pytest.approx(plain.weights)  # what is held now does not depend on the unit
+    assert dollars.unit == "USD" and plain.unit == "TRY" and dollars.days == plain.days
+    # cash is the unit: it earns nothing unless a rate is given, and the dollar, which does not move against it, is cash
+    assert (dollars.rate_source, dollars.cash_now, dollars.rate_from) == ("unit", 0.0, None)
+    assert dollars.cash == pytest.approx(np.zeros(len(dollars.cash))) and plain.rate_source == "bundled"
+    assert dollars.cash_like == ("USD",) and dollars.codes == ("FUND.X", "MMF.X", "SHARE.X")
+    # the lira money market fund is cash in lira and a holding in dollars: it moves with the exchange rate
+    assert plain.cash_like == ("MMF.X",) and "MMF.X" not in plain.codes
     book = load_pricebook(s)
     usd = np.array([float(book.resolve("USD", d).value) for d in plain.days])
-    for j, code in enumerate(plain.codes):
+    for j, code in enumerate(dollars.codes):
         price = np.array([float(book.resolve(code, d).value) for d in plain.days]) / usd
         assert dollars.returns[:, j] == pytest.approx(price[1:] / price[:-1] - 1, abs=1e-12)
-    # the dollar is worth a dollar: it does not move in dollars; and it is the lira that does
-    j = plain.codes.index("USD")
-    assert dollars.returns[:, j] == pytest.approx(np.zeros(len(dollars.returns)), abs=1e-12)
-    assert dollars.cash == pytest.approx((1 + plain.cash) * usd[:-1] / usd[1:] - 1, abs=1e-12)
-    assert dollars.excess[:, j] == pytest.approx(-dollars.cash, abs=1e-12) and dollars.excess[:, j].std() > 0
-    assert dollars.cash_like == ("MMF.X",)  # it still moves with lira cash, so it still counts as cash
+    assert dollars.excess[:, 1].std() > 0.002 and sum(dollars.weights) == pytest.approx(1)
+    assert dollars.weights.tolist() != plain.weights.tolist()  # the dollar is out of the weighing, so the rest is worth more
+    # a rate given is the unit's own rate
+    given = build_sample(s, end=END, unit="USD", risk_free=4.0)
+    assert (given.rate_source, given.cash_now) == ("given", pytest.approx(0.04)) and given.cash.sum() > 0
     # an unknown unit
     with pytest.raises(FinanceError, match="unit is one of: TRY, real TRY, USD, gold"):
         build_sample(s, end=END, unit="euro")
     with pytest.raises(FinanceError, match="unit is one of"):
         frontier_report(s, end=END, unit="euro")
+    # the report: the returns are those in dollars above nothing, so a holding that rose in dollars has a positive return above cash
+    report = frontier_report(s, end=END, draws=0, unit="USD")
+    assert report.unit == "USD" and report.cash_grew == pytest.approx(0, abs=1e-12)
+    assert [a.code for a in report.assets] == ["FUND.X", "MMF.X", "SHARE.X"] and report.sample.cash_like == ("USD",)
+    assert all((a.excess > 0) == (a.grew > 0) for a in report.assets)
+    assert report.portfolio(pf.MAX_SHARPE) is not None
 
 
 def test_real_lira_needs_prices_of_goods_and_gold_needs_gold(held):
@@ -94,14 +106,25 @@ def test_real_lira_needs_prices_of_goods_and_gold_needs_gold(held):
     add_gold(s)
     plain = build_sample(s, end=END)
     real = build_sample(s, end=END, unit=REAL)
-    grams = build_sample(s, end=END, unit=GOLD_UNIT)
-    assert real.unit == REAL and grams.unit == GOLD_UNIT and real.codes == grams.codes == plain.codes
-    # prices rose: in real lira, cash earns far less, and so does everything else
-    assert real.cash.sum() < plain.cash.sum() and real.returns.sum() < plain.returns.sum()
-    # the holdings and cash in grams of gold: lira cash is worth less in gold when gold rises
+    grams = build_sample(s, end=END, unit=GOLD_UNIT, also=["XAU_G"])
+    assert real.unit == REAL and grams.unit == GOLD_UNIT
+    # real lira: the cash is the purchasing power itself; prices rose, so every return is lower than in lira
+    assert real.codes == ("FUND.X", "MMF.X", "SHARE.X", "USD") and (real.rate_source, real.cash_now) == ("unit", 0.0)
+    assert real.cash.sum() == 0 and real.returns.sum() < plain.returns.sum() and real.cash_like == ()
     book = load_pricebook(s)
-    gold = np.array([float(book.resolve("XAU_G", d).value) for d in plain.days])
-    assert grams.cash == pytest.approx((1 + plain.cash) * gold[:-1] / gold[1:] - 1, abs=1e-12)
+    from financeproject.reports.portfolio import load_market_data, unit_factors
+
+    factors = unit_factors(load_market_data(s), plain.days, REAL)
+    prices = np.array([float(book.resolve("FUND.X", d).value) for d in plain.days]) * factors
+    assert real.returns[:, real.codes.index("FUND.X")] == pytest.approx(prices[1:] / prices[:-1] - 1, abs=1e-12)
+    # grams of gold: gold, a holding looked at (not held), is the unit itself and so is cash
+    assert grams.cash_like == ("XAU_G",) and "XAU_G" not in grams.codes and grams.candidates == ()
+    gold = np.array([float(book.resolve("XAU_G", d).value) for d in plain.days])  # lira a gram: the book chains through the dollar
+    in_gold = np.array([float(book.resolve("FUND.X", d).value) for d in plain.days]) / gold
+    assert grams.returns[:, grams.codes.index("FUND.X")] == pytest.approx(in_gold[1:] / in_gold[:-1] - 1, rel=1e-9, abs=1e-12)
+    # in dollars gold is a holding like another
+    in_dollars = build_sample(s, end=END, unit="USD", also=["XAU_G"])
+    assert "XAU_G" in in_dollars.codes and in_dollars.candidates == ("XAU_G",)
     assert isinstance(real.cpi_extrapolated, bool) and not grams.cpi_extrapolated
     report = frontier_report(s, end=END, draws=0, unit=REAL)
     assert report.unit == REAL and len(report.frontier) > 5
