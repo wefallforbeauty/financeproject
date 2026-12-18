@@ -14,12 +14,15 @@ a rate given. A holding that barely moves against cash (a money market fund)
 counts as cash and is left out: its ratio of return to risk would divide by
 almost nothing.
 
-**The more parts** (05b) are options and extra results, shown under "more" in the interface: the same
-reports measured in dollars, grams of gold or real lira (cash is then that unit itself, earning nothing unless a
-rate is given); holdings the ledger knows but the accounts do not hold, looked at as candidates; a cap on every holding; other estimates of
-the means for the best ratio (Bayes–Stein, Black–Litterman); the equal risk contribution portfolio and the share
-of each portfolio's risk that every holding brings; trading costs and a test of the Sharpe ratios that allows
-for autocorrelation and heavy tails, out of sample.
+**The more parts** (05b) are options and extra results, shown under "more" in
+the interface: the same reports measured in dollars, grams of gold or real
+lira (cash is then that unit itself, earning nothing unless a rate is given);
+holdings the ledger knows but the accounts do not hold, looked at as
+candidates; a cap on every holding; other estimates of the means for the best
+ratio (Bayes–Stein, Black–Litterman); the equal risk contribution portfolio
+and the share of each portfolio's risk that every holding brings; trading
+costs and a test of the Sharpe ratios that allows for autocorrelation and
+heavy tails, out of sample.
 
 Everything here describes the past of a short sample. It is not advice.
 """

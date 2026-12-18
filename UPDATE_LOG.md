@@ -1,5 +1,87 @@
 # Update log
 
+## 05b (2026-12-19)
+
+Pull request #11. Version 05b adds the rest of 05's portfolio theory as
+details: every part is folded away under "More options" and "More details" on
+the two pages and sits behind options of the two commands, and nothing changes
+when they are not used.
+
+### More options
+
+- **Other units** (`--unit usd|gold|real`): the same holdings measured in
+  dollars, grams of gold or real lira. Cash is then the unit itself, which
+  earns nothing unless a rate is given (`--risk-free`, "Cash earns"), so the
+  question becomes "did it beat dollars?", "gold?", "prices?". A holding that
+  does not move against cash (the dollar in dollars) counts as cash and is
+  left out; a lira money market fund becomes a holding.
+- **Holdings that are not held** (`--also CODE`; boxes on the pages): a fund,
+  a share, a currency or gold that the ledger prices but no account holds is
+  weighed with a weight of zero now, and the portfolios may choose it.
+- **A cap on every holding** (`--max-weight`): for least risk, the best ratio
+  and the frontier. A cap that cannot hold everything is refused, saying the
+  least it can be; hierarchical risk parity and equal risk contribution
+  follow their own rules and the page names a weight over the cap.
+- **Other means for the best ratio** (`--expected-returns bayes-stein` or
+  `black-litterman`): the window's means moved towards one value (Jorion
+  1986), or blended with what holding today's portfolio implies (Black &
+  Litterman 1992). The tables show the means used next to the window's own.
+- **Trading costs** (`--cost`) in the out-of-sample test: a share of every
+  amount bought or sold at a rebalancing, taken off the return of the next
+  period; the costs a year are shown.
+
+### More details (`--more`)
+
+- **Equal risk contribution** (Maillard, Roncalli & Teïletche 2010): the
+  portfolio in which every holding brings the same share of the risk, with
+  the range of each weight and, out of sample, a line of its own.
+- **Where each portfolio's risk comes from:** each holding's share of the
+  variance, which adds up to 100 %; a negative share offsets the rest.
+- **A robust test of the Sharpe ratios** (Ledoit & Wolf 2008) next to the
+  p-value of §31: studentized, with a circular block bootstrap, so it allows
+  for returns that follow one another and for heavy tails. A p under 0.005
+  reads "<0.01".
+
+### The mathematics (`core/portfolio.py`)
+
+- The active-set optimizer gets upper bounds (`solve_capped`); the best ratio
+  under a cap is found by bisection along the capped frontier. Equal risk
+  contribution is Newton's method on a convex function (Spinu 2013).
+  Bayes-Stein and Black-Litterman are a few lines each; the robust test uses
+  a kernel estimate of the long-run covariance (Parzen kernel, Andrews'
+  bandwidth). Still numpy only.
+
+### In the interface
+
+- A folded "More options" part under each form (it opens by itself when an
+  option is set in the address, and counts the options set) and a folded
+  "More details" part at the end of each page. The options in use are told in
+  one note. Turkish translations for every new text.
+
+### Tests and documents
+
+- 367 tests (340 before): the capped optimizer against the conditions an
+  optimum must meet (Hypothesis) and worked figures, equal risk contribution
+  against closed forms, Jorion's formula and a simulation of its error, the
+  Black-Litterman matrix formula, the robust test against a slow written-out
+  version and a size simulation, the cost of a rebalancing worked by hand, the
+  reports in every option, the commands and the pages in both languages.
+- During development the capped optimizer agreed with scipy's SLSQP on 60
+  random problems for five caps and three values of the trade-off (the
+  objective within 1e-13), the best ratio under a cap was never below what
+  SLSQP found, and Bayes-Stein agreed with Riskfolio-Lib's factor to 14
+  digits. In a simulation of 300 histories the robust test rejected a true
+  equality of two ratios 7 % of the time at the 5 % level when the returns
+  followed an autoregression, where the test of §31 rejected 21 % of the time.
+- A trial on three years of real prices (three funds, three shares, dollars
+  and gold, in a made-up ledger) ran every option in two to four seconds.
+  It changed the units: lira cash valued in the unit, the first design, made
+  every unit give the portfolios of the lira view, because a holding's excess
+  over it is its lira excess times the unit's own change over the period.
+  With cash as the unit itself the views differ a great deal (METHOD §32.1).
+- README and `docs/METHOD.md` §32 describe the options and the mathematics;
+  the roadmap has a row for 05b.
+
 ## 05 (2026-11-11)
 
 Pull request #10. Version 05 is portfolio theory on what the household holds,
