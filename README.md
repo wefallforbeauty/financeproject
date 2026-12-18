@@ -1,4 +1,4 @@
-# financeproject 05
+# financeproject 05b
 
 A personal finance program for a household in Türkiye. The goal covers the
 personal balance sheet and net worth, transactions and cash flow, cash-flow
@@ -37,8 +37,14 @@ for its risk and hierarchical risk parity next to what is held now, on the
 efficient frontier, all measured above what lira cash earned at the central
 bank's policy rate. It shows how much each answer depends on the sample
 (shrinkage, ranges, resampling) and how each would have done if it had been
-chosen from the past only, against simply holding equal weights. It describes
-the past; it is not advice. What changed in this version:
+chosen from the past only, against simply holding equal weights. **05b** adds
+the rest of that theory, folded away under "More" so that the pages stay
+plain: the same analysis in dollars, grams of gold or real lira; funds and
+shares you do not hold yet; a cap on every holding; less noisy expected returns
+(Bayes-Stein, Black-Litterman); equal risk contribution and each holding's
+share of the risk; trading costs in the out-of-sample test; and a test of the
+Sharpe ratios that allows for autocorrelation and heavy tails. All of it
+describes the past; none of it is advice. What changed in this version:
 [UPDATE_LOG.md](UPDATE_LOG.md).
 Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -86,7 +92,12 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   hierarchical risk parity) on the efficient frontier, without short selling;
   a covariance with its correlations shrunk (Ledoit-Wolf), the range each
   mean can lie in, the range of each weight over resampled histories, and an
-  out-of-sample test of every portfolio against equal weights.
+  out-of-sample test of every portfolio against equal weights. Behind "More"
+  on the pages (and `--unit`, `--also`, `--max-weight`, `--expected-returns`,
+  `--cost`, `--more` on the commands): the same in dollars, gold or real
+  lira, funds and shares not held, a cap per holding, Bayes-Stein or
+  Black-Litterman means, equal risk contribution and each holding's share of
+  a portfolio's risk, trading costs, and a robust test of the Sharpe ratios.
 - **Reports:** balance sheet, net worth over time, income statement, cash flow
   statement, Sankey diagram, change in net worth split into saving, exchange
   results and revaluation, household ratios against published benchmarks,
@@ -97,7 +108,7 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   from EVDS3 (with a key) or the TCMB inflation table, the TCMB's policy rate,
   TEFAS for funds, Yahoo Finance for Borsa İstanbul shares, and copies of the
   CPI and the policy rate shipped with the package.
-- **Tests:** 340 pytest tests, among them property tests on random ledgers
+- **Tests:** 367 pytest tests, among them property tests on random ledgers
   (Hypothesis), a check of the CPI against TurkStat's real series, a bank's
   published example of the annual cost rate, the spreadsheet function XIRR's
   example, Kupiec's acceptance regions as tabulated by Jorion, made-up bank
@@ -107,7 +118,9 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   chain and its name constraints, a real HTTPS server), and the portfolio
   mathematics: the optimizer against the conditions an optimum must meet, the
   shrunk covariance and hierarchical risk parity against figures worked with
-  PyPortfolioOpt and scipy.
+  PyPortfolioOpt and scipy, the capped optimizer and equal risk contribution
+  against figures worked with scipy, and the robust test of two Sharpe ratios
+  against a slower written-out version.
 
 ![The interface: the overview of the demo household (made-up household, real exchange rates and gold prices)](docs/interface_overview.png)
 
@@ -177,7 +190,7 @@ instead of starting another one.
 | Accounts | Balances by kind, in their own unit and in TRY; a new account or category with its balance today; closing an account |
 | Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments and what falls due in the next 60 days |
 | Debts | Every debt with its monthly rate, annual cost rate, real rate and what is left to pay in today's money. A loan added from its papers (the rate or the installment; new, taken before the ledger, or already in the ledger), with its payment plan, its payments (also early repayments) and deleting its terms. Card installments by month and each card's balance split; paying several debts off (avalanche or snowball); the annual cost rate of a credit offer; cash or installments |
-| Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. For every investment account or the ones chosen |
+| Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. Both pages fold the rest away: "More options" (unit, a cap per holding, other estimates of the means, holdings not held, trading costs) and "More details" (equal risk contribution, where each portfolio's risk comes from, the robust test). For every investment account or the ones chosen |
 | History | What was edited, recategorized, deleted, imported or undone, newest first |
 | Settings | Language (English or Turkish), theme (as the system, light, dark) and number format; updating prices in the background, also from an earlier day; your ledger or the demo household, and building the demo again; backups to make and download; the EVDS key; the desktop shortcut; stopping. **Phones and monitor:** the household's password, opening to the home network, pairing and removing devices, the certificate, guest mode |
 
@@ -469,6 +482,12 @@ finance frontier                           # the holdings weighed in other ways,
 finance frontier --frequency monthly --risk-free 40 --covariance sample
 finance backtest                           # each portfolio chosen from the past only, against equal weights
 finance backtest --window 26 --step 2      # chosen from the 26 weeks before, every 2 weeks
+
+finance frontier --unit usd                # the same in dollars (gold: grams of gold; real: real TRY)
+finance frontier --max-weight 40           # at most 40 % in any one holding
+finance frontier --also TEFAS.AFT          # weigh a fund you do not hold (added with `commodity add`, priced)
+finance frontier --expected-returns bayes-stein --more   # less noisy means; equal risk contribution and shares of risk
+finance backtest --cost 0.5 --more         # 0.5 % of every amount traded; equal risk contribution and the robust test
 ```
 
 - **The portfolio** is every fund, stock, gold and foreign currency account
@@ -494,7 +513,20 @@ finance backtest --window 26 --step 2      # chosen from the 26 weeks before, ev
   fund counts as cash and is left out; so is a holding priced only now and
   then. The figures describe a sample of the past and come with their
   ranges; they are not advice. Methods: [docs/METHOD.md](docs/METHOD.md)
-  §29–31.
+  §29–32.
+- **The more options** leave every default as it was. `--unit` measures the
+  returns in dollars, grams of gold or real lira, above cash that is then
+  the unit itself (0 % a year unless `--risk-free` gives a rate), so the
+  question becomes "did it beat dollars?" and the dollar itself counts as
+  cash. `--also` weighs a commodity the ledger prices but no account
+  holds, starting at a weight of zero. `--max-weight` caps least risk, the
+  best ratio and the frontier (hierarchical risk parity and equal risk
+  contribution follow their own rules, and the page says when one is over
+  the cap). `--expected-returns` chooses the best ratio from Bayes-Stein or
+  Black-Litterman means instead of the window's own. `--cost` charges a
+  share of every amount traded at a rebalancing. `--more` adds equal risk
+  contribution, where each portfolio's risk comes from, and a test of the
+  Sharpe ratios that allows for autocorrelation and heavy tails.
 - Fetching prices tells TEFAS and Yahoo which fund and share codes are asked
   for; nothing else is sent.
 
@@ -813,7 +845,10 @@ them:
    (Ledoit-Wolf), every mean comes with the range it can lie in and every
    weight with its range over resampled histories, and every portfolio is
    tested out of sample against 1/N. The pages describe what the holdings
-   did, name what the window cannot know, and do not say what to buy.
+   did, name what the window cannot know, and do not say what to buy. 05b
+   keeps its extras (other means, caps, costs, a robust test) out of the
+   way, in folded parts, because they are details of a description, not
+   something to act on.
 3. **Say how current and how sure each number is.** Every value is shown with
    its price date and source. Prices older than 7 days and assets without a
    price are flagged; they are not guessed and not added to net worth. The
@@ -840,7 +875,8 @@ them:
 | **04a** | Web interface: overview with the net worth chart, transactions (search, add, edit, delete, history), imports with a preview and undo, category review, accounts, settings; English and Turkish; light and dark; desktop shortcut | ✅ |
 | **04b** | The rest in the interface: reports with charts (balance sheet, income statement, cash flow, Sankey, change in net worth, ratios, recurring payments), loans and debts (payment plans, payments, card installments, paying off, calculators), investments (returns, risk, concentration), rules | ✅ |
 | **04c** | Phones and a wall monitor on the home network: a password, HTTPS with a certificate of the computer's own, pairing with a QR code, the monitor's page and its guest mode; the interface on a phone (menu, add button, home-screen icon) | ✅ |
-| **05** | Portfolio theory on the holdings, above cash at the TCMB policy rate: the efficient frontier, least risk (GMV), the best ratio (tangency), HRP and 1/N; Ledoit-Wolf shrinkage, ranges of means and of resampled weights, an out-of-sample test against 1/N | ✅ this version |
+| **05** | Portfolio theory on the holdings, above cash at the TCMB policy rate: the efficient frontier, least risk (GMV), the best ratio (tangency), HRP and 1/N; Ledoit-Wolf shrinkage, ranges of means and of resampled weights, an out-of-sample test against 1/N | ✅ |
+| **05b** | The rest of it, folded under "More": other units (dollars, gold, real lira), holdings not held, a cap per holding, Bayes-Stein and Black-Litterman means, equal risk contribution and shares of risk, trading costs, a robust test of the Sharpe ratios | ✅ this version |
 | **06** | Cash-flow forecasting: known flows and statistical forecasts, prediction intervals, backtests | next |
 | **07** | Anomaly detection | |
 | **08** | Scenario engine: scenarios, sensitivity (Sobol), Monte Carlo, historical stress tests | |
@@ -897,19 +933,10 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 
 ### From the 05 plan
 
-- **Only what is held.** The portfolios weigh today's holdings. A fund you
-  are thinking about, or an index, cannot be put next to them yet.
-- **No limits but "no short selling":** no cap on one holding or one kind, so
-  a portfolio may be all one asset, as the best ratio often is.
-- **Risk is measured in lira,** above lira cash. In dollars, gold or real
-  lira the least risky holding would be another one; that view is not there.
-- **Means are shown with their ranges, not improved:** no Bayes-Stein or
-  Black-Litterman estimates, and the resampled portfolios are shown as ranges
-  of weights, not as a portfolio to hold.
-- **No costs and no taxes** in the out-of-sample test; the share traded at
-  each rebalancing is shown instead.
-- **The test of two Sharpe ratios** assumes independent, normal returns; the
-  robust version (Ledoit & Wolf 2008) is not implemented.
+05b did most of it: holdings not held, a cap per holding, other units,
+Bayes-Stein and Black-Litterman means, costs in the test and the robust
+test (see the next part). What is left:
+
 - **Dividends** are not in share prices (from 03), so a share's return is
   understated by its dividend yield.
 - **The policy rate is a stand-in** for what cash earns: it is before tax,
@@ -917,6 +944,26 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 - **Not tried on a real ledger of years.** The reports ran on the demo
   household and on a made-up ledger holding three real funds, three real
   shares, dollars and gold with three years of real prices.
+
+### Not done in 05b
+
+- **Only one cap, for every holding.** No limit per kind ("at most 30 % in
+  shares"), no minimum weights, no caps on hierarchical risk parity or equal
+  risk contribution.
+- **Black-Litterman has no views of your own.** Its prior is what you hold
+  now and its views are the window's means; saying "I expect gold to earn
+  more" is not possible.
+- **Costs are one percentage** of what is traded; no spreads, no tax on
+  gains. The resampled portfolios are still shown as ranges of weights, not
+  as a portfolio to hold.
+- **Holdings not held need prices in the ledger:** add the fund or share with
+  `finance commodity add` and get its prices with `finance price update`.
+  There is no search of funds and no index data; a currency the TCMB tables
+  carry is only downloaded when some account uses it.
+- **Cash in another unit earns nothing** unless you give a rate with
+  `--risk-free`: the interest of a dollar deposit or a gold lease is not
+  downloaded. (Lira cash valued in the unit was tried first; it made every
+  unit give the portfolios of the lira view, METHOD §32.1.)
 
 ### Found while building 05
 
@@ -967,6 +1014,5 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 3. **Bills and scheduled transactions:** confirm a detected recurring payment
    as a bill, get warned when it is late or its amount changes (on the phone
    too).
-4. **More in portfolio theory, if it proves useful:** assets not held as
-   candidates, a cap per holding, the same analysis in dollars, gold or real
-   lira, each holding's share of the risk, trading costs in the test.
+4. **More in portfolio theory, only if it proves useful:** limits per kind,
+   views of your own in Black-Litterman, tax on gains in the costs.

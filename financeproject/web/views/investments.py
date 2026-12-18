@@ -12,6 +12,7 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
 from financeproject import config
+from financeproject.core import portfolio as pf
 from financeproject.core.kinds import ASSET
 from financeproject.errors import FinanceError
 from financeproject.ledger.models import Account
@@ -28,7 +29,10 @@ from financeproject.reports.investments import (
 from financeproject.reports.portfolio import LABELS as PORTFOLIO_LABELS
 from financeproject.reports.portfolio import (
     MAX_SHARPE,
+    MEANS_LABELS,
     NOW,
+    Candidate,
+    candidate_assets,
     frontier_report,
     walk_report,
 )
@@ -54,11 +58,15 @@ TABS = (
 FREQUENCIES = {"weekly": "Weekly", "daily": "Daily", "monthly": "Monthly"}
 COVARIANCES = {"shrunk": "Shrunk (Ledoit-Wolf)", "sample": "Of the sample"}
 UNIT_LABELS = {"TRY": "TRY", REAL: "Real TRY", "USD": "USD", GOLD_UNIT: "Gold (g)"}
+UNIT_KEYS = {"try": "TRY", "real": REAL, "usd": "USD", "gold": GOLD_UNIT}
+"""The units as the portfolio pages' forms name them (the address carries these, not the units' own names)."""
+UNIT_OPTIONS = tuple((key, UNIT_LABELS[unit]) for key, unit in UNIT_KEYS.items())
+MEANS_OPTIONS = tuple((way, MEANS_LABELS[way]) for way in pf.RETURN_ESTIMATORS)
 FLAGS = ("{share} in one holding: {name}", "{share} in one institution: {name}", "{share} in one currency: {name}")
 VERDICTS = ("too many exceptions", "too few exceptions", "exceptions cluster", "fits")
 TEXTS = (
     *(label for _, label, _url in TABS), *UNIT_LABELS.values(), *FLAGS, *VERDICTS, *PORTFOLIO_LABELS.values(),
-    *FREQUENCIES.values(), *COVARIANCES.values(),
+    *FREQUENCIES.values(), *COVARIANCES.values(), *MEANS_LABELS.values(),
 )
 """Texts this module translates through a variable (the translation test reads them)."""
 
@@ -183,18 +191,46 @@ def concentration_page(
 # --------------------------------------------------------------------------- portfolio theory
 
 
-def _theory_inputs(start: str, end: str, frequency: str, risk_free: str, covariance: str) -> dict:
+def _theory_inputs(
+    start: str, end: str, frequency: str, risk_free: str, covariance: str,
+    unit: str = "try", cap: str = "", expected: str = "sample", also: list[str] | None = None,
+) -> dict:
+    """What the portfolio reports take, from the form (empty or unknown values mean the defaults)."""
     first, last = _days(start, end)
     return {
         "start": first, "end": last,
         "frequency": frequency if frequency in FREQUENCIES else "weekly",
         "risk_free": float(percent_value(risk_free, "risk-free rate") * 100) if optional(risk_free) else None,
         "method": covariance if covariance in COVARIANCES else "shrunk",
+        "unit": UNIT_KEYS.get(unit, "TRY"),
+        "cap": float(percent_value(cap, "cap")) if optional(cap) else None,
+        "returns": expected if expected in pf.RETURN_ESTIMATORS else pf.SAMPLE_MEANS,
+        "also": tuple(code.strip() for code in (also or []) if code.strip()),
     }
 
 
-def _theory_form(start: str, end: str, inputs: dict, risk_free: str, **more) -> dict:
-    return {"start": start, "end": end, "frequency": inputs["frequency"], "risk_free": risk_free, "covariance": inputs["method"], **more}
+def _theory_form(start: str, end: str, inputs: dict, risk_free: str, cap: str = "", **more) -> dict:
+    unit = next(key for key, name in UNIT_KEYS.items() if name == inputs["unit"])
+    return {
+        "start": start, "end": end, "frequency": inputs["frequency"], "risk_free": risk_free, "covariance": inputs["method"],
+        "unit": unit, "cap": cap, "expected": inputs["returns"], "also": list(inputs["also"]), **more,
+    }
+
+
+def _more_state(form: dict, *extra: str) -> dict:
+    """What the "more options" of the form hold: how many are set (the part is open then)."""
+    used = [form["unit"] != "try", bool(form["cap"]), form["expected"] != pf.SAMPLE_MEANS, bool(form["also"]), *(bool(x) for x in extra)]
+    return {"more_active": sum(used), "unit_options": UNIT_OPTIONS, "means_options": MEANS_OPTIONS}
+
+
+def _candidates(s, account: list[str], also: tuple[str, ...]) -> list[Candidate]:
+    """The commodities with prices that the accounts do not hold, and any asked for in the address that are not among them."""
+    try:
+        found = candidate_assets(s, account or None)
+    except FinanceError:
+        found = []
+    known = {c.code for c in found}
+    return found + [Candidate(code.upper(), "", "") for code in also if code.upper() not in known]
 
 
 def _points(value: float, decimals: int = 2) -> float:
@@ -204,14 +240,18 @@ def _points(value: float, decimals: int = 2) -> float:
 @router.get("/investments/frontier")
 def frontier_page(
     request: Request, start: str = "", end: str = "", frequency: str = "weekly", risk_free: str = "",
-    covariance: str = "shrunk", account: Accounts = None,
+    covariance: str = "shrunk", unit: str = "try", cap: str = "", expected: str = "sample", account: Accounts = None,
+    also: Accounts = None,
 ):
     account = account or []
-    inputs = _theory_inputs(start, end, frequency, risk_free, covariance)
-    form = _theory_form(start, end, inputs, risk_free)
+    inputs = _theory_inputs(start, end, frequency, risk_free, covariance, unit, cap, expected, also)
+    form = _theory_form(start, end, inputs, risk_free, cap)
     _ = translator(config.language())
     with ledger_session(request) as s:
-        common = {**_common(s, account), "frequencies": FREQUENCIES, "covariances": COVARIANCES, "form": form}
+        common = {
+            **_common(s, account), "frequencies": FREQUENCIES, "covariances": COVARIANCES, "form": form,
+            **_more_state(form), "candidates": _candidates(s, account, inputs["also"]), "with_cost": False,
+        }
         try:
             report = frontier_report(s, paths=account or None, **inputs)
         except FinanceError as exc:
@@ -219,7 +259,7 @@ def frontier_page(
     best = report.portfolio(MAX_SHARPE)
     chart = {
         "frontier": [[_points(v), _points(x)] for v, x in report.frontier],
-        "assets": [{"name": a.code, "x": _points(a.volatility), "y": _points(a.excess)} for a in report.assets],
+        "assets": [{"name": a.code, "x": _points(a.volatility), "y": _points(a.expected)} for a in report.assets],
         "portfolios": [
             {"name": _(PORTFOLIO_LABELS[p.key]), "x": _points(p.volatility), "y": _points(p.excess)}
             for p in report.portfolios if p.key != NOW
@@ -237,23 +277,29 @@ def frontier_page(
     }
     return _page(
         request, "investments_frontier.html", "frontier", report=report, sample=report.sample, error=None, chart=chart,
-        labels=PORTFOLIO_LABELS, best=best, **common,
+        labels=PORTFOLIO_LABELS, best=best, means_labels=MEANS_LABELS, unit_labels=UNIT_LABELS,
+        estimated=report.returns != pf.SAMPLE_MEANS, **common,
     )
 
 
 @router.get("/investments/backtest")
 def backtest_page(
     request: Request, start: str = "", end: str = "", frequency: str = "weekly", risk_free: str = "",
-    covariance: str = "shrunk", window: int | None = None, step: int | None = None, account: Accounts = None,
+    covariance: str = "shrunk", window: int | None = None, step: int | None = None, unit: str = "try", cap: str = "",
+    expected: str = "sample", cost: str = "", account: Accounts = None, also: Accounts = None,
 ):
     account = account or []
-    inputs = _theory_inputs(start, end, frequency, risk_free, covariance)
-    form = _theory_form(start, end, inputs, risk_free, window=window or "", step=step or "")
+    inputs = _theory_inputs(start, end, frequency, risk_free, covariance, unit, cap, expected, also)
+    form = _theory_form(start, end, inputs, risk_free, cap, window=window or "", step=step or "", cost=cost)
+    fee = float(percent_value(cost, "cost of trading")) if optional(cost) else 0.0
     _ = translator(config.language())
     with ledger_session(request) as s:
-        common = {**_common(s, account), "frequencies": FREQUENCIES, "covariances": COVARIANCES, "form": form}
+        common = {
+            **_common(s, account), "frequencies": FREQUENCIES, "covariances": COVARIANCES, "form": form,
+            **_more_state(form, cost), "candidates": _candidates(s, account, inputs["also"]), "with_cost": True,
+        }
         try:
-            report = walk_report(s, paths=account or None, window=window, step=step, **inputs)
+            report = walk_report(s, paths=account or None, window=window, step=step, cost=fee, **inputs)
         except FinanceError as exc:
             return _page(request, "investments_backtest.html", "backtest", report=None, error=str(exc), **common)
     others = [line for line in report.lines if line.key != "equal"]
@@ -274,6 +320,6 @@ def backtest_page(
     ]
     return _page(
         request, "investments_backtest.html", "backtest", report=report, sample=report.sample, error=None,
-        labels=PORTFOLIO_LABELS, panels=list(zip(others, panels, strict=True)),
+        labels=PORTFOLIO_LABELS, panels=list(zip(others, panels, strict=True)), means_labels=MEANS_LABELS, unit_labels=UNIT_LABELS,
         fallbacks=next((line.fallbacks for line in report.lines if line.key == MAX_SHARPE), 0), **common,
     )

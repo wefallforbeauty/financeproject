@@ -1,4 +1,4 @@
-# Method (version 04c)
+# Method (version 05b)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -1067,7 +1067,8 @@ From the returns after the first window:
 - **traded each time:** $\tfrac12 \sum_i \lvert w_i^{\text{new}} -
   w_i^{\text{drifted}} \rvert$, averaged over the rebalancings: the share of
   the portfolio sold and bought again. Trading costs and the tax on gains are
-  not counted, so a portfolio that trades much is flattered;
+  not counted, so a portfolio that trades much is flattered (`--cost` counts
+  the costs, §32.6);
 - **against 1/N:** $\prod_t (1+r_{t,p}) / \prod_t (1+r_{t,1/N}) - 1$, also as
   a line over time, one small chart for each portfolio on the same scale;
 - **p:** the two-sided p-value of the hypothesis that the portfolio's Sharpe
@@ -1083,7 +1084,7 @@ $$z = \frac{\sigma_b \mu_a - \sigma_a \mu_b}{\sqrt{\theta}},\qquad
 
 The test assumes independent, normal returns; with fat tails it finds
 differences too easily (Ledoit & Wolf 2008), so a small p is a hint and a
-large one is the usual case. DeMiguel et al. estimate that the mean-variance
+large one is the usual case. §32.7 gives a version that does not assume it. DeMiguel et al. estimate that the mean-variance
 portfolio needs about 3,000 months of data to beat 1/N with 25 assets; a
 household has a few years.
 
@@ -1091,14 +1092,233 @@ household has a few years.
 made from the past: if today's shares came about by letting what rose grow,
 the test flatters them.
 
+## 32. Portfolio theory, more
+
+Sections 30 and 31 are the whole of the matter for most uses. The rest of
+the portfolio theory sits behind "More options" and "More details" on the
+pages (and in the options `--unit`, `--also`, `--max-weight`,
+`--expected-returns`, `--cost` and `--more` of `finance frontier` and
+`finance backtest`). Without them nothing changes: every default is what
+§30 and §31 describe.
+
+### 32.1 Other units
+
+`--unit usd`, `gold` or `real` measures the same holdings in dollars, grams
+of gold or lira of the base month's prices (§4). If $u(t)$ is the price of
+the unit in lira on day $t$ (for real lira, the price level of §5.4), a
+holding's return in the unit is
+
+$$r^{u}_{t,i} = \frac{P_i(t)/u(t)}{P_i(t-1)/u(t-1)} - 1$$
+
+**Cash is the unit itself**, which earns nothing: $c^{u}_t = 0$, unless a
+rate is given (`--risk-free`, "Cash earns"; it is then a rate in the unit's
+own terms, a dollar deposit's for instance). The returns above cash are
+then the returns in the unit, and a holding that does not move against cash
+counts as cash and is left out (§30): the dollar in dollars, gold in grams of
+gold. A lira money market fund, cash in lira, is a holding in dollars, since
+it moves with the exchange rate. For real lira cash keeps its purchasing
+power and nothing more; the price level after the last published CPI month
+is held constant (§5.4), and the page says so when the window reaches it.
+
+The obvious alternative, lira cash at the policy rate valued in the unit,
+$c^{u}_t = (1 + c_t)\,u(t-1)/u(t) - 1$, was tried first and gives almost
+nothing new: a holding's excess over it is
+
+$$r^{u}_{t,i} - c^{u}_t = (r_{t,i} - c_t)\,\frac{u(t-1)}{u(t)}$$
+
+the excess in lira times the unit's own change over the period, a number
+close to one. Weights, risks and ratios would be those in lira, whatever the
+unit. What the units change is the question: in lira, "did it beat lira at
+the policy rate?"; in dollars, "did it beat dollars?"; in grams of gold,
+"gold?"; in real lira, "did it keep up with prices?". With a managed
+exchange rate the answers differ a great deal: lira holdings look calm in
+lira, and in dollars they are the volatile ones; the dollar looks like the
+loser against lira cash and is the zero point in dollars; gold, which no
+more than kept up with lira cash, can be the best holding in dollars.
+
+### 32.2 Holdings that are not held
+
+`--also CODE` (the boxes under "More options") adds a commodity the ledger
+knows and has prices for, but that no account holds: a fund, a share, a
+currency, gold. It takes part in the sample like any holding: its weight now
+is zero; the portfolios may choose it. The window shortens to where its
+prices begin, as for any holding, and the page says so. A code the ledger
+does not know, or one without prices, is an error that says how to add it
+(`finance commodity add`, then `finance price update`). The currencies that
+the TCMB tables carry are only downloaded for currencies some account uses
+(§23), so a currency that is not held needs prices entered by hand or
+downloaded once with it held.
+
+### 32.3 A cap on every holding
+
+`--max-weight 40` (or "At most in one holding") adds the bound $w_i \le c$
+to least risk, the best ratio and the frontier: $0 \le w_i \le c$,
+$\sum_i w_i = 1$. It is feasible only when $c \ge 1/N$; with $c = 1/N$ the
+only portfolio is equal weights. A cap below it is refused, saying the least
+it can be.
+
+*Least risk and the frontier.* The active-set method of §30 gets upper
+bounds: every weight is at 0, at $c$, or free. At least one weight is kept
+free, so the equality constraint never becomes dependent on the bounds; the
+free weights solve the equality-constrained problem exactly, a step that
+would cross a bound stops there, and a weight leaves its bound when its
+multiplier has the wrong sign. The frontier is traced by the same 60 values
+of $\lambda$ as before, and ends at the best mean the cap allows: the
+holdings filled in the order of their means, each up to $c$.
+
+*The best ratio.* The trick of §30 (scaling $w$) fails, since $c$ is not
+scale free. The best ratio under the cap lies on the capped frontier
+$w(\lambda) = \arg\min \tfrac12 w'\hat\Sigma w - \lambda\hat\mu' w$, at the
+$\lambda$ where the line from cash touches it. With $m(\lambda) = \hat\mu'
+w(\lambda)$ and $\sigma^2(\lambda) = w(\lambda)'\hat\Sigma w(\lambda)$ that is
+the root of $\lambda\, m(\lambda) - \sigma^2(\lambda)$, which is negative at
+$\lambda = 0$ and changes sign once, because the ratio of a linear and a
+convex homogeneous function is quasi-concave. It is found by bisection. When
+no mean is above cash there is no best ratio, as before.
+
+Hierarchical risk parity and equal risk contribution (§32.5) are not capped:
+their weights come from their own rules, and the page says when one is over
+the cap. During development the capped solutions agreed with scipy's SLSQP
+on 60 random problems for five caps and three values of $\lambda$ (the
+objective differing by at most $10^{-13}$), and the best ratio under a cap
+was never below what SLSQP found; the tests hold worked figures, and the
+conditions an optimum must meet (§30) on random cases.
+
+### 32.4 Other estimates of the means
+
+The best ratio leans on the means, the weakest input (§30). `--expected-returns`
+chooses it from means that are less noisy than the window's own. The window's
+own means are still what the holdings' table shows in its "Above cash a year"
+column; the portfolios' returns above cash and the chart then use the means
+the portfolios were chosen from.
+
+*Bayes–Stein* (Jorion 1986) moves the means towards a common value, the
+mean of the least risk portfolio, $\mu_0 = \mathbf 1'S^{-1}\bar x /
+\mathbf 1'S^{-1}\mathbf 1$:
+
+$$\hat\mu_{BS} = (1-\phi)\,\bar x + \phi\,\mu_0\mathbf 1,\qquad
+\phi = \frac{N+2}{(N+2) + T\,(\bar x - \mu_0\mathbf 1)'S^{-1}(\bar x - \mu_0\mathbf 1)}$$
+
+with $S$ the sample covariance. The further apart the means are, in units of
+what $T$ periods can tell, the less they are moved; the page gives $\phi$.
+In a simulation of 8 holdings with 120 periods and the same true mean for
+all, the mean squared error of the means fell from $5.1\cdot10^{-5}$ to
+$2.1\cdot10^{-5}$, and $\phi$ averaged 0.52. The factor agrees with
+Riskfolio-Lib's (Cajas) to 14 digits; the tests hold Jorion's formula and
+the simulation. Only the means change: the covariance is the one chosen for
+the page (§30).
+
+*Black–Litterman* (Black & Litterman 1992) blends two opinions about every
+holding. The prior is what holding today's portfolio $w_0$ would imply: the
+returns that make it the best choice, $\Pi = \delta\,\hat\Sigma w_0$
+(reverse optimization; $\delta = 2.5$, a risk aversion typical of
+the literature), with covariance $\tau\hat\Sigma$. The view is the window's
+own means $\bar x$, each as uncertain as a mean of $T$ periods:
+$\Omega = \hat\Sigma/T$. The posterior mean is the average of the two weighted
+by their precisions (He & Litterman 1999),
+
+$$\hat\mu_{BL} = \frac{\Pi/\tau + T\bar x}{1/\tau + T}$$
+
+which is $[(\tau\hat\Sigma)^{-1} + \Omega^{-1}]^{-1}[(\tau\hat\Sigma)^{-1}\Pi +
+\Omega^{-1}\bar x]$ with $P = I$. With $\tau = 1/T$, as here, the two weigh
+the same: $\hat\mu_{BL} = (\Pi + \bar x)/2$. The result is a blend of what
+you hold now and what the window says; a holding not held ($\S$32.2) has
+$w_0 = 0$ and takes its prior from how it moves with the rest. The tests
+hold the matrix formula.
+
+Which holdings the choice favours, and with what weights, depends on
+this input more than on any other the page offers; neither estimator makes
+the means known.
+
+### 32.5 Equal risk contribution and the share of the risk
+
+The share of the portfolio's risk that holding $i$ brings is
+
+$$\mathrm{RC}_i = \frac{w_i\,(\hat\Sigma w)_i}{w'\hat\Sigma w}$$
+
+the weight times how much the variance changes per unit of weight, over
+the variance. The shares add up to 1 (Euler's theorem for the volatility,
+which is homogeneous of degree one). A share above the weight says the
+holding moves with the rest of the portfolio; a negative share, that it
+offsets it. "More details" gives the shares of every portfolio.
+
+The **equal risk contribution** portfolio (Maillard, Roncalli & Teïletche
+2010) is the long-only one in which every holding brings the same share,
+$\mathrm{RC}_i = 1/N$. Like hierarchical risk parity it uses no means. It
+is the minimum of the convex function $\tfrac12 y'\hat\Sigma y - \sum_i
+\ln y_i$ for $y > 0$ (Spinu 2013), whose zero gradient is
+$y_i(\hat\Sigma y)_i = 1$ for all $i$; with $w = y/\sum y$ that is equal
+shares. Newton's method with a line search that keeps $y$ positive
+converges in a few steps. With equal correlations its volatility lies
+between that of least risk and that of equal weights (Maillard et al.
+2010). The ranges under its weights are found as for the others (§30). The
+tests hold the closed forms for one correlation and for two holdings,
+and during development the weights agreed with SLSQP's.
+
+### 32.6 Trading costs
+
+`--cost 0.5` charges a half per cent of every amount bought or sold at a
+rebalancing (§31). With $w^{\text{new}}$ the weights chosen and
+$w^{\text{drift}}$ what the old ones grew into, the rebalancing costs
+
+$$\kappa \sum_i \lvert w^{\text{new}}_i - w^{\text{drift}}_i \rvert$$
+
+of the portfolio's value, taken off the return of the period that follows:
+$(1 + r_{t,p})(1 - \text{fee}) - 1$. The first purchase is not charged, since
+every portfolio makes it alike; the same rule makes equal weights pay for
+bringing their drifted weights back. The page shows the costs paid a year
+(their total over the years tested), and the figures of §31 are net of
+them. Spreads and the tax on gains are not counted.
+
+### 32.7 A test of the ratios that does not assume independence
+
+The p of §31 assumes independent, normal returns. Returns of a managed
+rate, or of funds priced with a lag, follow one another; shares have fat
+tails. The robust p (Ledoit & Wolf 2008) asks the same question, "is the
+Sharpe ratio of this portfolio different from that of equal weights?", with
+a studentized bootstrap that allows for both.
+
+With $a$ and $b$ the two series of excess returns, $\mu$ their means and
+$\gamma$ their second moments, the difference of the ratios is
+$\hat\Delta = \mu_a/\sigma_a - \mu_b/\sigma_b$ with $\sigma^2 = \gamma -
+\mu^2$. Its standard error $s$ is found by the delta method from the
+long-run covariance of $(a - \mu_a,\ b - \mu_b,\ a^2 - \gamma_a,\ b^2 -
+\gamma_b)$: autocovariances up to a bandwidth, weighted by the Parzen
+kernel (Newey & West 1987; Andrews 1991, with his plug-in bandwidth for
+that kernel, from an autoregression of order 1 of each series). The
+statistic is $d = \lvert\hat\Delta\rvert / s$.
+
+Its distribution when the ratios are equal is found by the circular block
+bootstrap (Politis & Romano 1992): blocks of $T^{1/3}$ (rounded)
+consecutive periods are drawn with replacement, so that what follows what is
+kept; each of $M = 1000$ draws gives $d^* = \lvert\hat\Delta^* - \hat\Delta\rvert / s^*$,
+with $s^*$ found from the draw's own blocks. The p-value is
+$(1 + \#\{d^* \ge d\}) / (1 + M)$, so it is never below 0.001; the pages
+write "<0.01" under 0.005. The draws use a fixed seed, so a page shows the
+same figure every time.
+
+In a simulation of 300 histories of 120 periods the plain test of §31
+rejected a true equality of the ratios (0.15 a period in both series) at the
+5 % level 5.7 % of the time when the returns were independent and normal,
+and the robust test 4.3 %; when both series followed an autoregression of
+order 1 (coefficient 0.35) the plain test rejected 20.7 % of the time and the
+robust test 7.0 %. For a true difference (0.30 against 0 a period) the plain
+test found it in 89 % of the histories with independent returns and 84 % with
+autocorrelated ones, the robust test in 90 % and 65 %: what the plain test
+gains with dependence is false alarms. The tests hold a slower, written-out
+version of the statistic and a smaller size simulation.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
 - Amar, M., Ariely, D., Ayal, S., Cryder, C. E., & Rick, S. I. (2011). Winning the battle but losing the war: The psychology of debt management. *Journal of Marketing Research*, 48(SPL), S38–S50.
+- Andrews, D. W. K. (1991). Heteroskedasticity and autocorrelation consistent covariance matrix estimation. *Econometrica*, 59(3), 817–858.
 - Apple (2020). About upcoming limits on trusted certificates (398 days for TLS server certificates). https://support.apple.com/en-us/102028
 - Bacon, C. R. (2008). *Practical Portfolio Performance Measurement and Attribution* (2nd ed.). Wiley.
 - Bishop, M., Barth, A., & West, M. (eds.). Cookies: HTTP State Management Mechanism (RFC 6265bis; the 400-day limit on a cookie's lifetime). IETF HTTP Working Group draft.
+- Black, F., & Litterman, R. (1992). Global portfolio optimization. *Financial Analysts Journal*, 48(5), 28–43.
 - Brown, A. L., & Lahey, J. N. (2015). Small victories: Creating intrinsic motivation in task completion and debt repayment. *Journal of Marketing Research*, 52(6), 768–783.
+- Cajas, D. (2021). Riskfolio-Lib: portfolio optimization and quantitative strategic asset allocation in Python (software; the Bayes–Stein shrinkage factor).
 - Campbell, J. Y. (2006). Household finance. *Journal of Finance*, 61(4), 1553–1604.
 - Chopra, V. K., & Ziemba, W. T. (1993). The effect of errors in means, variances, and covariances on optimal portfolio choice. *Journal of Portfolio Management*, 19(2), 6–11.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841–862.
@@ -1117,12 +1337,14 @@ the test flatters them.
 - Ghostfolio. X-ray rule settings (default thresholds). https://github.com/ghostfolio/ghostfolio/blob/main/apps/api/src/models/rules/rule-settings.ts
 - Greninger, S. A., Hampton, V. L., Kitt, K. A., & Achacoso, J. A. (1996). Ratios and benchmarks for measuring the financial well-being of families and individuals. *Financial Services Review*, 5(1), 57–70.
 - Gümrük ve Ticaret Bakanlığı (2015). Tüketici Kredisi Sözleşmeleri Yönetmeliği. *Resmî Gazete* 29363, 22 May 2015 (the annual cost rate).
+- He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
 - Hirschman, A. O. (1964). The paternity of an index. *American Economic Review*, 54(5), 761.
 - IFRS Foundation. IAS 7 *Statement of Cash Flows* (classification into operating, investing and financing activities; §28, the effect of exchange rate changes on cash).
 - Israelsen, C. L. (2005). A refinement to the Sharpe ratio and information ratio. *Journal of Asset Management*, 5(6), 423–427.
 - Jackson, C., Barth, A., Bortz, A., Shao, W., & Boneh, D. (2009). Protecting browsers from DNS rebinding attacks. *ACM Transactions on the Web*, 3(1), article 2.
 - Jagannathan, R., & Ma, T. (2003). Risk reduction in large portfolios: Why imposing the wrong constraints helps. *Journal of Finance*, 58(4), 1651–1683.
 - Jobson, J. D., & Korkie, B. M. (1981). Performance hypothesis testing with the Sharpe and Treynor measures. *Journal of Finance*, 36(4), 889–908.
+- Jorion, P. (1986). Bayes–Stein estimation for portfolio analysis. *Journal of Financial and Quantitative Analysis*, 21(3), 279–292.
 - Jorion, P. (2007). *Value at Risk: The New Benchmark for Managing Financial Risk* (3rd ed.). McGraw-Hill.
 - Juster, F. T., Lupton, J. P., Smith, J. P., & Stafford, F. (2006). The decline in household saving and the wealth effect. *Review of Economics and Statistics*, 88(1), 20–27.
 - Kellison, S. G. (2009). *The Theory of Interest* (3rd ed.). McGraw-Hill/Irwin.
@@ -1133,6 +1355,7 @@ the test flatters them.
 - López de Prado, M. (2016). Building diversified portfolios that outperform out of sample. *Journal of Portfolio Management*, 42(4), 59–69.
 - Lytton, R. H., Garman, E. T., & Porter, N. M. (1991). How to use financial ratios when advising clients. *Financial Counseling and Planning*, 2, 3–23.
 - Magdon-Ismail, M., & Atiya, A. F. (2004). Maximum drawdown. *Risk*, 17(10), 99–102.
+- Maillard, S., Roncalli, T., & Teïletche, J. (2010). The properties of equally weighted risk contribution portfolios. *Journal of Portfolio Management*, 36(4), 60–70.
 - Manning, C. D., Raghavan, P., & Schütze, H. (2008). *Introduction to Information Retrieval*, chapter 13: Text classification and naive Bayes. Cambridge University Press.
 - Markowitz, H. (1952). Portfolio selection. *Journal of Finance*, 7(1), 77–91.
 - Martin, R. A. (2021). PyPortfolioOpt: portfolio optimization in Python. *Journal of Open Source Software*, 6(61), 3066.
@@ -1142,16 +1365,19 @@ the test flatters them.
 - Michaud, R. O. (1989). The Markowitz optimization enigma: Is "optimized" optimal? *Financial Analysts Journal*, 45(1), 31–42.
 - Michaud, R. O., & Michaud, R. O. (2008). *Efficient Asset Management: A Practical Guide to Stock Portfolio Optimization and Asset Allocation* (2nd ed.). Oxford University Press.
 - Microsoft. XIRR function (the worked example). https://support.microsoft.com/en-us/office/xirr-function-de1242ec-6477-445b-b11b-a303ad9adc9d
+- Newey, W. K., & West, K. D. (1987). A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. *Econometrica*, 55(3), 703–708.
 - Nocedal, J., & Wright, S. J. (2006). *Numerical Optimization* (2nd ed.). Springer.
 - OWASP. Cross-Site Request Forgery Prevention Cheat Sheet. https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
 - OWASP. Password Storage Cheat Sheet (scrypt parameters). https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 - Percival, C., & Josefsson, S. (2016). The scrypt Password-Based Key Derivation Function. RFC 7914. IETF.
+- Politis, D. N., & Romano, J. P. (1992). A circular block-resampling procedure for stationary data. In R. LePage & L. Billard (eds.), *Exploring the Limits of Bootstrap*, 263–270. Wiley.
 - Portfolio Performance. Time-weighted rate of return (TTWROR). https://help.portfolio-performance.info/en/concepts/performance/time-weighted
 - Rekhter, Y., Moskowitz, B., Karrenberg, D., de Groot, G. J., & Lear, E. (1996). Address Allocation for Private Internets. RFC 1918. IETF.
 - Schmidt, M. (2008). The Sankey diagram in energy and material flow management, Part I: History. *Journal of Industrial Ecology*, 12(1), 82–94.
 - Selinger, P. *Tutorial on multiple currency accounting*. https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html
 - Sharpe, W. F. (1966). Mutual fund performance. *Journal of Business*, 39(1), 119–138.
 - Sharpe, W. F. (1994). The Sharpe ratio. *Journal of Portfolio Management*, 21(1), 49–58.
+- Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN 2297383.
 - Tasarruf Mevduatı Sigorta Fonu (TMSF). Decisions of the Fund Board on the insured amount of deposits and participation funds, for 2025 and 2026 (Resmî Gazete, December 2024 and December 2025).
 - Türkiye Cumhuriyet Merkez Bankası (TCMB). 1 Hafta Repo (the one-week repo auction rate, the policy rate since May 2010). https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Temel+Faaliyetler/Para+Politikasi/Merkez+Bankasi+Faiz+Oranlari/1+Hafta+Repo
 - Türkiye İş Bankası. Yıllık maliyet oranının hesaplanması (a note with a worked example). https://www.isbank.com.tr/bankamizi-taniyin/Documents/hakkimizda/yillik-maliyet-orani-hesaplanmasi.pdf
