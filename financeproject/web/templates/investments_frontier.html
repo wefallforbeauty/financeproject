@@ -11,10 +11,12 @@
     <button class="btn" type="submit">{{ _("Show") }}</button>
   </div>
   {% include "_portfolio.html" %}
+  {% include "_theory_more.html" %}
 </form>
 {{ error_box(error) }}
 {% if report %}
 {% include "_theory_sample.html" %}
+{% include "_theory_options.html" %}
 <article class="card mb">
   <div class="card-head"><h2>{{ _("Risk and return above cash") }}</h2></div>
   <ul class="chart-key" aria-hidden="true">
@@ -31,11 +33,12 @@
   <div class="card-head"><h2>{{ _("Holdings") }}</h2><span class="sub">{{ _("Cash returned {rate} a year in the window", rate=percent(report.cash_grew, 1)) }}</span></div>
   <div class="table-wrap">
   <table class="data wrap-head">
-    <thead><tr><th>{{ _("Holding") }}</th><th class="num wide-only">{{ _("Value (TRY)") }}</th><th class="num wide-only">{{ _("Share now") }}</th><th class="num wide-only">{{ _("A year, in the window") }}</th><th class="num">{{ _("Above cash a year") }}</th><th class="num wide-only">{{ _("90% range") }}</th><th class="num">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th></tr></thead>
+    <thead><tr><th>{{ _("Holding") }}</th><th class="num wide-only">{{ _("Value (TRY)") }}</th><th class="num wide-only">{{ _("Share now") }}</th><th class="num wide-only">{{ _("A year, in the window") }}</th><th class="num">{{ _("Above cash a year") }}</th><th class="num wide-only">{{ _("90% range") }}</th>{% if estimated %}<th class="num">{{ _("Expected above cash") }}</th>{% endif %}<th class="num">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th></tr></thead>
     <tbody>
     {% for a in report.assets %}
-      <tr><td>{{ a.code }}</td><td class="num wide-only">{{ money(a.value, 0) }}</td><td class="num wide-only">{{ percent(a.weight, 1) }}</td><td class="num wide-only">{{ percent(a.grew, 1, sign=True) }}</td>
+      <tr><td>{{ a.code }}{% if a.candidate %} <span class="badge">{{ _("not held") }}</span>{% endif %}</td><td class="num wide-only">{{ money(a.value, 0) }}</td><td class="num wide-only">{{ percent(a.weight, 1) }}</td><td class="num wide-only">{{ percent(a.grew, 1, sign=True) }}</td>
         <td class="num">{{ percent(a.excess, 1, sign=True) }}<span class="sub narrow-only">{{ percent(a.low, 0, sign=True) }} … {{ percent(a.high, 0, sign=True) }}</span></td><td class="num sub wide-only">{{ percent(a.low, 0, sign=True) }} … {{ percent(a.high, 0, sign=True) }}</td>
+        {% if estimated %}<td class="num">{{ percent(a.expected, 1, sign=True) }}</td>{% endif %}
         <td class="num">{{ percent(a.volatility, 1) }}</td><td class="num">{{ money(a.sharpe, 2) }}</td></tr>
     {% endfor %}
     </tbody>
@@ -47,7 +50,7 @@
   <div class="card-head"><h2>{{ _("Portfolios") }}</h2>{% if report.draws %}<span class="sub">{{ _("under each weight: its range over {n} resampled histories", n=report.draws) }}</span>{% endif %}</div>
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>{{ _("Portfolio") }}</th>{% for code in sample.codes %}<th class="num">{{ code }}</th>{% endfor %}<th class="num">{{ _("Above cash a year") }}</th><th class="num">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th></tr></thead>
+    <thead><tr><th>{{ _("Portfolio") }}</th>{% for code in sample.codes %}<th class="num">{{ code }}</th>{% endfor %}<th class="num">{{ _("Expected above cash a year") if estimated else _("Above cash a year") }}</th><th class="num">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th></tr></thead>
     <tbody>
     {% for p in report.portfolios %}
       <tr><td><span class="desc">{{ _(labels[p.key])|replace("1/N", "1/\u2060N") }}</span></td>
@@ -65,6 +68,7 @@
     <p class="small muted">{{ _("Least risk and hierarchical risk parity use only how the holdings move; best return for its risk also uses their mean returns, which a few years cannot pin down. The ranges under the weights show it: the periods are drawn again with replacement and each portfolio is chosen again; the 5th to 95th percentile of each weight is shown. A wide range says the portfolio is mostly the sample's noise.") }}</p>
     <p class="small muted">{{ _("A ratio below zero says little: when less than cash was earned, less risk makes the ratio worse, not better. Read the return above cash then.") }}</p>
     <p class="small muted">{{ _("Weights are never negative (no short selling) and add up to 100%.") }}</p>
+    {% if estimated %}<p class="small muted">{{ _("The returns above cash of the portfolios, and the chart, are the expected ones the best return for its risk was chosen from; the holdings' own means in the window are in the 'Above cash a year' column of the table of holdings.") }}</p>{% endif %}
   </article>
   <article class="card">
     <h2>{{ _("Notes") }}</h2>
@@ -73,5 +77,38 @@
     <p class="small muted">{{ _("The policy rate stands in for what lira cash could earn. Deposits have paid more and less than it; give your own rate above to compare.") }}</p>
   </article>
 </div>
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card flush mb">
+    <div class="card-head"><h2>{{ _("Equal risk contribution") }}</h2>{% if report.draws %}<span class="sub">{{ _("under each weight: its range over {n} resampled histories", n=report.draws) }}</span>{% endif %}</div>
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Portfolio") }}</th>{% for code in sample.codes %}<th class="num">{{ code }}</th>{% endfor %}<th class="num">{{ _("Expected above cash a year") if estimated else _("Above cash a year") }}</th><th class="num">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th></tr></thead>
+      <tbody>
+      {% set p = report.erc %}
+        <tr><td><span class="desc">{{ _(labels[p.key]) }}</span></td>
+          {% for w in p.weights %}<td class="num">{{ percent(w, 0) }}{% if p.low is not none %}<span class="sub block">{{ percent(p.low[loop.index0], 0) }} … {{ percent(p.high[loop.index0], 0) }}</span>{% endif %}</td>{% endfor %}
+          <td class="num">{{ percent(p.excess, 1, sign=True) }}</td><td class="num">{{ percent(p.volatility, 1) }}</td><td class="num">{{ money(p.sharpe, 2) }}</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="pager">{{ _("Every holding brings the same share of the portfolio's risk. It needs no means, only how the holdings move together.") }}</p>
+  </article>
+  <article class="card flush mb">
+    <div class="card-head"><h2>{{ _("Where each portfolio's risk comes from") }}</h2></div>
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Portfolio") }}</th>{% for code in sample.codes %}<th class="num">{{ code }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for p in (report.portfolios + [report.erc]) %}
+        <tr><td><span class="desc">{{ _(labels[p.key])|replace("1/N", "1/\u2060N") }}</span></td>
+          {% for share in report.contributions[p.key] %}<td class="num">{{ percent(share, 0) }}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="pager">{{ _("A holding's share of the risk is its weight times how much the variance moves when the weight grows, over the variance. A share above the weight says the holding moves with the rest; a negative share, that it offsets them.") }}</p>
+  </article>
+</details>
 {% endif %}
 {% endblock %}

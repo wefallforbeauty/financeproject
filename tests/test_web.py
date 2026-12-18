@@ -910,6 +910,8 @@ REPORT_PAGES = [
     "/debts/payoff", "/debts/calculators", "/investments", "/investments/risk?window=60", "/investments/concentration",
     "/investments/frontier", "/investments/frontier?frequency=daily&covariance=sample&risk_free=40",
     "/investments/backtest", "/investments/backtest?window=20&step=2", "/rules",
+    "/investments/frontier?unit=usd&cap=60&expected=bayes_stein", "/investments/frontier?unit=gold&expected=black_litterman",
+    "/investments/backtest?window=20&step=2&cap=60&cost=0.5&expected=bayes_stein",
 ]
 
 
@@ -1187,6 +1189,77 @@ def test_portfolio_pages(demo_web):
     assert answer.status_code == 200 and "at least two holdings" in answer.text
     assert demo_web.get("/investments/frontier", params={"risk_free": "x"}).status_code in (200, 400)
     assert "Cash over the same days" in demo_web.get("/investments").text
+    # the more options stay folded away until used; the page does not show their parts when nothing was asked for
+    frontier = demo_web.get("/investments/frontier").text
+    assert "<summary>More options</summary>" in frontier and "<summary>More details</summary>" in frontier
+    assert "Equal risk contribution" in frontier and "Where each portfolio&#39;s risk comes from" in frontier
+    assert "Expected above cash" not in frontier and "not held" not in frontier and "Measured in" not in frontier.split("More options")[0]
+    backtest = demo_web.get("/investments/backtest").text
+    assert "<summary>More options</summary>" in backtest and 'name="cost"' in backtest and 'name="cost"' not in frontier
+    assert "p (robust)" in backtest and "Costs a year" not in backtest and "Costs:" not in backtest
+
+
+def add_extra_fund(path: Path) -> None:
+    """A fund the demo household does not hold, with made-up prices on the days the demo's fund has them."""
+    import random
+
+    from financeproject.ledger.models import Commodity, Price
+    from financeproject.prices.store import upsert_price
+
+    with opened(path) as s:
+        days = sorted(s.scalars(select(Price.date).where(Price.commodity_code == "DEMO.FUND", Price.quote_code == "TRY")))
+        s.add(Commodity(code="DEMO.EXTRA", name="Made-up extra fund", kind="fund", decimals=4, price_source="manual"))
+        s.flush()
+        rng, price = random.Random(5), 3.0
+        for d in days:
+            price *= 1 + rng.gauss(0.0006, 0.009)
+            upsert_price(s, "DEMO.EXTRA", "TRY", d, D(f"{price:.5f}"), "test")
+
+
+def test_portfolio_pages_with_the_more_options(demo_web):
+    add_extra_fund(config.data_dir() / "demo-copy.sqlite")
+    # a fund that is not held is offered as a box to tick, and weighed with a weight of zero when ticked
+    page = demo_web.get("/investments/frontier").text
+    assert 'name="also" value="DEMO.EXTRA"' in page and "Made-up extra fund" in page
+    page = demo_web.get(
+        "/investments/frontier",
+        params={"also": "DEMO.EXTRA", "unit": "usd", "cap": "60", "expected": "bayes_stein", "risk_free": "40"},
+    ).text
+    chart = json.loads(re.search(r'<script type="application/json" id="frontier-data">(.*?)</script>', page, re.DOTALL).group(1))
+    assert {a["name"] for a in chart["assets"]} == {"DEMO.FUND", "DEMO.SHARE", "USD", "XAU_G", "DEMO.EXTRA"}
+    for text in ("Measured in USD", "At most 60% in any one holding", "Shrunk towards a common value", "Expected above cash",
+                 "not held", 'value="DEMO.EXTRA" checked', "More options (4)", "Equal risk contribution"):
+        assert text in page, text
+    assert re.search(r'<option value="usd" selected>', page) and re.search(r'<option value="bayes_stein" selected>', page)
+    assert 'name="cap" value="60"' in page
+    # a cap that cannot hold everything, a unit without prices: explained, not failed
+    answer = demo_web.get("/investments/frontier", params={"cap": "10"})
+    assert answer.status_code == 200 and "cannot hold everything" in answer.text
+    assert demo_web.get("/investments/frontier", params={"cap": "x"}).status_code in (200, 400)
+    assert demo_web.get("/investments/frontier", params={"unit": "euro", "expected": "tea"}).status_code == 200  # the defaults
+    assert demo_web.get("/investments/frontier", params={"also": "NOPE.X"}).status_code == 200
+    # the same on the out-of-sample page, with costs
+    page = demo_web.get(
+        "/investments/backtest",
+        params={"window": "20", "step": "4", "also": "DEMO.EXTRA", "cap": "50", "cost": "0.5", "expected": "black_litterman"},
+    ).text
+    for text in ("Costs: 0.50% of every amount", "Black-Litterman", "Costs a year", "p (robust)", "At most 50% in any one holding",
+                 "More options (4)", 'name="cost" value="0.5"', "Equal risk contribution"):
+        assert text in page, text
+    assert page.count('data-chart="ahead"') == 4
+    assert "Costs: 0" not in demo_web.get("/investments/backtest", params={"window": "20", "cost": "0"}).text
+    assert demo_web.get("/investments/backtest", params={"window": "20", "cost": "100"}).status_code in (200, 400)
+    # in Turkish
+    config.save_setting("display", "language", "tr")
+    page = demo_web.get(
+        "/investments/frontier", params={"also": "DEMO.EXTRA", "unit": "usd", "cap": "60", "expected": "bayes_stein"}
+    ).text
+    for text in ("Daha fazla seçenek (4)", "Daha fazla ayrıntı", "Eşit risk katkısı", "elde değil", "USD cinsinden ölçülür",
+                 "Her portföyün riski nereden geliyor", "Beklenen, nakdin üstünde"):
+        assert text in page, text
+    assert "More options" not in page and "Measured in" not in page
+    page = demo_web.get("/investments/backtest", params={"window": "20", "step": "4", "cost": "0.5"}).text
+    assert "p (dayanıklı)" in page and "Yıllık maliyet" in page and "Maliyet: bir yeniden dengelemede" in page
 
 
 def test_price_update_takes_an_earlier_first_day(web):
