@@ -1,0 +1,12 @@
+{% set cost = with_cost and report.cost %}
+{% if sample.unit != "TRY" or sample.candidates or report.cap or report.returns != "sample" or cost %}
+<div class="alerts">
+  <div class="alert info"><span class="icon" aria-hidden="true">i</span><div class="text lines">
+    {% if sample.unit != "TRY" %}<p>{{ _("Measured in {unit}, above cash, which here is {unit} itself earning {rate} a year (Cash earns gives another rate). A holding that does not move against it counts as cash and is left out.", unit=_(unit_labels[sample.unit]), rate=percent(sample.cash_now, 1)) }}{% if sample.cpi_extrapolated %} {{ _("Real TRY: the CPI after its last published month is not known yet; prices are held at that month's level.") }}{% endif %}</p>{% endif %}
+    {% if sample.candidates %}<p>{{ _("Not held, weighed all the same: {names}. They start at a weight of zero; the portfolios may choose them.", names=sample.candidates|join(", ")) }}</p>{% endif %}
+    {% if report.cap %}<p>{{ _("At most {cap} in any one holding in least risk, the best return for its risk and the frontier. Hierarchical risk parity and equal risk contribution follow their own rules.", cap=percent(report.cap, 0)) }}{% if report.over_cap is defined %}{% for key, widest in report.over_cap %} {{ _("{name} has {share} in one holding.", name=_(labels[key]), share=percent(widest, 0)) }}{% endfor %}{% endif %}</p>{% endif %}
+    {% if report.returns != "sample" %}<p>{{ _("The best return for its risk is chosen from means estimated this way: {way}.", way=_(means_labels[report.returns])) }}{% if report.returns_shrink is defined and report.returns_shrink is not none %} {{ _("The means were moved {share} of the way towards one value.", share=percent(report.returns_shrink, 0)) }}{% endif %}</p>{% endif %}
+    {% if cost %}<p>{{ _("Costs: {cost} of every amount bought or sold at a rebalancing, taken off the returns below.", cost=percent(report.cost, 2)) }}</p>{% endif %}
+  </div></div>
+</div>
+{% endif %}

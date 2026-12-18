@@ -269,6 +269,8 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .alert.ok .icon { background: #0a7a0a; }
 .alert .text { flex: 1; min-width: 0; }
 .alert .text strong { font-weight: 600; }
+.alert .text.lines p { margin: 0 0 0.4rem; }
+.alert .text.lines p:last-child { margin-bottom: 0; }
 .alert a { white-space: nowrap; font-weight: 550; }
 
 /* ------------------------------------------------------------------ forms */

@@ -14,6 +14,16 @@ a rate given. A holding that barely moves against cash (a money market fund)
 counts as cash and is left out: its ratio of return to risk would divide by
 almost nothing.
 
+**The more parts** (05b) are options and extra results, shown under "more" in
+the interface: the same reports measured in dollars, grams of gold or real
+lira (cash is then that unit itself, earning nothing unless a rate is given);
+holdings the ledger knows but the accounts do not hold, looked at as
+candidates; a cap on every holding; other estimates of the means for the best
+ratio (Bayes–Stein, Black–Litterman); the equal risk contribution portfolio
+and the share of each portfolio's risk that every holding brings; trading
+costs and a test of the Sharpe ratios that allows for autocorrelation and
+heavy tails, out of sample.
+
 Everything here describes the past of a short sample. It is not advice.
 """
 
@@ -21,10 +31,12 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 import numpy as np
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from financeproject.core import portfolio as pf
@@ -32,10 +44,17 @@ from financeproject.core.kinds import ASSET
 from financeproject.core.rates import RateSteps, constant, effective_annual
 from financeproject.core.valuation import value_positions
 from financeproject.errors import FinanceError
+from financeproject.ledger.models import Commodity
 from financeproject.ledger.queries import positions_at
 from financeproject.prices.store import load_rates, stored_splits
 from financeproject.reports.context import MarketData, load_market_data
-from financeproject.reports.investments import portfolio_accounts, recorded_splits
+from financeproject.reports.investments import (
+    REAL,
+    UNITS,
+    portfolio_accounts,
+    recorded_splits,
+    unit_rates,
+)
 
 DAILY, WEEKLY, MONTHLY = "daily", "weekly", "monthly"
 PERIODS = {DAILY: 252, WEEKLY: 52, MONTHLY: 12}
@@ -58,14 +77,26 @@ Z90 = 1.645
 NOW = "now"
 MAX_SHARPE = pf.MAX_SHARPE
 ORDER = (NOW, pf.EQUAL, pf.MIN_VARIANCE, pf.MAX_SHARPE, pf.HRP)
+MORE_ORDER = (pf.ERC,)
+"""The portfolios of the "more" parts, after those of ``ORDER``."""
 LABELS = {
     NOW: "What you hold now",
     pf.EQUAL: "Equal weights (1/N)",
     pf.MIN_VARIANCE: "Least risk",
     pf.MAX_SHARPE: "Best return for its risk",
     pf.HRP: "Hierarchical risk parity",
+    pf.ERC: "Equal risk contribution",
 }
 """How the reports name the portfolios."""
+TRY_UNIT = "TRY"
+UNIT_CASH = "unit"
+"""The source of the cash rate when the unit is not lira: the unit itself, which earns nothing."""
+MEANS_LABELS = {
+    pf.SAMPLE_MEANS: "The window's own means",
+    pf.BAYES_STEIN: "Shrunk towards a common value (Bayes-Stein)",
+    pf.BLACK_LITTERMAN: "Blended with what you hold now (Black-Litterman)",
+}
+"""How the ways to estimate the expected returns are named."""
 
 
 @dataclass(frozen=True)
@@ -85,10 +116,11 @@ class Sample:
     frequency: str
     accounts: tuple[str, ...]
     rate_source: str
+    """``given`` (by hand), ``unit`` (the unit itself, in dollars, gold or real lira), ``bundled`` or the policy rate."""
     cash_now: float
     """What cash earns a year at the rate of the last day (compounded)."""
     rate_from: date | None
-    """The day the rate in force took effect (``None`` for a rate given)."""
+    """The day the rate in force took effect (``None`` for a rate given and for cash in another unit)."""
     cash_like: tuple[str, ...] = ()
     unpriced: tuple[str, ...] = ()
     sparse: tuple[str, ...] = ()
@@ -96,6 +128,12 @@ class Sample:
     limited_by: str | None = None
     """The asset whose prices start last."""
     jumps: tuple[tuple[str, date, float], ...] = ()
+    unit: str = TRY_UNIT
+    """What the returns are measured in. In dollars, gold or real lira cash is the unit itself."""
+    candidates: tuple[str, ...] = ()
+    """Holdings that are looked at without being held (their weight now is zero)."""
+    cpi_extrapolated: bool = False
+    """The unit is real lira and the period ends after the last published CPI month."""
 
     @property
     def periods(self) -> int:
@@ -168,6 +206,63 @@ def _first_priced(market: MarketData, code: str) -> date:
     raise FinanceError(f"No price of {code}: get prices with 'finance price update'.")
 
 
+def check_options(unit: str, cap: float | None, returns: str, cost: float = 0.0) -> None:
+    """The options of the more parts, refused in plain words when they make no sense."""
+    if unit not in UNITS:
+        raise FinanceError(f"The unit is one of: {', '.join(UNITS)}.")
+    if returns not in pf.RETURN_ESTIMATORS:
+        raise FinanceError(f"The expected returns are estimated one of these ways: {', '.join(pf.RETURN_ESTIMATORS)}.")
+    if cap is not None and not 0 < cap <= 1:
+        raise FinanceError("The cap is a share of the portfolio, above 0 and up to 100 %.")
+    if not 0 <= cost < 1:
+        raise FinanceError("The cost of trading is a share of what is bought and sold, from 0 up to 100 %.")
+
+
+def check_cap(cap: float | None, n: int) -> None:
+    if cap is not None and cap * n < 1 - 1e-9:
+        raise FinanceError(
+            f"A cap of {cap * 100:.1f} % per holding cannot hold everything in {n} holdings: it must be at least "
+            f"{100 / n:.1f} %."
+        )
+
+
+def unit_factors(market: MarketData, days: list[date], unit: str) -> np.ndarray | None:
+    """What turns an amount of lira on each day into ``unit`` (``None`` for the lira itself)."""
+    if unit == TRY_UNIT:
+        return None
+    rates = unit_rates(market, days)[unit]
+    if rates is None:
+        what = "consumer prices (CPI)" if unit == REAL else "prices of the dollar" if unit == "USD" else "prices of gold"
+        raise FinanceError(
+            f"Not every day of the window has {what}, which {unit} needs. Get them with 'finance price update', "
+            "or choose another unit."
+        )
+    return np.array([rates[d] for d in days])
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A commodity the ledger knows and prices but the accounts do not hold."""
+
+    code: str
+    name: str
+    kind: str
+
+
+def candidate_assets(
+    session: Session, paths: list[str] | None = None, market: MarketData | None = None, on: date | None = None
+) -> list[Candidate]:
+    """The commodities with prices that the accounts do not hold now: what could be looked at besides the holdings."""
+    market = market or load_market_data(session)
+    on = on or date.today()
+    held, _ = current_values(session, market, portfolio_accounts(session, paths), on)
+    out = []
+    for c in session.scalars(select(Commodity).order_by(Commodity.code)):
+        if c.code != market.book.base and c.code not in held and market.book.resolve(c.code, on) is not None:
+            out.append(Candidate(c.code, c.name, c.kind))
+    return out
+
+
 def build_sample(
     session: Session,
     *,
@@ -178,15 +273,37 @@ def build_sample(
     risk_free: float | None = None,
     market: MarketData | None = None,
     years: int = YEARS,
+    unit: str = TRY_UNIT,
+    also: Sequence[str] = (),
 ) -> Sample:
     """The holdings' returns from ``start`` (default: as far back as every holding has prices, at most
-    ``years`` years) to ``end``. ``risk_free`` is a yearly rate in per cent that replaces the policy rate."""
+    ``years`` years) to ``end``. ``risk_free`` is a yearly rate in per cent that replaces the policy rate.
+
+    ``unit`` is what returns are measured in (TRY, real TRY, USD, grams of gold). In lira cash is lira at the policy
+    rate; in another unit cash is that unit itself, which earns nothing unless ``risk_free`` gives a rate, and the
+    holdings that do not move against it (dollars in dollars) count as cash. Lira cash valued in the unit would
+    move with it, and the returns above it would hardly depend on the unit at all (a lira return above lira cash,
+    times the unit's own change). ``also`` lists commodities that are not held and are looked at all the same:
+    they take part with a weight of zero now."""
     if frequency not in PERIODS:
         raise FinanceError(f"The frequency is one of: {', '.join(PERIODS)}.")
+    check_options(unit, None, pf.SAMPLE_MEANS)
     market = market or load_market_data(session)
     end = end or date.today()
     accounts = portfolio_accounts(session, paths)
     values, unpriced = current_values(session, market, accounts, end)
+    extra = tuple(dict.fromkeys(code.strip().upper() for code in also if code.strip()))
+    for code in extra:
+        if code == market.book.base:
+            raise FinanceError(f"{code} is cash, not something to hold and weigh.")
+        if code not in values:
+            if session.get(Commodity, code) is None:
+                raise FinanceError(
+                    f"Unknown commodity {code}: add it with 'finance commodity add' and get its prices with "
+                    "'finance price update'."
+                )
+            values[code] = 0.0
+    candidates = tuple(c for c in extra if values[c] == 0.0)
     codes = sorted(values)
     if len(codes) < 2:
         raise FinanceError("Portfolio theory needs at least two holdings with prices; these accounts hold fewer.")
@@ -216,7 +333,9 @@ def build_sample(
                 quiet[code] += 1
     if (prices <= 0).any():
         raise FinanceError(f"{codes[int(np.argmax((prices <= 0).any(axis=0)))]} has a price of zero; correct it with 'finance price add'.")
-    returns = prices[1:] / prices[:-1] - 1
+    factors = unit_factors(market, days, unit)
+    in_unit = prices if factors is None else prices * factors[:, None]
+    returns = in_unit[1:] / in_unit[:-1] - 1
     # a holding priced now and then would look calm, even like cash: it is left out, and said so
     sparse = tuple(c for c in codes if quiet[c] > (len(days) - 1) * SPARSE)
     if risk_free is not None:
@@ -224,6 +343,8 @@ def build_sample(
             raise FinanceError("The risk-free rate must be above −100 %.")
         rates, source, rate_from = constant(risk_free), "given", None
         cash_now = risk_free / 100
+    elif unit != TRY_UNIT:
+        rates, source, rate_from, cash_now = constant(0.0), UNIT_CASH, None, 0.0
     else:
         rates, source = load_rates(session)
         if not rates or rates.first > days[0]:
@@ -249,10 +370,14 @@ def build_sample(
     )
     kept = tuple(codes[j] for j in keep)
     worth = np.array([values[c] for c in kept])
+    if worth.sum() <= 0:
+        raise FinanceError("What the accounts hold moves like cash; there is nothing to weigh the others against.")
     return Sample(
         kept, days, returns[:, keep], cash, worth / worth.sum(), {c: values[c] for c in kept}, frequency,
         tuple(a.path for a in accounts), source, cash_now, rate_from, cash_like, tuple(unpriced),
         sparse, limited_by if (firsts[limited_by] - floor).days > SHORTER else None, jumps,
+        unit, tuple(c for c in candidates if c in kept),
+        unit == REAL and market.deflator is not None and market.deflator.is_extrapolated(days[-1]),
     )
 
 
@@ -273,6 +398,11 @@ class AssetLine:
     """The 90 % range of that mean."""
     volatility: float
     sharpe: float | None
+    expected: float | None = None
+    """The mean above cash, a year, that the portfolios were chosen with (it differs from ``excess`` when the
+    means are estimated by Bayes–Stein or Black–Litterman)."""
+    candidate: bool = False
+    """Not held: looked at because it was asked for."""
 
 
 @dataclass(frozen=True)
@@ -302,8 +432,26 @@ class FrontierReport:
     draws: int
     order: list[str] = field(default_factory=list)
     """The assets as the tree of hierarchical risk parity orders them."""
+    cap: float | None = None
+    """The largest share any holding may have in least risk, the best ratio and along the frontier."""
+    returns: str = pf.SAMPLE_MEANS
+    """How the means the best ratio is chosen from were estimated."""
+    returns_shrink: float | None = None
+    """For Bayes–Stein: how far the means were moved towards the common value (0–1)."""
+    erc: PortfolioLine | None = None
+    """The equal risk contribution portfolio (a "more" part)."""
+    contributions: dict[str, list[float]] = field(default_factory=dict)
+    """For each portfolio (and ``erc``), the share of its risk each holding brings."""
+    over_cap: list[tuple[str, float]] = field(default_factory=list)
+    """Portfolios the cap does not apply to (hierarchical risk parity, equal risk contribution) whose largest weight is above it."""
+
+    @property
+    def unit(self) -> str:
+        return self.sample.unit
 
     def portfolio(self, key: str) -> PortfolioLine | None:
+        if key == pf.ERC:
+            return self.erc
         return next((p for p in self.portfolios if p.key == key), None)
 
 
@@ -330,14 +478,30 @@ def frontier_report(
     method: str = pf.SHRUNK,
     draws: int = 200,
     market: MarketData | None = None,
+    unit: str = TRY_UNIT,
+    cap: float | None = None,
+    returns: str = pf.SAMPLE_MEANS,
+    also: Sequence[str] = (),
 ) -> FrontierReport:
+    """The efficient portfolios of the holdings.
+
+    The more parts: ``unit`` (what the returns are measured in), ``cap`` (the most any holding may have, as a
+    fraction, in least risk, the best ratio and the frontier), ``returns`` (how the means are estimated for the
+    best ratio) and ``also`` (commodities that are not held but are weighed all the same)."""
     if method not in pf.COVARIANCES:
         raise FinanceError(f"The covariance is one of: {', '.join(pf.COVARIANCES)}.")
-    sample = build_sample(session, start=start, end=end, paths=paths, frequency=frequency, risk_free=risk_free, market=market)
+    check_options(unit, cap, returns)
+    sample = build_sample(
+        session, start=start, end=end, paths=paths, frequency=frequency, risk_free=risk_free, market=market, unit=unit, also=also,
+    )
     excess, periods = sample.excess, sample.periods
     t, n = excess.shape
+    check_cap(cap, n)
+    cap = None if cap is not None and cap >= 1 else cap
     mean = excess.mean(axis=0)
     cov = pf.covariance(excess, method)
+    expected = pf.expected_returns(excess, cov, returns, sample.weights)
+    shrink = pf.bayes_stein(mean, pf.sample_covariance(excess), t)[1] if returns == pf.BAYES_STEIN else None
     span = (sample.end - sample.start).days
     sd = np.sqrt(np.diag(pf.sample_covariance(excess)))  # for the error of the mean
     risk = np.sqrt(np.diag(cov))  # the volatility the portfolios are built on, so that all of one holding is that holding
@@ -349,11 +513,12 @@ def frontier_report(
             code, float(sample.weights[j]), sample.values[code], _annual_growth(total, span), float(mean[j] * periods),
             float((mean[j] - Z90 * se) * periods), float((mean[j] + Z90 * se) * periods), float(risk[j] * math.sqrt(periods)),
             float(mean[j] / risk[j] * math.sqrt(periods)) if risk[j] > 0 else None,
+            float(expected[j] * periods), code in sample.candidates,
         ))
 
     def line(key: str, w: np.ndarray, spread: pf.Resampled | None = None) -> PortfolioLine:
         vol = math.sqrt(float(w @ cov @ w) * periods)
-        ex = float(mean @ w) * periods
+        ex = float(expected @ w) * periods
         return PortfolioLine(
             key, [float(x) for x in w], ex, vol, ex / vol if vol > 0 else None,
             None if spread is None else [float(x) for x in spread.low],
@@ -361,19 +526,25 @@ def frontier_report(
             None if spread is None else [float(x) for x in spread.mean],
         )
 
-    chosen = _settled(lambda: {s: pf.choose(s, excess, method) for s in pf.STRATEGIES})
-    spreads = _settled(lambda: pf.resample(excess, (pf.MIN_VARIANCE, pf.MAX_SHARPE, pf.HRP), method, draws)) if draws > 0 else {}
+    options = {"cap": cap, "returns": returns, "prior": sample.weights}
+    chosen = _settled(lambda: {s: pf.choose(s, excess, method, **options) for s in pf.STRATEGIES + pf.MORE_STRATEGIES})
+    resampled = (pf.MIN_VARIANCE, pf.MAX_SHARPE, pf.HRP, pf.ERC)
+    spreads = _settled(lambda: pf.resample(excess, resampled, method, draws, **options)) if draws > 0 else {}
     portfolios = [line(NOW, sample.weights)]
-    portfolios += [line(s, w, spreads.get(s)) for s, w in chosen.items() if w is not None]
+    portfolios += [line(s, w, spreads.get(s)) for s, w in chosen.items() if w is not None and s in pf.STRATEGIES]
+    erc = line(pf.ERC, chosen[pf.ERC], spreads.get(pf.ERC))
     curve = [
-        (math.sqrt(float(w @ cov @ w) * periods), float(mean @ w) * periods)
-        for w in _settled(lambda: pf.frontier(mean, cov))
+        (math.sqrt(float(w @ cov @ w) * periods), float(expected @ w) * periods)
+        for w in _settled(lambda: pf.frontier(expected, cov, cap=cap))
     ]
+    contributions = {p.key: [float(x) for x in pf.risk_contributions(np.array(p.weights), cov)] for p in (*portfolios, erc)}
+    ruled = [p for p in (*portfolios, erc) if p.key in (pf.HRP, pf.ERC)]  # the cap does not apply to these
+    over = [] if cap is None else [(p.key, max(p.weights)) for p in ruled if max(p.weights) > cap + 1e-9]
     cash_total = float(np.prod(1 + sample.cash) - 1)
     shrinkage = pf.ledoit_wolf(excess)[1] if method == pf.SHRUNK else None
     return FrontierReport(
         sample, method, shrinkage, assets, portfolios, curve, _annual_growth(cash_total, span), draws,
-        [sample.codes[i] for i in pf.hrp_order(cov)],
+        [sample.codes[i] for i in pf.hrp_order(cov)], cap, returns, shrink, erc, contributions, over,
     )
 
 
@@ -384,7 +555,7 @@ def frontier_report(
 class WalkLine:
     key: str
     grew: float
-    """Return a year over the test (compounded)."""
+    """Return a year over the test (compounded), after trading costs."""
     excess: float
     volatility: float
     sharpe: float | None
@@ -396,6 +567,10 @@ class WalkLine:
     """Its growth of 1 over that of equal weights, minus 1, at each day of the test."""
     weights: list[float]
     fallbacks: int = 0
+    robust_p: float | None = None
+    """The same, by the test that allows for autocorrelation and heavy tails (Ledoit & Wolf)."""
+    fees: float = 0.0
+    """Trading costs paid a year, as a share of the portfolio's value."""
 
 
 @dataclass(frozen=True)
@@ -408,10 +583,20 @@ class WalkReport:
     """The days of the test, the first being its start."""
     lines: list[WalkLine]
     cash_grew: float
+    cap: float | None = None
+    returns: str = pf.SAMPLE_MEANS
+    cost: float = 0.0
+    """The share of every amount bought or sold that went in costs."""
+    extra: list[WalkLine] = field(default_factory=list)
+    """The portfolios of the "more" part (equal risk contribution)."""
 
     @property
     def tested(self) -> int:
         return len(self.days) - 1
+
+    @property
+    def unit(self) -> str:
+        return self.sample.unit
 
 
 def walk_report(
@@ -426,11 +611,27 @@ def walk_report(
     window: int | None = None,
     step: int | None = None,
     market: MarketData | None = None,
+    unit: str = TRY_UNIT,
+    cap: float | None = None,
+    returns: str = pf.SAMPLE_MEANS,
+    also: Sequence[str] = (),
+    cost: float = 0.0,
+    robust_draws: int = 1000,
 ) -> WalkReport:
+    """Each portfolio chosen from the past only, held, chosen again.
+
+    The more parts: ``unit``, ``cap``, ``returns`` and ``also`` as in :func:`frontier_report`; ``cost`` (the share of
+    every amount bought or sold that is paid in costs, as a fraction); and the robust test of every Sharpe ratio
+    against equal weights (``robust_draws`` bootstrap draws)."""
     if method not in pf.COVARIANCES:
         raise FinanceError(f"The covariance is one of: {', '.join(pf.COVARIANCES)}.")
-    sample = build_sample(session, start=start, end=end, paths=paths, frequency=frequency, risk_free=risk_free, market=market)
+    check_options(unit, cap, returns, cost)
+    sample = build_sample(
+        session, start=start, end=end, paths=paths, frequency=frequency, risk_free=risk_free, market=market, unit=unit, also=also,
+    )
     t, n = sample.returns.shape
+    check_cap(cap, n)
+    cap = None if cap is not None and cap >= 1 else cap
     window = window or min(WINDOWS[frequency], t // 2)
     step = step or STEPS[frequency]
     if window < max(n + 2, 10):
@@ -444,33 +645,45 @@ def walk_report(
         )
     periods = sample.periods
     cash = sample.cash[window:]
+    options = {"cap": cap}
     choosers = {
         NOW: lambda s: sample.weights,
         pf.EQUAL: lambda s: pf.equal_weights(n),
-        pf.MIN_VARIANCE: lambda s: pf.choose(pf.MIN_VARIANCE, s, method),
-        pf.MAX_SHARPE: lambda s: pf.choose(pf.MAX_SHARPE, s, method),
+        pf.MIN_VARIANCE: lambda s: pf.choose(pf.MIN_VARIANCE, s, method, **options),
+        pf.MAX_SHARPE: lambda s: pf.choose(pf.MAX_SHARPE, s, method, returns=returns, prior=sample.weights, **options),
         pf.HRP: lambda s: pf.choose(pf.HRP, s, method),
+        pf.ERC: lambda s: pf.choose(pf.ERC, s, method),
     }
     walks = _settled(lambda: {
-        key: pf.walk_forward(sample.returns, sample.cash, window, step, chooser, lambda s: pf.choose(pf.MIN_VARIANCE, s, method))
+        key: pf.walk_forward(
+            sample.returns, sample.cash, window, step, chooser, lambda s: pf.choose(pf.MIN_VARIANCE, s, method, **options), cost,
+        )
         for key, chooser in choosers.items()
     })
     days = sample.days[window:]
     span = (days[-1] - days[0]).days
+    years = max(span, 1) / 365
     base = walks[pf.EQUAL].returns
     base_growth = np.cumprod(1 + base)
-    lines = []
-    for key in ORDER:
+
+    def make(key: str) -> WalkLine:
         walk = walks[key]
         excess = walk.returns - cash
         growth = np.cumprod(1 + walk.returns)
-        lines.append(WalkLine(
+        against = key != pf.EQUAL
+        return WalkLine(
             key, _annual_growth(float(growth[-1] - 1), span), float(excess.mean() * periods),
             float(excess.std(ddof=1) * math.sqrt(periods)), pf.sharpe(excess, periods), pf.max_drawdown(walk.returns),
-            walk.turnover, None if key == pf.EQUAL else pf.sharpe_difference_p(excess, base - cash),
+            walk.turnover, pf.sharpe_difference_p(excess, base - cash) if against else None,
             [0.0, *(float(x) for x in growth / base_growth - 1)], [float(x) for x in walk.weights], walk.fallbacks,
-        ))
-    return WalkReport(sample, method, window, step, days, lines, _annual_growth(float(np.prod(1 + cash) - 1), span))
+            pf.sharpe_difference_robust_p(excess, base - cash, draws=robust_draws) if against and robust_draws > 0 else None,
+            walk.fees / years,
+        )
+
+    return WalkReport(
+        sample, method, window, step, days, [make(key) for key in ORDER],
+        _annual_growth(float(np.prod(1 + cash) - 1), span), cap, returns, cost, [make(key) for key in MORE_ORDER],
+    )
 
 
 # --------------------------------------------------------------------------- cash as a benchmark of the returns
