@@ -60,7 +60,7 @@
     </tbody>
   </table>
   </div>
-  {% if not best %}<p class="pager">{{ _("No best return for its risk: no holding earned more than cash in the window.") }}</p>{% endif %}
+  {% if not best %}<p class="pager">{% if estimated %}{{ _("No best return for its risk: no holding is expected to earn more than cash.") }}{% else %}{{ _("No best return for its risk: no holding earned more than cash in the window.") }}{% endif %}</p>{% endif %}
 </article>
 <div class="grid two">
   <article class="card">

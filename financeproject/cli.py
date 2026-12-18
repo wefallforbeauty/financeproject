@@ -2680,7 +2680,8 @@ def concentration(
 
 FrequencyOption = Annotated[str, typer.Option(help="Returns of each: weekly (default), daily or monthly")]
 RiskFreeOption = Annotated[
-    Optional[str], typer.Option("--risk-free", help="What cash earns, % a year (default: the TCMB policy rate of each day)")
+    Optional[str],
+    typer.Option("--risk-free", help="What cash earns, % a year (default: the TCMB policy rate of each day; 0 in another --unit)"),
 ]
 CovarianceOption = Annotated[str, typer.Option(help="shrunk (Ledoit-Wolf, default) or sample")]
 
@@ -2692,6 +2693,7 @@ def _sample_lines(sample, what: str) -> None:
     )
     _print_accounts(sample.accounts)
     rate = f"given: {_pct(sample.cash_now, 2)} a year" if sample.rate_source == "given" else (
+        f"{sample.unit} itself, {_pct(sample.cash_now, 2)} a year" if sample.rate_source == "unit" else
         f"TRY at the TCMB policy rate, now {_pct(sample.cash_now, 1)} a year compounded (rate of {sample.rate_from}"
         + (", the copy shipped with the program; run 'finance price update'" if sample.rate_source == "bundled" else "")
         + ")"
@@ -2725,7 +2727,7 @@ UnitOption = Annotated[
     str,
     typer.Option(
         "--unit",
-        help="What returns are measured in: try (default), usd, gold (grams) or real (real TRY). Cash stays lira cash, valued in it",
+        help="What returns are measured in: try (default), usd, gold (grams) or real (real TRY). Cash is then the unit itself (0 % unless --risk-free)",
     ),
 ]
 MaxWeightOption = Annotated[
@@ -2740,7 +2742,7 @@ AlsoOption = Annotated[
     Optional[list[str]],
     typer.Option("--also", help="A commodity you do not hold, weighed all the same (repeatable), for example TEFAS.AFT"),
 ]
-MoreOption = Annotated[bool, typer.Option("--more", help="Show more: the share of each portfolio's risk, equal risk contribution, robust tests")]
+MoreOption = Annotated[bool, typer.Option("--more", help="Show more: equal risk contribution, and below it the details of the figures")]
 
 
 def _more_options(unit: str, max_weight: str | None, expected: str, also: list[str] | None) -> dict:
@@ -2767,8 +2769,9 @@ def _option_lines(report) -> None:
     sample = report.sample
     if sample.unit != TRY_UNIT:
         console.print(
-            f"[dim]Measured in {escape(sample.unit)}; cash is lira cash at the policy rate, valued in it, so it moves with the exchange "
-            "rate (or prices) too.[/]"
+            f"[dim]Measured in {escape(sample.unit)}, above cash, which here is {escape(sample.unit)} itself earning "
+            f"{_pct(sample.cash_now, 1)} a year (--risk-free gives another rate). A holding that does not move against it "
+            "counts as cash and is left out.[/]"
         )
         if sample.cpi_extrapolated:
             console.print("[dim]The period ends after the last CPI month: prices are held constant since.[/]")
@@ -2834,7 +2837,8 @@ def frontier(
         )
     console.print(t)
     console.print(f"[dim]Cash returned {_pct(report.cash_grew, 1)} a year in the window.[/]")
-    t = table("Portfolio", *(f"{escape(c)}>" for c in sample.codes), "Above cash a year>", "Volatility>", "Ratio>")
+    above = "Expected above cash a year>" if estimated else "Above cash a year>"
+    t = table("Portfolio", *(f"{escape(c)}>" for c in sample.codes), above, "Volatility>", "Ratio>")
     for p in report.portfolios:
         t.add_row(
             LABELS[p.key], *(_pct(w, 0) for w in p.weights), _pct(p.excess, 1), _pct(p.volatility, 1),
@@ -2842,7 +2846,13 @@ def frontier(
         )
     console.print(t)
     if report.portfolio("max_sharpe") is None:
-        console.print("[dim]No best return for its risk: no holding earned more than cash in the window.[/]")
+        console.print(
+            "[dim]No best return for its risk: no holding "
+            + ("is expected to earn" if estimated else "earned")
+            + " more than cash"
+            + ("" if estimated else " in the window")
+            + ".[/]"
+        )
     ranged = [p for p in report.portfolios if p.low is not None]
     if ranged:
         t = table(f"Weights over {report.draws} resampled histories", *(f"{escape(c)}>" for c in sample.codes))
@@ -2857,7 +2867,7 @@ def frontier(
     if more:
         console.print("\n[bold]More[/]")
         erc = report.erc
-        t = table("Portfolio", *(f"{escape(c)}>" for c in sample.codes), "Above cash a year>", "Volatility>", "Ratio>")
+        t = table("Portfolio", *(f"{escape(c)}>" for c in sample.codes), above, "Volatility>", "Ratio>")
         t.add_row(
             LABELS[erc.key], *(_pct(w, 0) for w in erc.weights), _pct(erc.excess, 1), _pct(erc.volatility, 1),
             "—" if erc.sharpe is None else f"{erc.sharpe:.2f}",
@@ -2963,8 +2973,9 @@ def backtest(
         "[dim]Against 1/N: its growth over that of equal weights. p: the chance of a difference in the ratios at "
         "least this large if the two were equally good (Jobson-Korkie, Memmel); under 0.05 is rare in a history this "
         "short. A ratio below zero says little: when less than cash was earned, less risk makes it worse, not better. "
-        "Traded: the share of the portfolio sold and bought again at a rebalancing; costs and taxes are not counted. "
-        "This describes the past; it is not advice.[/]"
+        "Traded: the share of the portfolio sold and bought again at a rebalancing; "
+        + ("the tax on gains is not counted. " if report.cost else "costs and taxes are not counted (--cost counts the costs). ")
+        + "This describes the past; it is not advice.[/]"
     )
 
 

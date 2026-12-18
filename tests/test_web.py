@@ -1223,15 +1223,19 @@ def test_portfolio_pages_with_the_more_options(demo_web):
     assert 'name="also" value="DEMO.EXTRA"' in page and "Made-up extra fund" in page
     page = demo_web.get(
         "/investments/frontier",
-        params={"also": "DEMO.EXTRA", "unit": "usd", "cap": "60", "expected": "bayes_stein", "risk_free": "40"},
+        params={"also": "DEMO.EXTRA", "unit": "usd", "cap": "60", "expected": "bayes_stein"},
     ).text
     chart = json.loads(re.search(r'<script type="application/json" id="frontier-data">(.*?)</script>', page, re.DOTALL).group(1))
-    assert {a["name"] for a in chart["assets"]} == {"DEMO.FUND", "DEMO.SHARE", "USD", "XAU_G", "DEMO.EXTRA"}
-    for text in ("Measured in USD", "At most 60% in any one holding", "Shrunk towards a common value", "Expected above cash",
+    assert {a["name"] for a in chart["assets"]} == {"DEMO.FUND", "DEMO.SHARE", "XAU_G", "DEMO.EXTRA"}  # the dollar is cash in dollars
+    for text in ("Measured in USD, above cash", "Counted as cash, because they barely move against it: USD", "Cash: USD itself, 0.00% a year",
+                 "At most 60% in any one holding", "Shrunk towards a common value", "Expected above cash",
                  "not held", 'value="DEMO.EXTRA" checked', "More options (4)", "Equal risk contribution"):
         assert text in page, text
     assert re.search(r'<option value="usd" selected>', page) and re.search(r'<option value="bayes_stein" selected>', page)
     assert 'name="cap" value="60"' in page
+    # with estimated means the best ratio can be missing for another reason, and the page says which
+    page = demo_web.get("/investments/frontier", params={"expected": "bayes_stein"}).text
+    assert "no holding is expected to earn more than cash" in page and "earned more than cash in the window" not in page
     # a cap that cannot hold everything, a unit without prices: explained, not failed
     answer = demo_web.get("/investments/frontier", params={"cap": "10"})
     assert answer.status_code == 200 and "cannot hold everything" in answer.text
@@ -1254,7 +1258,7 @@ def test_portfolio_pages_with_the_more_options(demo_web):
     page = demo_web.get(
         "/investments/frontier", params={"also": "DEMO.EXTRA", "unit": "usd", "cap": "60", "expected": "bayes_stein"}
     ).text
-    for text in ("Daha fazla seçenek (4)", "Daha fazla ayrıntı", "Eşit risk katkısı", "elde değil", "USD cinsinden ölçülür",
+    for text in ("Daha fazla seçenek (4)", "Daha fazla ayrıntı", "Eşit risk katkısı", "elde değil", "USD cinsinden ve nakdin üstünde ölçülür",
                  "Her portföyün riski nereden geliyor", "Beklenen, nakdin üstünde"):
         assert text in page, text
     assert "More options" not in page and "Measured in" not in page
