@@ -13,10 +13,12 @@
     <button class="btn" type="submit">{{ _("Show") }}</button>
   </div>
   {% include "_portfolio.html" %}
+  {% include "_theory_more.html" %}
 </form>
 {{ error_box(error) }}
 {% if report %}
 {% include "_theory_sample.html" %}
+{% include "_theory_options.html" %}
 <p class="muted small">{{ _("Chosen from the {window} periods before, held for {step}, from {first} to {last} ({n} periods). Cash returned {rate} a year.", window=report.window, step=report.step, first=report.days[0].isoformat(), last=report.days[-1].isoformat(), n=report.tested, rate=percent(report.cash_grew, 1)) }}</p>
 <article class="card flush mb">
   <div class="table-wrap">
@@ -50,10 +52,43 @@
   </article>
   <article class="card">
     <h2>{{ _("Notes") }}</h2>
-    <p class="small muted">{{ _("Traded each time: the share of the portfolio sold and bought again at a choice. Trading costs and the tax on gains are not counted; a portfolio that trades much would lose more to them.") }}</p>
+    <p class="small muted">{% if report.cost %}{{ _("Traded each time: the share of the portfolio sold and bought again at a choice. The costs of trading are taken off the returns; the tax on gains is not counted.") }}{% else %}{{ _("Traded each time: the share of the portfolio sold and bought again at a choice. Trading costs and the tax on gains are not counted; a portfolio that trades much would lose more to them. The costs can be set under More options.") }}{% endif %}</p>
     <p class="small muted">{{ _("What you hold now keeps today's shares all along. If they came about by letting what rose grow, the past flatters them.") }}</p>
     <p class="small muted">{{ _("The policy rate stands in for what lira cash could earn. Deposits have paid more and less than it; give your own rate above to compare.") }}</p>
   </article>
 </div>
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card flush mb">
+    <div class="card-head"><h2>{{ _("Equal risk contribution") }}</h2></div>
+    <div class="table-wrap">
+    <table class="data wrap-head">
+      <thead><tr><th>{{ _("Portfolio") }}</th><th class="num">{{ _("A year") }}</th><th class="num wide-only">{{ _("Above cash") }}</th><th class="num wide-only">{{ _("Volatility") }}</th><th class="num">{{ _("Ratio") }}</th><th class="num wide-only">{{ _("Largest fall") }}</th><th class="num wide-only">{{ _("Traded each time") }}</th><th class="num">{{ _("Against 1/N") }}</th><th class="num wide-only">p</th></tr></thead>
+      <tbody>
+      {% for line in report.extra %}
+        <tr><td><span class="desc">{{ _(labels[line.key]) }}</span></td><td class="num">{{ percent(line.grew, 1, sign=True) }}</td><td class="num wide-only">{{ percent(line.excess, 1, sign=True) }}</td>
+          <td class="num wide-only">{{ percent(line.volatility, 1) }}</td><td class="num">{{ money(line.sharpe, 2) }}</td><td class="num wide-only">{{ percent(line.drawdown, 1) }}</td>
+          <td class="num wide-only">{{ percent(line.turnover, 1) }}</td><td class="num">{{ percent(line.ahead[-1], 1, sign=True) }}</td><td class="num wide-only">{{ money(line.p_value, 2) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="pager">{{ _("Every holding brings the same share of the portfolio's risk, chosen from the same window and held the same way as the others.") }}</p>
+  </article>
+  <article class="card flush mb">
+    <div class="card-head"><h2>{{ _("Do they have the same ratio as 1/N?") }}</h2></div>
+    <div class="table-wrap">
+    <table class="data wrap-head">
+      <thead><tr><th>{{ _("Portfolio") }}</th><th class="num">{{ _("p (Jobson-Korkie)") }}</th><th class="num">{{ _("p (robust)") }}</th>{% if report.cost %}<th class="num">{{ _("Costs a year") }}</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for line in (report.lines + report.extra) if line.key != "equal" %}
+        <tr><td><span class="desc">{{ _(labels[line.key]) }}</span></td><td class="num">{{ "<" ~ money(0.01, 2) if line.p_value is not none and line.p_value < 0.005 else money(line.p_value, 2) }}</td><td class="num">{{ "<" ~ money(0.01, 2) if line.robust_p is not none and line.robust_p < 0.005 else money(line.robust_p, 2) }}</td>{% if report.cost %}<td class="num">{{ percent(line.fees, 2) }}</td>{% endif %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="pager">{{ _("Robust p asks the same as p, with the test of Ledoit and Wolf (2008): it allows for returns that follow one another and for heavy tails, by drawing blocks of consecutive periods again 1,000 times. Where the two differ, trust the robust one.") }}</p>
+  </article>
+</details>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,17 @@
+<details class="more" {% if more_active %}open{% endif %}>
+  <summary>{{ _("More options") }}{% if more_active %} ({{ more_active }}){% endif %}</summary>
+  <div class="filters compact">
+    <label class="field" title="{{ _('Cash stays lira cash at the policy rate, valued in the unit too, so it moves with the exchange rate or the prices.') }}"><span>{{ _("Measured in") }}</span><select name="unit">{% for key, label in unit_options %}<option value="{{ key }}" {% if form.unit == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>
+    <label class="field" title="{{ _('The most any one holding may have in least risk, the best return for its risk and the frontier. Empty: no limit.') }}"><span>{{ _("At most in one holding, %") }}</span><input type="text" inputmode="decimal" name="cap" value="{{ form.cap }}" placeholder="{{ _('no limit') }}"></label>
+    <label class="field" title="{{ _('The best return for its risk is chosen from the mean returns of the window, which a few years cannot pin down. These two estimate them less noisily.') }}"><span>{{ _("Expected returns") }}</span><select name="expected">{% for key, label in means_options %}<option value="{{ key }}" {% if form.expected == key %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>
+    {% if with_cost %}<label class="field" title="{{ _('The share of every amount bought or sold at a rebalancing that goes in costs. Empty: none.') }}"><span>{{ _("Cost of trading, %") }}</span><input type="text" inputmode="decimal" name="cost" value="{{ form.cost }}" placeholder="0"></label>{% endif %}
+  </div>
+  {% if candidates %}
+  <p class="small muted">{{ _("Not held, weighed all the same (they start at a weight of zero):") }}</p>
+  <div class="checks">
+    {% for c in candidates %}<label class="check"><input type="checkbox" name="also" value="{{ c.code }}" {% if c.code in form.also %}checked{% endif %}> {{ c.code }}{% if c.name and c.name != c.code %} <span class="sub">{{ c.name }}</span>{% endif %}</label>{% endfor %}
+  </div>
+  {% else %}
+  <p class="small muted">{{ _("To weigh a fund or a share you do not hold: add it with 'finance commodity add', then get its prices in Settings.") }}</p>
+  {% endif %}
+</details>
