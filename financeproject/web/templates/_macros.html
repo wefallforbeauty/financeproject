@@ -14,11 +14,17 @@
   <optgroup label="{{ _('Income') }}">{% for o in choices.income %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>
 {%- endmacro %}
 
-{% macro category_choices(choices, amount, selected="", skip_uncategorized=False) -%}
+{# The categories for a line of ``amount``, the likelier kind first. With ``on``, the account the line is on, the other
+   accounts of its unit too: choosing one makes the line a transfer. #}
+{% macro category_choices(choices, amount, selected="", skip_uncategorized=False, on="", unit="TRY") -%}
+  {{ kept_option(choices.categories + choices.money if on else choices.categories, selected) }}
   {%- set groups = [(_("Expenses"), choices.expense), (_("Income"), choices.income)] -%}
   {%- for label, options in (groups if amount < 0 else groups|reverse) %}
   <optgroup label="{{ label }}">{% for o in options %}{% if not (skip_uncategorized and o.value.endswith(":Uncategorized")) %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}</option>{% endif %}{% endfor %}</optgroup>
   {%- endfor %}
+  {%- if on %}
+  <optgroup label="{{ _('Accounts (a transfer)') }}">{% for o in choices.money if o.value != on and o.commodity in (none, unit) %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>
+  {%- endif %}
 {%- endmacro %}
 
 {% macro amount_cell(value, commodity, money, inflow=False) -%}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import category_choices, kept_option, subtabs with context %}
+{% from "_macros.html" import category_choices, subtabs with context %}
 {% block title %}{{ _("Categorize") }}{% endblock %}
 {% block content %}
 <header class="page-head">
@@ -24,9 +24,11 @@
   {% for item in items %}
     {% set tx = item.transaction %}
     {% set chosen = item.suggestion.path if item.suggestion else "" %}
-    <tr>
+    {% set on = item.account.path if item.account else "" %}
+    <tr id="line-{{ tx.id }}">
       <td class="nowrap">{{ tx.date.isoformat() }}</td>
-      <td><a class="desc" href="/transactions/{{ tx.id }}">{{ tx.payee or tx.description }}</a><span class="sub">{% if tx.payee and tx.payee != tx.description %}{{ tx.description }} · {% endif %}{{ item.account.path|short if item.account else "" }}</span></td>
+      <td><a class="desc" href="/transactions/{{ tx.id }}">{{ tx.payee or tx.description }}</a><span class="sub">{% if tx.payee and tx.payee != tx.description %}{{ tx.description }} · {% endif %}{{ item.account.path|short if item.account else "" }}</span>
+        {% if item.booked %}<span class="sub block">{{ _("The ledger already has this transfer, from the other account:") }} <a href="/transactions/{{ item.booked }}">#{{ item.booked }}</a>. {{ _("If it is the same, delete this line.") }}</span>{% endif %}</td>
       <td class="num {{ 'in' if item.amount > 0 else '' }}">{{ money(item.amount) }}</td>
       <td class="wide-only">
         {% if item.suggestion %}{{ item.suggestion.path|short }}
@@ -39,7 +41,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf }}">
           <select name="account" required aria-label="{{ _('Category for {what}', what=tx.payee or tx.description) }}">
             {% if not chosen %}<option value="">{{ _("Choose…") }}</option>{% endif %}
-            {{ kept_option(options.categories, chosen) }}{{ category_choices(options, item.amount, chosen, skip_uncategorized=True) }}
+            {{ category_choices(options, item.amount, chosen, True, on, item.posting.commodity_code) }}
           </select>
           <button class="btn small primary" type="submit">{{ _("Save") }}</button>
         </form>
@@ -49,7 +51,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf }}">
             <label class="field"><span>{{ _("When the description has") }}</span><input type="text" name="pattern" value="{{ pattern(tx) }}" required></label>
             <label class="field"><span>{{ _("put it into") }}</span>
-              <select name="account" required>{{ kept_option(options.categories, chosen) }}{{ category_choices(options, item.amount, chosen, skip_uncategorized=True) }}</select>
+              <select name="account" required>{{ category_choices(options, item.amount, chosen, True, on, item.posting.commodity_code) }}</select>
             </label>
             <button class="btn small" type="submit">{{ _("Add the rule") }}</button>
           </form>

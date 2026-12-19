@@ -22,9 +22,8 @@ Credit card lists go into the card's account:
   ``payments_from``.
 
 A row whose counter account is another balance-sheet account is a transfer.
-If the ledger already has that transfer (the same two accounts, the opposite
-amounts, within three days), for example from the other account's statement,
-the row is skipped.
+If the ledger has its other side already, from the other account's statement
+or entered by hand, it is not booked a second time (``ingest.transfers``).
 
 Every import that adds transactions is recorded (``ImportBatch``) with the
 file's name and hash, and can be undone: ``undo_import`` deletes the
@@ -46,20 +45,22 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from financeproject.core.dates import add_months, month_start
+from financeproject.core.dates import month_start
 from financeproject.core.kinds import ASSET, BALANCE_SHEET_TYPES, EXPENSE, LIABILITY
+from financeproject.core.loans import same_day_months_later
 from financeproject.core.text import fold
 from financeproject.errors import FinanceError
 from financeproject.ingest import learn
 from financeproject.ingest.rules import load_rules, match
 from financeproject.ingest.statement import Statement, StatementLine
+from financeproject.ingest.transfers import Movement, pair
 from financeproject.ledger.accounts import find_account
 from financeproject.ledger.db import UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME
 from financeproject.ledger.history import (
@@ -84,12 +85,15 @@ from financeproject.ledger.models import (
     Transaction,
 )
 from financeproject.ledger.queries import account_balance
-from financeproject.ledger.transactions import Leg, add_transaction, opening_balance
+from financeproject.ledger.transactions import (
+    Leg,
+    add_transaction,
+    move_posting,
+    opening_balance,
+)
 
 HOW_FILE, HOW_UNCATEGORIZED, HOW_LOAN, HOW_USER = "file", "uncategorized", "loan", "chosen"
 HOW_INSTALLMENT, HOW_TRANSFER, HOW_PAYMENT = "installment", "transfer", "card payment"
-TRANSFER_DAYS = 3
-"""Two sides of a transfer are taken for the same transfer up to this many days apart."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +174,9 @@ class ImportResult:
     opening: tuple[date, Decimal] | None = None
     """The opening balance taken from a statement (added, or to be added on a dry run)."""
     balance_check: BalanceCheck | None = None
+    completed: list[tuple[date, Decimal]] = field(default_factory=list)
+    """Lines that were the other side of a transaction without a category, which became the transfer: its day, and the
+    amount on this account. They are among the ``duplicates``."""
     unknown_loans: dict[str, int] = field(default_factory=dict)
     """Loan numbers on installment lines that no defined loan has, with their line counts."""
     older_installments: int = 0
@@ -214,7 +221,7 @@ class ImportResult:
     @property
     def matched_transfers(self) -> int:
         """Transfers the ledger already had from the other account."""
-        return sum(1 for r in self.rows if r.duplicate and r.how.startswith(HOW_TRANSFER))
+        return sum(1 for r in self.rows if r.duplicate and r.how.startswith(HOW_TRANSFER)) - len(self.completed)
 
 
 def _check_loan_row(session: Session, loan: Loan, row: Row) -> None:
@@ -228,29 +235,27 @@ def _check_loan_row(session: Session, loan: Loan, row: Row) -> None:
         raise FinanceError(f"{loan.name} owed nothing on {row.date}; its balance (opening or payout) must start earlier")
 
 
-def _mirror(
-    session: Session, account: Account, counter: Account, amount: Decimal, on: date, used: set[int]
-) -> int | None:
-    """A transaction already in the ledger that moves ``amount`` between the two accounts within
-    ``TRANSFER_DAYS`` of ``on`` (the closest one not in ``used``)."""
-    found = []
-    for tx in session.scalars(
-        select(Transaction)
-        .join(Posting, Posting.transaction_id == Transaction.id)
-        .where(
-            Posting.account_id == account.id,
-            Transaction.date >= on - timedelta(days=TRANSFER_DAYS),
-            Transaction.date <= on + timedelta(days=TRANSFER_DAYS),
+@dataclass(slots=True)
+class _Entry:
+    """A row with its accounts, on its way to the ledger."""
+
+    row: Row
+    account: Account
+    counter: Account
+    commodity: str
+    how: str
+    duplicate: bool
+    key: str
+
+    @property
+    def movement(self) -> Movement | None:
+        """What to look for in the ledger: the other side of a transfer, or of a line nothing is known about."""
+        own = self.counter.type in BALANCE_SHEET_TYPES
+        if self.duplicate or self.row.loan_id is not None or not (own or self.how == HOW_UNCATEGORIZED):
+            return None
+        return Movement(
+            self.account, self.row.amount, self.commodity, self.row.date, self.counter if own else None, self.account.id
         )
-    ).unique():
-        legs = {(p.account_id, p.amount) for p in tx.postings}
-        if tx.id not in used and len(tx.postings) == 2 and legs == {(account.id, amount), (counter.id, -amount)}:
-            found.append(tx)
-    if not found:
-        return None
-    best = min(found, key=lambda tx: (abs((tx.date - on).days), tx.id))
-    used.add(best.id)
-    return best.id
 
 
 def import_rows(
@@ -282,12 +287,11 @@ def import_rows(
     uncategorized_expense = find_account(session, UNCATEGORIZED_EXPENSE)
     uncategorized_income = find_account(session, UNCATEGORIZED_INCOME)
     seen: Counter[tuple] = Counter()
-    pending: list[tuple[Row, Account, Account, str]] = []
-    mirrored: set[int] = set()
+    entries: list[_Entry | PreviewRow] = []
 
     for row in rows:
         if row.covered_by is not None:
-            result.rows.append(
+            entries.append(
                 PreviewRow(
                     row.line, row.date, row.description, row.amount, "TRY", default_account.path if default_account else "",
                     "", f"{HOW_INSTALLMENT} {row.installment}/{row.installments} of #{row.covered_by}", True, row.payee,
@@ -315,7 +319,7 @@ def import_rows(
                 counter, how = find_account(session, overrides[row.line]), HOW_USER
             elif row.counter_account:
                 counter, how = find_account(session, row.counter_account), row.how
-            elif rule := match(rules, " ".join(filter(None, [row.description, row.payee]))):
+            elif rule := match(rules, " ".join(filter(None, [row.description, row.payee])), {acc.id}, commodity):
                 counter, how = rule.account, f"rule #{rule.rule_id}"
             elif (
                 model is not None
@@ -327,22 +331,40 @@ def import_rows(
             else:
                 counter = uncategorized_expense if row.amount < 0 else uncategorized_income
                 how = HOW_UNCATEGORIZED
+            if counter.id == acc.id and not duplicate:
+                raise FinanceError(f"the other account of a movement on {acc.path} cannot be that account itself")
             if row.installments is not None:
                 if counter.type != EXPENSE:
                     raise FinanceError(f"an installment purchase needs an expense category, not {counter.path}")
                 how += f"; {row.installments} {HOW_INSTALLMENT}s"
-            if not duplicate and row.loan_id is None and counter.type in BALANCE_SHEET_TYPES:
-                if (twin := _mirror(session, acc, counter, row.amount, row.date, mirrored)) is not None:
-                    duplicate, how = True, f"{HOW_TRANSFER} #{twin}"
-            result.rows.append(
-                PreviewRow(
-                    row.line, row.date, row.description, row.amount, commodity, acc.path, counter.path, how, duplicate, row.payee
-                )
-            )
-            if not duplicate:
-                pending.append((row, acc, counter, key))
+            entries.append(_Entry(row, acc, counter, commodity, how, duplicate, key))
         except FinanceError as exc:
             result.errors.append(f"line {row.line}: {exc}")
+
+    moving = [(e, e.movement) for e in entries if isinstance(e, _Entry) and e.movement is not None]
+    sides = {id(moving[i][0]): side for i, side in pair(session, [m for _, m in moving]).items()}
+    pending: list[_Entry] = []
+    waited: list[tuple[Posting, Account]] = []
+    for e in entries:
+        if isinstance(e, PreviewRow):
+            result.rows.append(e)
+            continue
+        if (side := sides.get(id(e))) is not None:
+            e.duplicate, e.how = True, f"{HOW_TRANSFER} #{side.transaction.id}"
+            if side.open_leg is None:
+                e.counter = next(p.account for p in side.transaction.postings if p.account_id != e.account.id)
+            else:
+                waited.append((side.open_leg, e.account))
+                result.completed.append((side.transaction.date, e.row.amount))
+        row = e.row
+        result.rows.append(
+            PreviewRow(
+                row.line, row.date, row.description, row.amount, e.commodity, e.account.path, e.counter.path, e.how,
+                e.duplicate, row.payee,
+            )
+        )
+        if not e.duplicate:
+            pending.append(e)
 
     if result.errors or dry_run:
         return result
@@ -355,7 +377,10 @@ def import_rows(
             created.append(
                 opening_balance(session, default_account, opening[1], opening[0], "Opening balance (from the bank statement)")
             )
-        for row, acc, counter, key in pending:
+        for leg, acc in waited:
+            move_posting(session, leg, acc)
+        for e in pending:
+            row, acc, counter, key = e.row, e.account, e.counter, e.key
             try:
                 if row.loan_id is not None:
                     tx = record_payment(
@@ -528,7 +553,7 @@ def _card_installment(session: Session, card: Account, line: StatementLine, row:
     """A card installment line as a row: covered by a plan in the ledger, the whole purchase with its
     plan (first installment), or the installment alone (purchase made before the ledger)."""
     number, count = line.installment, line.installment_count
-    purchased = line.purchase_date or add_months(line.date, -(number - 1))
+    purchased = line.purchase_date or same_day_months_later(line.date, -(number - 1))
     plan = matching_plan(session, card, line.purchase_total, count, purchased)
     if plan is not None:
         return replace(row, installment=number, installments=count, covered_by=plan.transaction_id), False
@@ -621,15 +646,18 @@ def import_statement(
     )
     result.unknown_loans = dict(unknown_loans)
     result.older_installments = sum(1 for r in result.rows if not r.duplicate and r.line in older)
-    if result.batch_id is not None and statement.closing_balance is not None:
-        batch = session.get(ImportBatch, result.batch_id)
-        batch.statement_end, batch.statement_balance = statement.end, statement.closing_balance
     if statement.closing_balance is not None and not result.errors:
+        # a period that is not over yet ends today: the balance is today's, not that of its last day
+        on = max(min(statement.end, date.today()), statement.lines[-1].date)
+        if result.batch_id is not None:
+            batch = session.get(ImportBatch, result.batch_id)
+            batch.statement_end, batch.statement_balance = on, statement.closing_balance
         commodity = acc.commodity_code or "TRY"
-        ledger = account_balance(session, acc, statement.end).get(commodity, Decimal(0))
+        ledger = account_balance(session, acc, on).get(commodity, Decimal(0))
         if not result.written:
-            ledger += sum((r.amount for r in result.rows if not r.duplicate and r.date <= statement.end), Decimal(0))
-            if opening is not None and opening[0] <= statement.end:
+            ledger += sum((r.amount for r in result.rows if not r.duplicate and r.date <= on), Decimal(0))
+            ledger += sum((amount for day, amount in result.completed if day <= on), Decimal(0))
+            if opening is not None and opening[0] <= on:
                 ledger += opening[1]
-        result.balance_check = BalanceCheck(statement.end, statement.closing_balance, ledger, not result.written)
+        result.balance_check = BalanceCheck(on, statement.closing_balance, ledger, not result.written)
     return result

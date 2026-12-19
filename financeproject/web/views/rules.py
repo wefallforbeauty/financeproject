@@ -14,6 +14,7 @@ from financeproject.ingest.rules import (
     apply_rules_to_uncategorized,
     delete_rule,
 )
+from financeproject.ingest.transfers import Placed
 from financeproject.ledger.models import Rule
 from financeproject.web.app import flash, ledger_session, redirect, render
 from financeproject.web.forms import choices
@@ -35,6 +36,16 @@ def _page(request: Request, status: int = 200, form: dict | None = None, error: 
             request, "rules.html", status, section="categorize", tabs=TABS, tab="rules", rules=_rules(s),
             options=choices(s), form=form or {}, error=error,
         )
+
+
+def placed_text(placed: Placed, main: str, _) -> str:
+    """``main``, and what became of the transfers among the lines that were placed."""
+    parts = [main]
+    if n := len(placed.joined):
+        parts.append(_.n("{n} transfer was joined with its line from the other account.", "{n} transfers were joined with their lines from the other account.", n))
+    if n := len(placed.held):
+        parts.append(_.n("{n} line was left: the ledger already has its transfer, from the other account.", "{n} lines were left: the ledger already has their transfers, from the other account.", n))
+    return " ".join(parts)
 
 
 @router.get("/rules")
@@ -74,6 +85,7 @@ def delete(request: Request, rule_id: int):
 def apply(request: Request):
     _ = translator(config.language())
     with ledger_session(request) as s:
-        moved = len(apply_rules_to_uncategorized(s))
-    flash(request, "ok", _.n("{n} transaction categorized by the rules.", "{n} transactions categorized by the rules.", moved))
+        placed = apply_rules_to_uncategorized(s)
+    main = _.n("{n} transaction categorized by the rules.", "{n} transactions categorized by the rules.", len(placed))
+    flash(request, "ok", placed_text(placed, main, _))
     return redirect("/rules")

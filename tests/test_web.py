@@ -38,9 +38,16 @@ from financeproject.core.dates import add_months, month_start
 from financeproject.core.kinds import KINDS
 from financeproject.core.recurring import PERIODS
 from financeproject.errors import FinanceError
+from financeproject.ingest.rules import add_rule
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.db import create_ledger, make_engine, session_scope
-from financeproject.ledger.models import Account, Change, ImportBatch, Transaction
+from financeproject.ledger.models import (
+    Account,
+    Change,
+    ImportBatch,
+    ImportLink,
+    Transaction,
+)
 from financeproject.ledger.queries import account_balance
 from financeproject.ledger.transactions import (
     opening_balance,
@@ -620,6 +627,27 @@ def test_categories_can_be_changed_in_the_preview(web, ledger, tmp_path):
         assert "Expenses:Uncategorized" in {p.account.path for p in other.postings}
 
 
+def test_a_line_of_the_preview_can_be_a_transfer(web, ledger, tmp_path):
+    day = LAST_MONTH + timedelta(days=6)
+    bank, card = tmp_path / "bank.csv", tmp_path / "card.csv"
+    bank.write_text(f"date;description;amount\n{day};TO THE SAFE;-900\n{day};CARD PAYMENT;-450\n", encoding="utf-8")
+    page = preview(web, bank, account="Assets:Bank:Checking", learn="0").text
+    select_ = page[page.index('name="cat_2"') : page.index('name="cat_3"')]
+    assert '<optgroup label="Accounts (a transfer)"><option value="Assets:Cash:Wallet" >' in select_
+    assert 'value="Assets:Bank:Checking"' not in select_
+    page = post(web, "/import/confirm", {**hidden_fields(page, "/import/confirm"), "cat_2": "Assets:Cash:Wallet"}).text
+    assert "2 transactions added." in page
+    assert legs(ledger, transaction_id(ledger, "TO THE SAFE")) == [("Assets:Bank:Checking", D(-900), "TRY"), ("Assets:Cash:Wallet", D(900), "TRY")]
+    # the card's list says what the line without a category was
+    card.write_text(f"date;description;amount;counter_account\n{day};THANK YOU;450;Assets:Bank:Checking\n", encoding="utf-8")
+    page = preview(web, card, account="Liabilities:Credit Card:Bonus").text
+    assert "1 line is the other side of a transaction without a category" in page and "Complete the transfers" in page
+    page = post(web, "/import/confirm", hidden_fields(page, "/import/confirm")).text
+    assert "Transactions without a category that became transfers" in page and "Nothing new" in page
+    assert legs(ledger, transaction_id(ledger, "CARD PAYMENT"))[1] == ("Liabilities:Credit Card:Bonus", D(450), "TRY")
+    assert "Everything in this file is already in the ledger." in preview(web, card, account="Liabilities:Credit Card:Bonus").text
+
+
 def test_a_card_list_with_installments(web, ledger, fixtures):
     with opened(ledger) as s:
         create_account(s, "Liabilities:Credit Card:Sample Card", kind="credit_card")
@@ -697,6 +725,54 @@ def test_numbers_of_months_are_whole_numbers(web, ledger):
     ):
         page = web.get("/debts/calculators", params={**offer, **changes}).text
         assert message in page and "literal" not in page, changes
+
+
+def test_a_suggestion_that_is_an_own_account_is_what_the_list_shows(web, ledger):
+    """A rule can say that a line is a transfer. The list offers categories only, and showed the first of them chosen."""
+    with opened(ledger) as s:
+        create_account(s, "Assets:Bank:Savings", kind="time_deposit")
+        add_rule(s, "KIOSK", "Assets:Bank:Savings")
+    number = transaction_id(ledger, "KIOSK 99")
+    page = web.get("/categorize").text
+    assert "1 transaction without a category" in page and "<span class=\"badge accent\">rule</span>" in page
+    forms = FormReader(page).forms
+    assert forms[f"/categorize/{number}"]["account"] == "Assets:Bank:Savings" == forms["/categorize/rule"]["account"]
+    assert post(web, f"/categorize/{number}", forms[f"/categorize/{number}"]).status_code == 303
+    assert legs(ledger, number) == [("Assets:Bank:Savings", D(300), "TRY"), ("Assets:Cash:Wallet", D(-300), "TRY")]
+
+
+def test_a_line_that_is_the_other_side_of_a_transfer(web, ledger):
+    """Two lines of one movement become one; a movement that is in the ledger already is not booked again."""
+    from financeproject.ledger.transactions import record_transfer
+
+    with opened(ledger) as s:
+        record_expense(s, D(700), "Expenses:Uncategorized", "Checking", LAST_MONTH + timedelta(days=6), "CARD PAYMENT")
+        record_income(s, D(700), "Income:Uncategorized", "Bonus", LAST_MONTH + timedelta(days=5), "THANK YOU")
+        record_expense(s, D(900), "Expenses:Uncategorized", "Checking", LAST_MONTH + timedelta(days=9), "TO THE WALLET")
+    bank, card, other = (transaction_id(ledger, text) for text in ("CARD PAYMENT", "THANK YOU", "TO THE WALLET"))
+    headers = {"HX-Request": "true", "X-CSRF-Token": CSRF}
+    page = web.get("/categorize").text
+    row = page[page.index(f'id="line-{bank}"') :]
+    row = row[: row.index("</select>")]
+    assert '<optgroup label="Accounts (a transfer)">' in row
+    assert 'value="Liabilities:Credit Card:Bonus"' in row and 'value="Assets:Bank:Checking"' not in row  # not to itself
+    answer = web.post(f"/categorize/{bank}", data={"account": "Liabilities:Credit Card:Bonus"}, headers=headers)
+    assert "joined with its line from the other account" in answer.text
+    assert f'<tr id="line-{card}" hx-swap-oob="delete"></tr>' in answer.text  # its line leaves the page
+    assert legs(ledger, bank) == [("Assets:Bank:Checking", D(-700), "TRY"), ("Liabilities:Credit Card:Bonus", D(700), "TRY")]
+    with opened(ledger) as s:
+        assert s.get(Transaction, card) is None
+        booked = record_transfer(s, D(900), "Checking", "Wallet", LAST_MONTH + timedelta(days=9)).id
+        # both entered by hand are two movements; the line of a statement is the one entered by hand
+        s.add(ImportBatch(file_name="x", source="test", account=find_account(s, "Checking"), added=1, links=[ImportLink(transaction_id=other)]))
+    assert f'<a href="/transactions/{booked}">#{booked}</a>' in web.get("/categorize").text
+    answer = web.post(f"/categorize/{other}", data={"account": "Assets:Cash:Wallet"}, headers=headers)
+    assert answer.status_code == 400 and answer.text.startswith(f"Transaction #{booked} already holds the transfer of #{other}")
+    assert "<html" not in answer.text  # app.js puts the sentence under the button
+    assert "That did not work" in post(web, f"/categorize/{other}", {"account": "Assets:Cash:Wallet"}).text  # without scripts, a page
+    answer = post(web, "/categorize/rule", {"pattern": "to the wallet", "account": "Assets:Cash:Wallet"})
+    assert answer.status_code == 303
+    assert "1 line was left: the ledger already has its transfer, from the other account." in web.get("/categorize").text
 
 
 def test_categorize_one_at_a_time_and_with_a_rule(web, ledger):

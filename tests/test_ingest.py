@@ -178,7 +178,7 @@ def test_rules_priority_folding_and_recategorization(ledger):
         add_rule(s, "  ", "Groceries")
 
     add_transaction(s, date(2026, 10, 1), "BİM MARKET", [Leg("Expenses:Uncategorized", Decimal("80")), Leg("Bonus", None)])
-    assert apply_rules_to_uncategorized(s) == []
+    assert apply_rules_to_uncategorized(s).moved == []
     add_rule(s, "bim", "Groceries")
-    moved = apply_rules_to_uncategorized(s)
+    moved = apply_rules_to_uncategorized(s).moved
     assert [(tx.description, acc.path) for tx, acc in moved] == [("BİM MARKET", "Expenses:Food:Groceries")]

@@ -173,12 +173,7 @@ def how_label(row, _) -> tuple[str, str]:
 
 def _editable(row) -> bool:
     """Rows whose category can be chosen in the preview."""
-    return (
-        not row.duplicate
-        and not row.how.startswith((HOW_LOAN, HOW_TRANSFER))
-        and row.how != HOW_PAYMENT
-        and row.counter_account.startswith(("Expenses:", "Income:"))
-    )
+    return not row.duplicate and not row.how.startswith(HOW_LOAN) and row.how != HOW_PAYMENT
 
 
 @router.get("/import")

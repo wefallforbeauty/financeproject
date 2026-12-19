@@ -209,7 +209,7 @@ def test_review_suggests_and_categorizes(bank, fixtures):
     with pytest.raises(FinanceError, match="no uncategorized leg"):
         categorize(s, target.transaction.id, "Groceries")
     before = uncategorized_count(s)
-    assert accept_confident(s) == 1 and uncategorized_count(s) == before - 1
+    assert len(accept_confident(s)) == 1 and uncategorized_count(s) == before - 1
 
 
 def test_a_refund_goes_back_to_its_expense_category(bank):
@@ -218,8 +218,10 @@ def test_a_refund_goes_back_to_its_expense_category(bank):
     categorize(s, refund.id, "Groceries")  # money back from a shop: less spent on groceries
     assert {p.account.path: p.amount for p in refund.postings}["Expenses:Food:Groceries"] == Decimal(-120)
     other = record_expense(s, Decimal(10), "Expenses:Uncategorized", "Ziraat Checking", date(2026, 9, 29), "X")
-    with pytest.raises(FinanceError, match="income or expense"):
-        categorize(s, other.id, "Ziraat Checking")
+    with pytest.raises(FinanceError, match="the account at the other end"):
+        categorize(s, other.id, "Ziraat Checking")  # a transfer, but not to itself
+    with pytest.raises(FinanceError, match="or one of your accounts, not Equity:Opening Balances"):
+        categorize(s, other.id, "Equity:Opening Balances")
 
 
 def test_automatic_backups_keep_the_newest(tmp_path):

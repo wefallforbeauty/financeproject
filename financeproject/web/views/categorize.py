@@ -13,7 +13,7 @@ from financeproject.ledger.models import Transaction
 from financeproject.web.app import flash, ledger_session, redirect, render
 from financeproject.web.forms import choices
 from financeproject.web.i18n import translator
-from financeproject.web.views.rules import TABS
+from financeproject.web.views.rules import TABS, placed_text
 
 router = APIRouter()
 SHOWN = 200
@@ -50,8 +50,9 @@ def review_page(request: Request):
 def accept(request: Request):
     _ = translator(config.language())
     with ledger_session(request) as s:
-        count = accept_confident(s)
-    flash(request, "ok", _.n("{n} transaction categorized.", "{n} transactions categorized.", count))
+        placed = accept_confident(s)
+    main = _.n("{n} transaction categorized.", "{n} transactions categorized.", len(placed))
+    flash(request, "ok", placed_text(placed, main, _))
     return redirect("/categorize")
 
 
@@ -65,15 +66,16 @@ async def make_rule(request: Request):
         raise FinanceError("A rule needs a text to look for and a category.")
     with ledger_session(request) as s:
         rule = add_rule(s, pattern, account)
-        moved = apply_rules_to_uncategorized(s)
+        placed = apply_rules_to_uncategorized(s)
         rule_id = rule.id
-    flash(request, "ok", _.n(
-            "Rule #{n} added; {count} transaction categorized by the rules.",
-            "Rule #{n} added; {count} transactions categorized by the rules.",
-            len(moved),
-            n=rule_id,
-            count=len(moved),
-        ))
+    main = _.n(
+        "Rule #{n} added; {count} transaction categorized by the rules.",
+        "Rule #{n} added; {count} transactions categorized by the rules.",
+        len(placed),
+        n=rule_id,
+        count=len(placed),
+    )
+    flash(request, "ok", placed_text(placed, main, _))
     return redirect("/categorize")
 
 
@@ -82,9 +84,9 @@ async def choose(request: Request, transaction_id: int):
     form = await request.form()
     account = str(form.get("account", ""))
     with ledger_session(request) as s:
-        tx = categorize(s, transaction_id, account)
+        tx, joined = categorize(s, transaction_id, account)
         label = tx.payee or tx.description
         category = find_account(s, account).path
     if request.headers.get("hx-request"):
-        return render(request, "_review_done.html", label=label, category=category, transaction_id=transaction_id)
+        return render(request, "_review_done.html", label=label, category=category, transaction_id=transaction_id, joined=joined)
     return redirect("/categorize")

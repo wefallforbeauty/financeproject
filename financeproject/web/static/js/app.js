@@ -834,8 +834,30 @@
   /* A part of a page asked for while this device was removed (or the interface restarted): load the page
      again, which shows why, instead of keeping what was on the screen. */
   document.addEventListener("htmx:responseError", (event) => {
-    if (event.detail && event.detail.xhr && event.detail.xhr.status === 401) window.location.reload();
+    const { xhr, elt, requestConfig } = event.detail;
+    if (xhr.status === 401) window.location.reload();
+    else if (requestConfig.verb !== "get") formError(elt, xhr.responseText);
   });
+  document.addEventListener("htmx:sendError", (event) => {
+    const { elt, requestConfig } = event.detail;
+    if (requestConfig.verb !== "get") formError(elt, document.body.dataset.noAnswer);
+  });
+
+  /* Why a form that changes a part of the page only was not saved, under its button: htmx leaves the page
+     as it was, which looks as if nothing had been pressed. */
+  function formError(form, message) {
+    let note = form.nextElementSibling;
+    if (!note || !note.hasAttribute("data-form-error")) {
+      note = document.createElement("div");
+      note.className = "alert error mt-small";
+      note.setAttribute("role", "alert");
+      note.setAttribute("data-form-error", "");
+      note.append(document.createElement("div"));
+      note.firstChild.className = "text";
+      form.after(note);
+    }
+    note.firstChild.textContent = message;
+  }
 
   /* ---------------------------------------------------------- confirmations */
 
