@@ -35,6 +35,24 @@ def test_prices_grow_at_a_monthly_rate():
     assert fc.rate_between(100, 100, 3) == 0.0 and fc.rate_between(0, 100, 3) == 0.0 and fc.rate_between(100, 130, 0) == 0.0
 
 
+def test_a_month_of_inflation_is_drawn_from_the_months_seen():
+    rng = np.random.default_rng(3)
+    one = fc.price_levels((0.02,), 70, 4, rng)
+    assert one.shape == (4, 70) and np.allclose(one, fc.growth(np.arange(1, 71), 0.02))  # a single rate: a smooth path
+    seen = (0.01, 0.02, 0.04)
+    levels = fc.price_levels(seen, 100, 4000, rng)
+    assert levels.shape == (4000, 100) and np.all(levels >= 1.0) and np.all(np.diff(levels, axis=1) > 0)
+    # the paths stay between those of the smallest and the largest rate, and widen as the months go
+    days = np.arange(1, 101)
+    assert np.all(levels >= fc.growth(days, 0.01) - 1e-12) and np.all(levels <= fc.growth(days, 0.04) + 1e-12)
+    spread = levels.std(axis=0)
+    assert spread[99] > spread[40] > spread[5] > 0
+    # within the first month prices move at that month's rate: one of the three, each a third of the time
+    first = levels[:, 29] ** (fc.DAYS_IN_MONTH / 30)
+    assert set(np.round(first, 9)) == {1.01, 1.02, 1.04}
+    assert all(abs(np.mean(np.isclose(first, v)) - 1 / 3) < 0.03 for v in (1.01, 1.02, 1.04))
+
+
 # --------------------------------------------------------------------------- the weeks of the past
 
 
@@ -78,6 +96,31 @@ def test_the_ratios_of_amounts_to_the_usual_one():
     assert fc.amount_ratios([100, 0]) == ()  # a zero is no amount
     # the base is the median of the three before
     assert fc.amount_ratios([10, 20, 30, 45, 40])[2:] == pytest.approx((45 / 20, 40 / 30))
+
+
+def monthly_amounts(pattern, years, noise, seed, first_year=2024):
+    rng = np.random.default_rng(seed)
+    return {
+        (first_year + k // 12, k % 12 + 1): pattern[k % 12] * rng.uniform(1 - noise, 1 + noise) for k in range(12 * years)
+    }
+
+
+def test_a_bill_with_a_season_is_told_from_one_without():
+    winter = [3400, 3100, 1500, 700, 300, 250, 240, 250, 300, 800, 1900, 3300]
+    heating = monthly_amounts(winter, 2, 0.08, 1)
+    ratios = fc.seasonal_ratios(heating)
+    assert ratios is not None and len(ratios) == 12 and all(0.8 < r < 1.25 for r in ratios)
+    quiet = monthly_amounts([1200] * 12, 3, 0.12, 2)
+    assert fc.seasonal_ratios(quiet) is None  # noise is no season: a year ago is no better than the usual
+    # a bill that merely drifts up is not seasonal either
+    drift = {(2024 + k // 12, k % 12 + 1): 1000 * 1.03**k for k in range(30)}
+    assert fc.seasonal_ratios(drift) is None
+    # a year of bills has nothing a year before it, and a year and a few months not enough of them
+    assert fc.seasonal_ratios(monthly_amounts(winter, 1, 0.05, 3)) is None
+    first = {k: v for k, v in heating.items() if k <= (2025, 4)}
+    assert len(first) == 16 and fc.seasonal_ratios(first) is None  # four months to compare
+    assert fc.seasonal_ratios({k: v for k, v in heating.items() if k <= (2025, 6)}) is not None  # six
+    assert fc.seasonal_ratios({}) is None
 
 
 # --------------------------------------------------------------------------- the calendar
@@ -132,7 +175,7 @@ def test_a_scheduled_flow_falls_on_its_day():
 def test_ratios_and_offsets_come_from_the_past_ones():
     plan = fc.Plan(
         days=30,
-        streams=[fc.Stream(10, -100.0, "bills", ratios=(0.5, 1.0, 2.0), offsets=(-2, 0, 5), rise=1.1)],
+        streams=[fc.Stream(10, -100.0, "bills", ratios=(0.5, 1.0, 2.0), offsets=(-2, 0, 5))],
     )
     sim = fc.simulate(plan, draws=3000, seed=1)
     flow = sim.flows["bills"]
@@ -140,7 +183,7 @@ def test_ratios_and_offsets_come_from_the_past_ones():
     days = (flow != 0).argmax(axis=1) + 1
     assert set(days) == {8, 10, 15}
     amounts = flow[np.arange(3000), days - 1]
-    assert set(np.round(-amounts, 6)) == {55.0, 110.0, 220.0}
+    assert set(np.round(-amounts, 6)) == {50.0, 100.0, 200.0}
     for value in (8, 10, 15):  # each a third of the time
         assert abs(np.mean(days == value) - 1 / 3) < 0.04
     # a day before the first is the first; one after the last is out of the forecast
@@ -149,12 +192,24 @@ def test_ratios_and_offsets_come_from_the_past_ones():
     assert 0 < edge.flows["y"].sum() < 400 and set(edge.flows["y"][:, 4]) == {0.0, 1.0}
 
 
+def test_an_amount_that_follows_prices_is_multiplied_by_their_level():
+    follows = fc.Stream(40, -1000.0, "bills", follows=True)
+    fixed = fc.Stream(40, -1000.0, "rent")
+    sim = fc.simulate(fc.Plan(days=60, streams=[follows, fixed], rates=(0.02,)), draws=3)
+    assert np.allclose(sim.flows["bills"][:, 39], -1000.0 * 1.02 ** (40 / fc.DAYS_IN_MONTH))
+    assert np.allclose(sim.flows["rent"][:, 39], -1000.0)
+    drawn = fc.simulate(fc.Plan(days=100, streams=[follows], rates=(0.0, 0.05)), draws=2000, seed=4)
+    amounts = -drawn.flows["bills"][:, 39]
+    assert amounts.min() >= 1000.0 and amounts.max() <= 1000.0 * 1.05 ** (40 / fc.DAYS_IN_MONTH) + 1e-9
+    assert amounts.std() > 5.0  # prices are not known: the amounts differ
+
+
 def test_constant_weeks_give_constant_days_that_follow_prices():
     pool = fc.Pool("groceries", "expenses", np.full(12, -700.0))
     plan = fc.Plan(days=20, pools=[pool])
     sim = fc.simulate(plan, draws=5)
     assert np.allclose(sim.flows["expenses"], -100.0)
-    grown = fc.simulate(fc.Plan(days=20, pools=[pool], monthly_rate=0.05), draws=5)
+    grown = fc.simulate(fc.Plan(days=20, pools=[pool], rates=(0.05,)), draws=5)
     assert np.allclose(grown.flows["expenses"][0], -100.0 * fc.growth(np.arange(1, 21), 0.05))
     assert np.allclose(grown.flows["expenses"], grown.flows["expenses"][0])
 
@@ -325,6 +380,7 @@ def test_the_statement_day_of_a_card_is_found(cut_day, pay_day):
     assert fit.offsets == (0,) * fc.MAX_PAYMENTS
     few = fc.fit_statement(payments[:5], purchases)
     assert few is not None and few.cut_day == cut_day and few.payments == 4
+    assert fc.fit_statement(payments[:3], purchases) is None  # two statements to compare are too few
 
 
 def test_the_statement_day_survives_noise_and_installments():
@@ -371,6 +427,10 @@ def test_the_statements_and_payments_to_come():
     assert fc.cycles(20, 5, date(2027, 1, 25), date(2027, 2, 10)) == [
         fc.Cycle(date(2027, 1, 20), date(2027, 2, 5)),
     ]
+    # a month too short for the day of the payment: the day after the statement
+    assert fc.pay_after(date(2027, 2, 28), 30) == date(2027, 3, 1) and fc.pay_after(date(2027, 4, 30), 31) == date(2027, 5, 1)
+    assert fc.pay_after(date(2027, 3, 28), 29) == date(2027, 3, 29) and fc.pay_after(date(2028, 2, 28), 29) == date(2028, 2, 29)
+    assert fc.pay_after(date(2027, 5, 31), 31) == date(2027, 6, 30) and fc.pay_after(date(2027, 1, 30), 29) == date(2027, 2, 28)
     # on the day itself the statement has closed
     assert fc.cycles(10, 25, date(2027, 1, 10), date(2027, 1, 30))[0] == fc.Cycle(date(2027, 1, 10), date(2027, 1, 25))
     assert fc.cycles(10, 25, date(2027, 1, 9), date(2027, 1, 30))[0] == fc.Cycle(date(2026, 12, 10), date(2026, 12, 25))

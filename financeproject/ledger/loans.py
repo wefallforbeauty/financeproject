@@ -301,8 +301,9 @@ def delete_loan(session: Session, loan: Loan) -> None:
     session.flush()
 
 
-def paid_numbers(loan: Loan) -> set[int]:
-    return {p.number for p in loan.payments if p.number is not None}
+def paid_numbers(loan: Loan, on: date | None = None) -> set[int]:
+    """The installments paid, by ``on`` if a day is given."""
+    return {p.number for p in loan.payments if p.number is not None and (on is None or p.transaction.date <= on)}
 
 
 def next_number(loan: Loan) -> int | None:
@@ -532,7 +533,7 @@ class LoanState:
 def loan_state(session: Session, loan: Loan, on: date) -> LoanState:
     """What the loan owes on ``on`` and the installments left, from the plan or, if they differ, the ledger."""
     balance = owed(session, loan, on)
-    done = {n for n in paid_numbers(loan) if n is not None}
+    done = paid_numbers(loan, on)
     numbers = [k for k in range(loan.start_number, loan.count + 1) if k not in done]
     paid = loan.start_number - 1 + len(done & set(range(loan.start_number, loan.count + 1)))
     if balance <= 0 or not numbers:
