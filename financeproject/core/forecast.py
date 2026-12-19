@@ -37,7 +37,13 @@ from statistics import median
 
 import numpy as np
 
-from financeproject.core.dates import add_months, days_in_month, month_start
+from financeproject.core.dates import (
+    add_months,
+    month_start,
+    nearest_on_day,
+    on_day,
+    usual_day,
+)
 
 WEEK = 7
 DAYS_IN_MONTH = 30.4375
@@ -209,35 +215,9 @@ def seasonal_ratios(by_month: Mapping[tuple[int, int], float]) -> tuple[float, .
 # --------------------------------------------------------------------------- the calendar
 
 
-def usual_day(dates: Sequence[date], last: int = 3) -> int:
-    """The day of the month a monthly payment usually falls on: the median day of the last few."""
-    return int(round(float(np.median([d.day for d in sorted(dates)[-last:]]))))
-
-
-def on_day(month: date, day: int) -> date:
-    """Day ``day`` of ``month`` (its last day, if the month is shorter)."""
-    return month_start(month).replace(day=min(day, days_in_month(month)))
-
-
-def monthly_dates(day: int, after: date, end: date) -> list[date]:
-    """The dates of a payment on day ``day`` of every month that fall after ``after`` and up to ``end``."""
-    out: list[date] = []
-    month = month_start(after)
-    while month <= end:
-        d = on_day(month, day)
-        if after < d <= end:
-            out.append(d)
-        month = add_months(month, 1)
-    return out
-
-
 def offsets_from(dates: Sequence[date], day: int) -> tuple[int, ...]:
     """How many days each date was from the nearest day ``day`` of a month (early: negative)."""
-    out = []
-    for d in dates:
-        near = [on_day(add_months(month_start(d), k), day) for k in (-1, 0, 1)]
-        out.append(min(((d - n).days for n in near), key=abs))
-    return tuple(out)
+    return tuple((d - nearest_on_day(day, d)).days for d in dates)
 
 
 # --------------------------------------------------------------------------- the parts of a plan

@@ -154,17 +154,7 @@ def test_a_bill_with_a_season_is_told_from_one_without():
 # --------------------------------------------------------------------------- the calendar
 
 
-def test_dates_on_a_day_of_the_month():
-    assert fc.on_day(date(2027, 2, 9), 31) == date(2027, 2, 28)
-    assert fc.on_day(date(2028, 2, 9), 31) == date(2028, 2, 29)
-    assert fc.on_day(date(2026, 4, 30), 15) == date(2026, 4, 15)
-    assert fc.monthly_dates(31, date(2026, 12, 19), date(2027, 4, 30)) == [
-        date(2026, 12, 31), date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31), date(2027, 4, 30)
-    ]
-    assert fc.monthly_dates(15, date(2026, 12, 15), date(2027, 2, 15)) == [date(2027, 1, 15), date(2027, 2, 15)]
-    assert fc.monthly_dates(15, date(2026, 12, 16), date(2027, 1, 14)) == []
-    assert fc.usual_day([date(2026, 1, 3), date(2026, 2, 5), date(2026, 3, 4), date(2026, 4, 4)]) == 4
-    assert fc.usual_day([date(2026, 1, 30), date(2026, 2, 28)]) == 29
+def test_how_far_payments_were_from_their_day():
     # early or late by a few days, also across the end of a month
     dates = [date(2026, 3, 30), date(2026, 5, 2), date(2026, 5, 27), date(2026, 3, 1)]
     assert fc.offsets_from(dates, 30) == (0, 2, -3, 1)  # the last one is a day after February 28

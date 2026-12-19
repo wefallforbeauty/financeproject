@@ -1,19 +1,26 @@
 """Amount parsing and formatting, text folding, dates."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from financeproject.core.dates import (
+    EARLY_DAYS,
     add_months,
     business_days,
     month_end,
     month_label,
     months_between,
+    nearest_on_day,
+    on_day,
+    paid_for,
     parse_date,
     parse_month,
     sample_dates,
+    usual_day,
 )
 from financeproject.core.money import (
     check_decimals,
@@ -164,3 +171,47 @@ def test_sample_dates():
     assert sample_dates(date(2026, 10, 3), date(2026, 10, 1)) == []
     with pytest.raises(DateError):
         sample_dates(date(2026, 1, 1), date(2026, 2, 1), "year")
+
+
+def test_a_day_of_the_month_and_the_nearest_one():
+    assert on_day(date(2027, 2, 9), 31) == date(2027, 2, 28)
+    assert on_day(date(2028, 2, 9), 31) == date(2028, 2, 29)
+    assert on_day(date(2026, 4, 30), 15) == date(2026, 4, 15)
+    assert nearest_on_day(1, date(2026, 3, 31)) == date(2026, 4, 1)
+    assert nearest_on_day(30, date(2026, 3, 1)) == date(2026, 2, 28)
+    assert nearest_on_day(15, date(2026, 3, 31)) == date(2026, 4, 15)  # 15 days away; the one before is 16
+    assert nearest_on_day(1, date(2026, 1, 16)) == date(2026, 1, 1)  # the 1st of February is 16 days away
+
+
+def test_the_usual_day_is_counted_across_the_end_of_the_month():
+    def day(*dates):
+        return usual_day([date(2026, m, d) for m, d in dates])
+
+    assert day((1, 3), (2, 5), (3, 4), (4, 4)) == 4
+    assert day((1, 15), (2, 15), (3, 15)) == 15
+    # the numbers 1, 1 and 31, and 31, 28 and 1: their middle is a day nobody paid on, or the wrong month's
+    assert day((2, 1), (3, 1), (3, 31)) == 1
+    assert day((1, 31), (2, 28), (4, 1)) == 31
+    assert day((1, 31), (2, 28), (3, 31)) == 31 and day((1, 31), (2, 28)) == 31
+    assert day((3, 30), (4, 30), (5, 30)) == 30 and day((1, 30), (2, 28), (3, 30)) == 30
+    assert day((2, 27), (3, 2), (4, 1)) == 1
+    assert day((7, 12)) == 12
+    assert usual_day([date(2026, 3, 9), date(2026, 1, 1), date(2026, 2, 1), date(2025, 12, 1)]) == 1  # the last three
+
+
+def test_the_due_day_a_payment_is_for():
+    assert paid_for(1, date(2026, 3, 31)) == date(2026, 4, 1)  # a day early
+    assert paid_for(1, date(2026, 4, 2)) == date(2026, 4, 1)
+    assert paid_for(31, date(2026, 4, 1)) == date(2026, 3, 31)  # a day late
+    assert paid_for(31, date(2026, 2, 28)) == date(2026, 2, 28)
+    assert paid_for(15, date(2026, 5, 5)) == date(2026, 5, 15)  # ten days early is early
+    assert paid_for(15, date(2026, 5, 4)) == date(2026, 4, 15)  # eleven is the month before's, late
+
+
+@given(st.integers(1, 31), st.dates(min_value=date(2020, 1, 1), max_value=date(2035, 12, 31)))
+@settings(max_examples=300, deadline=None)
+def test_a_payment_is_for_the_last_due_day_it_can_be_for(day, on):
+    due = paid_for(day, on)
+    assert due == on_day(due, day) and due <= on + timedelta(days=EARLY_DAYS) < on_day(add_months(due, 1), day)
+    near = nearest_on_day(day, on)
+    assert abs((near - on).days) <= 16 and near == on_day(near, day)

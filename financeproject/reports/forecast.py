@@ -37,7 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from financeproject.core import forecast as fc
-from financeproject.core.dates import days_in_month, month_start
+from financeproject.core.dates import days_in_month, month_start, usual_day
 from financeproject.core.decompose import Valuer
 from financeproject.core.inflation import Deflator, monthly_pct
 from financeproject.core.kinds import ASSET, LIABILITY
@@ -584,7 +584,7 @@ def build_plan(
         by_month = {(d.year, d.month): r for d, r in zip(dates, real)}
         season = fc.seasonal_ratios(by_month) if s.period.months == 1 and not fixed else None
         if s.period.months == 1:
-            offsets = fc.offsets_from(dates[-12:], fc.usual_day(dates)) or (0,)
+            offsets = fc.offsets_from(dates[-12:], usual_day(dates)) or (0,)
         else:
             offsets = (0,)
         due = s.due_dates(origin + timedelta(days=1), end)
