@@ -4,5 +4,5 @@ Net worth is reported in four units: nominal Turkish lira (the headline unit),
 real lira (deflated by the Turkish CPI), US dollars and grams of gold.
 """
 
-__version__ = "0.6.0"
-VERSION_LABEL = "06"
+__version__ = "0.7.0"
+VERSION_LABEL = "07"

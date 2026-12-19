@@ -1375,6 +1375,116 @@ On the demo household of one year (14 forecasts of 60 days, 1,000 draws) the ran
 
 What the forecast does not know: a raise, a new rent, a loan not yet taken, a purchase in installments not yet made, a payment that comes once a year and has been seen once, a bill's season in a ledger of under two years, and how the exchange rate will move. Widening the ranges by what the backtest says they missed (conformal prediction, Vovk et al. 2005; Romano et al. 2019 for the quantiles) would repair their width without knowing why they are narrow, and is left as a proposal.
 
+## 34. Unusual payments
+
+The question is "which payments are worth a second look?". Nobody has marked the unusual payments of a household, so there is nothing to learn them from; what can be worked out is what was to be expected of a payment, and how far it lies from that. A payment is unusual only where it stands: 4,000 lira is nothing special for a rent and a great deal for a phone bill (a *contextual* anomaly in the survey of Chandola, Banerjee & Kumar 2009, the context here being the payee and the day). A payment that is listed stands out; whether it is wrong, only the household knows.
+
+### 34.1 What is compared with what
+
+A payment is a transaction with one leg on an account of the balance sheet and one on an income or expense category. Transfers, card payments, exchanges and purchases of funds are not payments here, and neither is a transaction with more legs. Every payment is asked up to three things:
+
+- *Is the amount far from what was to be expected of it?* A payment of a recurring series (§13) is compared with the series' earlier amounts, at most the last 24: a fixed amount with the fixed amount (§34.2), a varying one with its level, or with the same month a year before when it has a season (§34.3). Any other payment out is compared with the last ones at the same payee (§34.4).
+- *Is it a charge made twice?* (§34.7)
+- *Is it a large amount to somebody never paid before, or hardly ever?* (§34.8)
+
+Each is answered from the payments before it and nothing later: the usual amount, the spread, the size of a month's spending and the chance of a false alarm the payment is given are all those of its own day. A payment judged on the day it was made and again two years later gets the same answer, with two exceptions: whether the payments of a payee form a series is decided from all of them up to the day of the look, and the price index of a month is published after the month.
+
+### 34.2 A fixed amount that changed
+
+When the last amounts are the same, to within the 2 % of §13, there is no spread to measure a change with and none is needed: a change of 5 % or more, up or down, is listed ($\lvert \ln (x / x_n) \rvert \ge \ln 1.05$, with $x_n$ the last amount). "The last amounts" are at least three when the payee has no others, and at least six when it has: a rent that rises every year is fixed again half a year later, while three equal bills in a row may be chance. It is listed as news and not as a warning, whichever way it goes.
+
+### 34.3 A varying amount far from its level
+
+With $x_1, \dots, x_n$ the earlier amounts and $u(k)$ the usual amount before the $k$-th one (the last one or the median of the last three, whichever has been the better guess so far: the rule of the forecast, §33.2), what is compared is
+
+$$\ell_k = \ln \frac{x_k}{u(k)}, \qquad k = 2, \dots, n .$$
+
+Bills vary by factors and not by sums (a log-normal quantity, Limpert, Stahel & Abbt 2001), so twice the usual and half of it are equally far, and the unit does not matter. Amounts are taken as they were paid: the median $c$ of the $\ell_k$ is how much the bill moves from one to the next, inflation included. Their standard deviation $s$, after what lies far is left out (§34.5) and never under 0.10, is the noise. For a new amount $x$, with $m$ the number of ratios kept,
+
+$$z = \frac{\ln \bigl( x / u(n+1) \bigr) - c}{s}, \qquad p = 2 P\left( T_{m-1} > \frac{\lvert z \rvert}{\sqrt{1 + 1/m}} \right),$$
+
+with $T_{m-1}$ Student's $t$ with $m-1$ degrees of freedom. This is the prediction interval for one new observation from a normal sample (Hahn & Meeker 1991, §4.7) turned round: $p$ is the chance of an amount at least so far from the usual if nothing were unusual. With few earlier amounts the distribution has heavy tails, as it should: for a chance of one per cent an amount must lie 5.0 spreads away when there are five ratios and 2.9 when there are twenty. At least four are needed, which are five earlier amounts. The tail is computed from the incomplete beta function, $P(T_\nu > t) = \frac12 I_{\nu / (\nu + t^2)}(\nu/2, 1/2)$ for $t \ge 0$, with its continued fraction (Press et al. 1992, §6.4).
+
+*Seasons.* A monthly series that the forecast would expect by its season (the test of §33.2) is compared with the same month a year before: the $\ell_k$ are $\ln (x_k / x_{k-12})$ in the same prices (§5.4), and $x_{\text{year before}}$ takes the place of $u(n+1)$. It takes a year and a half of bills to have a season.
+
+### 34.4 A large payment at a payee
+
+A shop has no rhythm, and its purchases differ because other things are bought. The last payments there (at least 6, at most 16) are put in the same prices, so that a year of inflation does not make the newest the largest, and $\ell_k = \ln x_k$ are compared as above, with two differences. Only more can be far: $p = P(T_{m-1} > z / \sqrt{1 + 1/m})$. And a payment must be at least twice the usual one, however small its $p$; the spread is never taken under 0.25. A payee is its words (§14), so a receipt number or the case of the letters does not matter.
+
+### 34.5 What is left out of the spread
+
+One payment that stood out makes the spread so wide that the next one hides behind it (masking; Davies & Gather 1993). Values further than 3.5 robust standard deviations from the median are therefore left out before $c$ and $s$ are taken, with 1.4826 times the median absolute deviation, at least 0.2, as the robust standard deviation (Rousseeuw & Croux 1993); 3.5 is also the limit Iglewicz & Hoaglin (1993) recommend. It is a compromise. Leaving out more makes the spread too small and false alarms more frequent than asked for; leaving out less hides the next outlier. In a simulation of purchases at a shop (a spread of 0.5; 60,000 draws for the false alarms, 20,000 for the last column):
+
+| Left out beyond | False alarms at a nominal 1 %, 8 earlier ones | 16 earlier ones | A purchase 6 times too large, found at 0.2 % when one of 16 earlier ones was 5 times too large |
+|---|---|---|---|
+| 3 | 1.7 % | 1.6 % | 48 % |
+| **3.5** | **1.4 %** | **1.4 %** | **42 %** |
+| 4 | 1.2 % | 1.3 % | 38 % |
+| 5 | 1.1 % | 1.1 % | 31 % |
+| nothing | 0.9 % | 1.0 % | 23 % |
+
+### 34.6 How rare is rare
+
+One per cent sounds rare, and for a household with a hundred purchases a month it is a false alarm every month. The limit is therefore not a chance per payment but a number of false alarms a year that is put up with, $B$. With $N$ the number of payments judged in the year up to the day, each payment is given the chance
+
+$$\alpha = \min \left( \alpha_{\max}, \frac{B}{N} \right),$$
+
+and is far when $p < \alpha$. As long as the amounts vary as assumed, the expected number of false alarms is then at most $B$ a year, whether or not the payments have anything to do with each other: it is Tukey's error rate per family (1953), held by Dunn's division (1961). The usual aim of that division is to make any false alarm at all unlikely. Here a few are wanted: looking at a payment that turns out to be fine takes a moment, and a charge that nobody looked at is lost money. $N$ is counted, and $B$ spent, separately for the varying payments of series and for the payments at other payees.
+
+A difference must also matter. Under a share of a month's spending (the average of the year before, in the same currency) it is left out, however far it is: a bill three times its usual 40 lira is far, and not worth a look.
+
+| | `low` ("Fewer") | `normal` | `high` ("More") |
+|---|---|---|---|
+| False alarms a year put up with, for each of the two kinds ($B$) | 1 | 3 | 10 |
+| The largest chance one payment is given ($\alpha_{\max}$) | 0.5 % | 1 % | 5 % |
+| The least difference that matters, of a month's spending | 0.2 % | 0.1 % | 0.05 % |
+| The least payment without a history that counts (§34.8), of a month's spending | 20 % | 10 % | 5 % |
+
+Fixed amounts that changed, charges made twice and payments without a history follow rules; they have no chance and take nothing from $B$.
+
+### 34.7 Charged twice
+
+The same amount, to the last kuruş, to the same payee from the same account within three days, if the amount matters. Where this happens by habit (a travel card topped up by the same sum, a canteen) it is listed twice and then no more. Money that comes in twice is not listed.
+
+### 34.8 A large amount to somebody new, or hardly known
+
+Two payees are the same when they share at least half of their words, $\lvert A \cap B \rvert / \lvert A \cup B \rvert \ge \frac12$ (Jaccard 1912), so a branch or a city in the name does not make a new one. A first payment is listed when it is at least a share of a month's spending (the table above) *and* at least three times the household's usual one-off payment, the median of the past year's in the same prices. A payment to somebody paid before, but fewer than six times under that name, has no history to be compared with either; it is listed when it is, besides these two, at least three times the largest payment made to that payee or to one that is the same by the rule above. Without this a small first charge would make a payee known and hide the large one after it. In the first 90 days of a ledger nothing is listed for these reasons, and with fewer than 30 one-off payments there is no usual one.
+
+This is a rule and not a statistic, because the statistic failed. Comparing a first payment with the spread of all one-off payments found 7 % of the planted ones that were forty times the usual payment: what a household buys ranges so widely that hardly any amount is rare.
+
+### 34.9 Told once
+
+A subscription that costs more from March on is one piece of news, not one a month. A payment that is far the same way as the one before it, and within 25 % of it, is not listed again; nor is a varying amount that returns, within twelve payments, to within 25 % of what was expected before the change that was told. Without the second rule every high bill would be followed by an ordinary one "far below its usual".
+
+A payment that costs more than expected, or brings in less, is a warning; so are a charge made twice and a large payment without a history. What costs less or brings in more, and a fixed amount that changed, is news. The overview counts the warnings of the last 30 days.
+
+### 34.10 What the checks showed
+
+The tail of Student's $t$ agrees with the printed tables, with the closed forms for one and two degrees of freedom, and with 200,000 draws of a new observation. One test looks at a ledger month by month and finds exactly what a single look at the end finds; another gets the same findings for a past day with and without the payments made after it.
+
+How many unusual payments are found can only be measured where they are known, on made-up households. `tests/anomaly_bench.py` draws forty of three years each, with the rent, the salary, subscriptions, five bills that vary (two with a season) and purchases at forty shops, the bills and the purchases rising with the published CPI. Then it plants at most one anomaly per payee: a bill 2, 3 or 5 times or a third of what it would have been, a purchase 3, 5 or 10 times, a purchase charged twice. False alarms are counted on the same households with nothing planted and no step in the rent or a subscription.
+
+| 110 purchases a month | Planted | `low` | `normal` | `high` |
+|---|---|---|---|---|
+| **False alarms a year** (accepted: 2, 6, 20) | | | | |
+| Amounts vary as assumed (log-normal) | | 2.5 | 6.0 | 17.8 |
+| Heavier tails than assumed (Student's $t$, 4 degrees of freedom) | | 10.4 | 17.2 | 32.6 |
+| **Found** | | | | |
+| A bill twice what it would have been | 43 | 67 % | 74 % | 88 % |
+| … three times | 46 | 96 % | 98 % | 98 % |
+| … five times | 42 | 100 % | 100 % | 100 % |
+| … a third | 29 | 83 % | 100 % | 100 % |
+| A purchase three times what it would have been | 120 | 9 % | 15 % | 29 % |
+| … five times | 120 | 31 % | 45 % | 67 % |
+| … ten times | 120 | 75 % | 86 % | 96 % |
+| A purchase charged twice | 240 | 80 % | 93 % | 98 % |
+
+So a bill that triples is found and a purchase that triples mostly is not: the purchases at one shop themselves differ by that much. With 45 purchases a month each is given more of the budget, and the purchases found rise to 31, 61 and 96 % at `normal` (three, five and ten times), with 5.8 false alarms a year, or 10.8 with heavy tails. The 17 charges made twice that `normal` missed were all too small to matter. The row of heavier tails is the one to remember: real amounts may well be wilder than a log-normal, and the list is then two to three times as long as the budget says at `normal`, up to five times at `low`. These households are made up by the same hands as the method; a real ledger of several years has not been tried.
+
+On the demo household's year three payments of 211 are listed: the first payment to an appliance store (51 % of a month's spending), and, as news, a subscription that went from 229.99 to 279.99 and the first gas bill after the heating season, 16 % of what the winter's bills led to expect. The last is a false alarm of a kind that a second year cures, when the bill has a season to be compared with.
+
+What this cannot see: a payment that did not come (a salary that is late, a bill nobody sent); a subscription nobody uses, whose amount is as usual; a transaction split over several categories; a charge made twice in two different amounts or from two accounts.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
@@ -1387,6 +1497,7 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - Brown, A. L., & Lahey, J. N. (2015). Small victories: Creating intrinsic motivation in task completion and debt repayment. *Journal of Marketing Research*, 52(6), 768–783.
 - Cajas, D. (2021). Riskfolio-Lib: portfolio optimization and quantitative strategic asset allocation in Python (software; the Bayes–Stein shrinkage factor).
 - Campbell, J. Y. (2006). Household finance. *Journal of Finance*, 61(4), 1553–1604.
+- Chandola, V., Banerjee, A., & Kumar, V. (2009). Anomaly detection: A survey. *ACM Computing Surveys*, 41(3), article 15.
 - Chatfield, C. (1993). Calculating interval forecasts. *Journal of Business & Economic Statistics*, 11(2), 121–135.
 - Chopra, V. K., & Ziemba, W. T. (1993). The effect of errors in means, variances, and covariances on optimal portfolio choice. *Journal of Portfolio Management*, 19(2), 6–11.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841–862.
@@ -1398,6 +1509,7 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - DeMiguel, V., Garlappi, L., & Uppal, R. (2009). Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy? *Review of Financial Studies*, 22(5), 1915–1953.
 - DeVaney, S. A. (1994). The usefulness of financial ratios as predictors of household insolvency: Two perspectives. *Financial Counseling and Planning*, 5, 5–24.
 - DeVaney, S. A., & Lytton, R. H. (1995). Household insolvency: A review of household debt repayment, delinquency, and bankruptcy. *Financial Services Review*, 4(2), 137–156.
+- Dunn, O. J. (1961). Multiple comparisons among means. *Journal of the American Statistical Association*, 56(293), 52–64.
 - Efron, B. (1979). Bootstrap methods: Another look at the jackknife. *Annals of Statistics*, 7(1), 1–26.
 - Ellerman, D. P. (1985). The mathematics of double entry bookkeeping. *Mathematics Magazine*, 58(4), 226–233.
 - European Parliament and Council (2008). Directive 2008/48/EC on credit agreements for consumers, Annex I: calculation of the annual percentage rate of charge.
@@ -1407,11 +1519,14 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - Gneiting, T., & Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. *Journal of the American Statistical Association*, 102(477), 359–378.
 - Greninger, S. A., Hampton, V. L., Kitt, K. A., & Achacoso, J. A. (1996). Ratios and benchmarks for measuring the financial well-being of families and individuals. *Financial Services Review*, 5(1), 57–70.
 - Gümrük ve Ticaret Bakanlığı (2015). Tüketici Kredisi Sözleşmeleri Yönetmeliği. *Resmî Gazete* 29363, 22 May 2015 (the annual cost rate).
+- Hahn, G. J., & Meeker, W. Q. (1991). *Statistical Intervals: A Guide for Practitioners*. Wiley.
 - He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
 - Hirschman, A. O. (1964). The paternity of an index. *American Economic Review*, 54(5), 761.
 - Hyndman, R. J., & Athanasopoulos, G. (2021). *Forecasting: Principles and Practice* (3rd ed.). OTexts. https://otexts.com/fpp3/
 - IFRS Foundation. IAS 7 *Statement of Cash Flows* (classification into operating, investing and financing activities; §28, the effect of exchange rate changes on cash).
+- Iglewicz, B., & Hoaglin, D. C. (1993). *How to Detect and Handle Outliers*. ASQC Basic References in Quality Control: Statistical Techniques, vol. 16. ASQC Quality Press.
 - Israelsen, C. L. (2005). A refinement to the Sharpe ratio and information ratio. *Journal of Asset Management*, 5(6), 423–427.
+- Jaccard, P. (1912). The distribution of the flora in the alpine zone. *New Phytologist*, 11(2), 37–50.
 - Jackson, C., Barth, A., Bortz, A., Shao, W., & Boneh, D. (2009). Protecting browsers from DNS rebinding attacks. *ACM Transactions on the Web*, 3(1), article 2.
 - Jagannathan, R., & Ma, T. (2003). Risk reduction in large portfolios: Why imposing the wrong constraints helps. *Journal of Finance*, 58(4), 1651–1683.
 - Jobson, J. D., & Korkie, B. M. (1981). Performance hypothesis testing with the Sharpe and Treynor measures. *Journal of Finance*, 36(4), 889–908.
@@ -1424,6 +1539,7 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - Ledoit, O., & Wolf, M. (2004a). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*, 88(2), 365–411.
 - Ledoit, O., & Wolf, M. (2004b). Honey, I shrunk the sample covariance matrix. *Journal of Portfolio Management*, 30(4), 110–119.
 - Ledoit, O., & Wolf, M. (2008). Robust performance hypothesis testing with the Sharpe ratio. *Journal of Empirical Finance*, 15(5), 850–859.
+- Limpert, E., Stahel, W. A., & Abbt, M. (2001). Log-normal distributions across the sciences: Keys and clues. *BioScience*, 51(5), 341–352.
 - López de Prado, M. (2016). Building diversified portfolios that outperform out of sample. *Journal of Portfolio Management*, 42(4), 59–69.
 - Lytton, R. H., Garman, E. T., & Porter, N. M. (1991). How to use financial ratios when advising clients. *Financial Counseling and Planning*, 2, 3–23.
 - Magdon-Ismail, M., & Atiya, A. F. (2004). Maximum drawdown. *Risk*, 17(10), 99–102.
@@ -1444,6 +1560,7 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - Percival, C., & Josefsson, S. (2016). The scrypt Password-Based Key Derivation Function. RFC 7914. IETF.
 - Politis, D. N., & Romano, J. P. (1992). A circular block-resampling procedure for stationary data. In R. LePage & L. Billard (eds.), *Exploring the Limits of Bootstrap*, 263–270. Wiley.
 - Portfolio Performance. Time-weighted rate of return (TTWROR). https://help.portfolio-performance.info/en/concepts/performance/time-weighted
+- Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (1992). *Numerical Recipes in C: The Art of Scientific Computing* (2nd ed.). Cambridge University Press.
 - Rekhter, Y., Moskowitz, B., Karrenberg, D., de Groot, G. J., & Lear, E. (1996). Address Allocation for Private Internets. RFC 1918. IETF.
 - Romano, Y., Patterson, E., & Candès, E. (2019). Conformalized quantile regression. *Advances in Neural Information Processing Systems*, 32.
 - Rousseeuw, P. J., & Croux, C. (1993). Alternatives to the median absolute deviation. *Journal of the American Statistical Association*, 88(424), 1273–1283.
@@ -1454,6 +1571,7 @@ What the forecast does not know: a raise, a new rent, a loan not yet taken, a pu
 - Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN 2297383.
 - Tasarruf Mevduatı Sigorta Fonu (TMSF). Decisions of the Fund Board on the insured amount of deposits and participation funds, for 2025 and 2026 (Resmî Gazete, December 2024 and December 2025).
 - Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. *International Journal of Forecasting*, 16(4), 437–450.
+- Tukey, J. W. (1953). The problem of multiple comparisons. Unpublished manuscript. Reprinted in H. I. Braun (ed.) (1994), *The Collected Works of John W. Tukey, Volume VIII: Multiple Comparisons, 1948–1983*. Chapman & Hall.
 - Türkiye Cumhuriyet Merkez Bankası (TCMB). 1 Hafta Repo (the one-week repo auction rate, the policy rate since May 2010). https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Temel+Faaliyetler/Para+Politikasi/Merkez+Bankasi+Faiz+Oranlari/1+Hafta+Repo
 - Türkiye İş Bankası. Yıllık maliyet oranının hesaplanması (a note with a worked example). https://www.isbank.com.tr/bankamizi-taniyin/Documents/hakkimizda/yillik-maliyet-orani-hesaplanmasi.pdf
 - TurkStat (TÜİK). Announcements on the move of the CPI to base year 2025=100 (2025–2026).
