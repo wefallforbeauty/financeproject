@@ -245,6 +245,26 @@ def test_the_forecast_commands(demo_db):
     assert result.exit_code == 1 and "too short for a backtest of 300 days" in result.output
 
 
+def test_unusual_payments(demo_db):
+    db = demo_db
+    when = ("--date", "2026-09-30", "--days", "30")
+    out = ok(db, "anomalies", *when)
+    assert "Unusual payments, 2026-09-01 – 2026-09-30" in out and "Nothing stands out." in out and "false alarms" not in out
+    for on in ("2026-09-27", "2026-09-28"):
+        ok(db, "expense", "1450", "Groceries", "--from", "Sample Card", "--payee", "NEIGHBORHOOD MARKET", "--date", on)
+    ok(db, "expense", "24500", "Home", "--from", "Sample Card", "--payee", "ROOF [REPAIR] CO", "--date", "2026-09-29")
+    out = ok(db, "anomalies", *when)
+    assert "New payee, large" in out and "ROOF [REPAIR] CO" in out and "-24,500.00 TRY" in out and "First payment to this payee: " in out
+    assert "Charged twice" in out and "The same amount was charged to this payee on 2026-09-27 too." in out
+    assert out.index("ROOF") < out.index("NEIGHBORHOOD")  # the newest first
+    assert "payments looked at" in out and "about 3 false alarms a year are accepted" in out
+    assert "about 1 false alarms" in ok(db, "anomalies", *when, "--sensitivity", "low")
+    assert "less than three months" in ok(db, "anomalies", "--date", "2025-11-15")
+    for args, text in ((("--sensitivity", "max"), "must be one of: low, normal, high"), (("--days", "0"), "at least one day")):
+        result = run(db, "anomalies", *args)
+        assert result.exit_code == 1 and text in result.output, (args, result.output)
+
+
 def test_categorize_and_recategorize(demo_db):
     db = demo_db
     assert "prequential" in ok(db, "categorize", "--evaluate")
