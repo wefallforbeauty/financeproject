@@ -8,7 +8,7 @@ program computes. A section is added whenever a new model is.
 A transaction $T$ is made of postings (legs). Each posting carries an account
 $a$, a commodity $c$ and a signed amount $x$. The basic rule:
 
-$$\forall c:\quad \sum_{p \in T,\; c_p = c} x_p = 0$$
+$$\forall c:\quad \sum_{p \in T, c_p = c} x_p = 0$$
 
 Sign convention (the same as Beancount and ledger):
 
@@ -25,7 +25,7 @@ $B_{a,c}(t) = \sum x_p$ over the postings dated on or before $t$. Since every
 transaction balances in every commodity, all accounts together sum to zero in
 every commodity. Valued with any price vector $P(t)$, the total is zero too:
 
-$$\underbrace{\sum_{a \in A \cup L}\sum_c B_{a,c}(t)\,P_c(t)}_{\text{net worth}} \;=\; -\sum_{a \in Q \cup I \cup X}\sum_c B_{a,c}(t)\,P_c(t)$$
+$$\underbrace{\sum_{a \in A \cup L}\sum_c B_{a,c}(t) P_c(t)}_{\text{net worth}} = -\sum_{a \in Q \cup I \cup X}\sum_c B_{a,c}(t) P_c(t)$$
 
 Here A, L, Q, I and X are the asset, liability, equity, income and expense
 accounts. The tests check this identity on randomly generated ledgers
@@ -66,7 +66,7 @@ to split a change in net worth into saving, exchange results and revaluation
 - **Cross rates:** a commodity without a direct TRY price is converted through
   one intermediate currency. Grams of gold:
 
-  $$P_{\text{XAU\_G}}(t) = \frac{\text{XAU/USD}(t)}{31.1034768} \times \text{USD/TRY}(t)$$
+  $$P_{gold}(t) = \frac{\text{XAU/USD}(t)}{31.1034768} \times \text{USD/TRY}(t)$$
 
   31.1034768 g is one troy ounce. Since the TRY price of gold and the USD unit
   use the same USD/TRY rate, the two views agree:
@@ -78,9 +78,9 @@ to split a change in net worth into saving, exchange results and revaluation
 
 ## 4. Net worth in four units
 
-$$NW_{TRY}(t) = \sum_{a \in A \cup L}\sum_c B_{a,c}(t)\,P_c(t)$$
+$$NW_{TRY}(t) = \sum_{a \in A \cup L}\sum_c B_{a,c}(t) P_c(t)$$
 
-$$NW_{real}(t) = NW_{TRY}(t)\cdot\frac{CPI(b)}{CPI(t)} \qquad NW_{USD}(t) = \frac{NW_{TRY}(t)}{P_{USD}(t)} \qquad NW_{g}(t) = \frac{NW_{TRY}(t)}{P_{\text{XAU\_G}}(t)}$$
+$$NW_{real}(t) = NW_{TRY}(t)\cdot\frac{CPI(b)}{CPI(t)} \qquad NW_{USD}(t) = \frac{NW_{TRY}(t)}{P_{USD}(t)} \qquad NW_{g}(t) = \frac{NW_{TRY}(t)}{P_{gold}(t)}$$
 
 $b$ is the base month: by default the latest published CPI month. Real TRY
 reads as "in September 2026 prices". TRY is the headline unit; the other three
@@ -174,7 +174,7 @@ the other household ratios (§12).
 
 Every row has an import key:
 
-$$k = \text{SHA-256}\big(\text{account} \,|\, \text{date} \,|\, \text{amount} \,|\, \text{reference or description} \,|\, n\big)$$
+$$k = \text{SHA-256}\big(\text{account} \mid \text{date} \mid \text{amount} \mid \text{reference or description} \mid n\big)$$
 
 - The account and description are folded (case and Turkish letters removed).
 - The amount is normalized (450.00 and 450 count as the same).
@@ -245,7 +245,7 @@ grams of gold). The group is worth $W(t) = \sum_c q_c(t) V_c(t)$. Between
 $t_0$ and $t_1$ transactions change the holdings on the dates
 $\tau_1 \le \dots \le \tau_n$. Summation by parts gives an exact identity:
 
-$$W(t_1) - W(t_0) = \underbrace{\sum_{k}\sum_c \Delta q_c(\tau_k)\,V_c(\tau_k)}_{\text{flows, at the prices of their day}} + \underbrace{\sum_c \sum_{j} q_c(s_j)\,\big[V_c(s_{j+1}) - V_c(s_j)\big]}_{\text{revaluation}}$$
+$$W(t_1) - W(t_0) = \underbrace{\sum_{k}\sum_c \Delta q_c(\tau_k) V_c(\tau_k)}_{\text{flows, at the prices of their day}} + \underbrace{\sum_c \sum_{j} q_c(s_j) \big[V_c(s_{j+1}) - V_c(s_j)\big]}_{\text{revaluation}}$$
 
 with $s_0 = t_0$, the $s_j$ the transaction dates and the last $s$ equal to
 $t_1$. Because every transaction balances in every commodity, the flow into
@@ -267,8 +267,8 @@ capital transfers, other changes in volume, and nominal holding gains (SNA
 2008, ch. 12).
 
 **Units.** $V_c(t)$ is the TRY price $P_c(t)$ divided by the numeraire's price:
-by $P_{USD}(t)$ for dollars, by $P_{XAU\_G}(t)$ for grams of gold. In real TRY,
-$V_c(t) = P_c(t)\,\text{CPI}(b)/\text{CPI}(t)$, so the lira itself has a value
+by $P_{USD}(t)$ for dollars, by $P_{gold}(t)$ for grams of gold. In real TRY,
+$V_c(t) = P_c(t) \text{CPI}(b)/\text{CPI}(t)$, so the lira itself has a value
 that falls with inflation. Its revaluation term is the purchasing power that
 inflation took from the lira held; it corresponds to the SNA's split of
 nominal holding gains into **neutral** ones (keeping pace with the general
@@ -454,11 +454,11 @@ Banking and Insurance Transactions Tax) as fractions $k$ and $b$ of every
 interest payment; loans for buying a home are exempt from both. The
 installment of an annuity loan uses the gross rate $g = r(1 + k + b)$:
 
-$$A = \left[ P \, \frac{g}{1 - (1+g)^{-n}} \right]_{0.01}$$
+$$A = \left[ P \frac{g}{1 - (1+g)^{-n}} \right]_{0.01}$$
 
 Each month splits the installment, every part rounded to the kuruş:
 
-$$I_j = [B_{j-1}\, r], \qquad K_j = [I_j\, k], \qquad S_j = [I_j\, b], \qquad P_j = A - I_j - K_j - S_j, \qquad B_j = B_{j-1} - P_j$$
+$$I_j = [B_{j-1} r], \qquad K_j = [I_j k], \qquad S_j = [I_j b], \qquad P_j = A - I_j - K_j - S_j, \qquad B_j = B_{j-1} - P_j$$
 
 and the last installment repays the principal that is left, $P_n = B_{n-1}$.
 With equal principal, $P_j = [P/n]$ and the installment falls month by month.
@@ -474,7 +474,7 @@ pre-contract forms from before 2023 show BSMV on consumer loans at 5 %, newer
 ones at 15 %. The defaults are 15 % and 15 % for consumer and vehicle loans
 and 0 for other loans; the bank's pre-contract information form (sözleşme
 öncesi bilgi formu) has the loan's own figures. When the papers show the
-installment but not the rate, $g$ is the root of $P = A\,(1 - (1+g)^{-n})/g$
+installment but not the rate, $g$ is the root of $P = A (1 - (1+g)^{-n})/g$
 (bisection) and $r = g/(1 + k + b)$.
 
 ## 17. Loan payments in the ledger
@@ -510,7 +510,7 @@ line's own, so importing the statement again adds nothing.
 The annual cost rate (yıllık maliyet oranı) is the annual rate $X$ at which
 what the borrower receives and what they pay back are worth the same:
 
-$$\sum_k C_k\,(1+X)^{-t_k} = \sum_l D_l\,(1+X)^{-s_l}$$
+$$\sum_k C_k (1+X)^{-t_k} = \sum_l D_l (1+X)^{-s_l}$$
 
 $C_k$ are the amounts paid out to the borrower, $D_l$ the installments, fees
 and other charges, and $t_k$, $s_l$ the times in years from the first flow.
@@ -534,7 +534,7 @@ the 3.49 % loan above, against 54.4 % for $12g$ and 41.9 % for $12r$.
 Paying $C$ now or $n$ installments of $a$, the first in $m$ months: in today's
 money the installments are worth
 
-$$PV = \sum_{j=0}^{n-1} a\,(1+d)^{-(m+j)}$$
+$$PV = \sum_{j=0}^{n-1} a (1+d)^{-(m+j)}$$
 
 at the monthly rate $d$ that the money earns while it stays in the account
 (a deposit rate after tax), or at the monthly rate of inflation, which compares
@@ -573,7 +573,7 @@ difference rather than choosing.
 A debt in lira loses real value as prices rise. The installments left,
 discounted at the expected inflation $\pi$ a year, are worth
 
-$$PV = \sum_j A_j\,(1+\pi)^{-t_j}$$
+$$PV = \sum_j A_j (1+\pi)^{-t_j}$$
 
 in today's money, with $t_j$ in years as in §18. A loan's real interest rate
 is $(1+g)^{12} / (1+\pi) - 1$ (Fisher, §5.5). $\pi$ defaults to the CPI's change
@@ -588,7 +588,7 @@ of it is installments billed in later months (§11).
 **Reading a PDF.** A PDF page is text placed at coordinates. `ingest/pdf.py`
 reads every piece of text with the origin of its text matrix in the drawing's
 coordinates ($x' = a x + c y + e$, $y' = b x + d y + f$ for the current
-transformation $[a\,b\,c\,d\,e\,f]$). Ziraat Bankası's internet banking prints
+transformation $[a b c d e f]$). Ziraat Bankası's internet banking prints
 a web page: one tall drawing that every PDF page shows a clipped slice of, so
 every page carries the same pieces. A page whose pieces equal an earlier
 page's is read once.
@@ -711,7 +711,7 @@ calendar days in between fold into the next market day. All in TRY.
   shortfall $\mathrm{ES} = -\tfrac{1}{k}\sum_{j \le k} r_{(j)}$, the mean loss
   of the worst days (Acerbi & Tasche 2002). Normal: with the mean $\mu$ and
   standard deviation $\sigma$ of the returns and $z = \Phi^{-1}(\alpha)$,
-  $\mathrm{VaR} = z\sigma - \mu$ and $\mathrm{ES} = \sigma\,\varphi(z)/(1-\alpha) - \mu$.
+  $\mathrm{VaR} = z\sigma - \mu$ and $\mathrm{ES} = \sigma \varphi(z)/(1-\alpha) - \mu$.
   In TRY: times the portfolio's last value.
 - **Backtest:** each day's historical VaR from the 250 market days before it is
   compared with that day's return; a loss beyond it is an exception $h_t = 1$.
@@ -894,7 +894,7 @@ is a simple yearly rate in per cent. Cash grows every calendar day
 $$\frac{C(t_1)}{C(t_0)} = \prod_{t_0 < d \le t_1} \left(1 + \frac{R_d}{100 \cdot 365}\right)$$
 
 so a rate of 36 % held for a year compounds to
-$(1 + 0.36/365)^{365} - 1 = 43.3\,\%$. A rate given by hand
+$(1 + 0.36/365)^{365} - 1 = 0.433$. A rate given by hand
 (`--risk-free`, "Cash earns") is taken as what a year earns, and turned into
 the daily step that compounds to it.
 
@@ -947,9 +947,9 @@ holdings and $S$ their covariance. By default the covariance is shrunk
 towards equal correlations (Ledoit & Wolf 2004b): the target $F$ keeps every
 variance of the sample and gives every pair the average correlation $\bar r$,
 
-$$\hat\Sigma = \delta F + (1-\delta)\,S,\qquad f_{ii} = s_{ii},\quad
+$$\hat\Sigma = \delta F + (1-\delta) S,\qquad f_{ii} = s_{ii},\quad
 f_{ij} = \bar r \sqrt{s_{ii}s_{jj}},\qquad
-\delta = \max\{0, \min\{1, \kappa/T\}\},\quad \kappa = \frac{\pi - \rho}{\gamma}$$
+\delta = \max\lbrace 0, \min\lbrace 1, \kappa/T \rbrace \rbrace,\quad \kappa = \frac{\pi - \rho}{\gamma}$$
 
 Here $\pi = \sum_{i,j} \pi_{ij}$ with
 $\pi_{ij} = \frac1T \sum_t (x_{ti}x_{tj} - s_{ij})^2$ measures the sampling
@@ -957,7 +957,7 @@ error of $S$ (the returns taken from their means),
 $\gamma = \sum_{i,j} (f_{ij} - s_{ij})^2$ how far the target is from the
 sample, and $\rho$ how the errors of the two move together:
 
-$$\rho = \sum_i \pi_{ii} + \bar r \sum_{i \ne j} \sqrt{\frac{s_{jj}}{s_{ii}}}\;
+$$\rho = \sum_i \pi_{ii} + \bar r \sum_{i \ne j} \sqrt{\frac{s_{jj}}{s_{ii}}}
 \frac1T \sum_t (x_{ti}^2 - s_{ii})(x_{ti}x_{tj} - s_{ij})$$
 
 with $S$ and every average over the periods taken with divisor $T$. The page
@@ -974,14 +974,14 @@ digits on 300 random samples; the tests hold a sample worked with it, and the
 paper's formulas written out one pair at a time.
 
 **The figures.** With $P$ periods a year (52, 252 or 12), a portfolio $w$
-has the yearly excess return $P\,\hat\mu' w$ and the volatility
-$\sqrt{P\, w'\hat\Sigma w}$; their quotient is its Sharpe ratio (Sharpe
+has the yearly excess return $P \hat\mu' w$ and the volatility
+$\sqrt{P w'\hat\Sigma w}$; their quotient is its Sharpe ratio (Sharpe
 1966, 1994). The mean is scaled, not compounded, as the ratio's convention
 is. A ratio below zero says little: when less than cash was earned, less
 risk makes the ratio worse, not better (Israelsen 2005), and in a country
 where cash earns 40 % a year whole years pass with every holding under it.
 The pages say so and show the return above cash next to every ratio. For each holding the page also gives the 90 % range of its mean,
-$P(\hat\mu_i \pm 1.645\, s_i/\sqrt{T})$: how far the mean of $T$ periods can
+$P(\hat\mu_i \pm 1.645 s_i/\sqrt{T})$: how far the mean of $T$ periods can
 be from the true one. It depends on the length of the window in years, not
 on how often prices are sampled (Merton 1980), and for a few years it is
 wide: often wider than the difference between two holdings.
@@ -1004,7 +1004,7 @@ earned more than cash, there is no such portfolio and the page says so.
 
 **The efficient frontier** (Markowitz 1952) is the set of portfolios with the
 least risk for their return: the solutions of
-$\min_w \tfrac12 w'\hat\Sigma w - \lambda\,\hat\mu' w$ for $\lambda$ from 0
+$\min_w \tfrac12 w'\hat\Sigma w - \lambda \hat\mu' w$ for $\lambda$ from 0
 (least risk) up to where everything is in the holding with the highest mean.
 With the bounds $w \ge 0$ it is made of pieces; 60 values of $\lambda$ trace
 it. The bounds do part of the work of shrinkage (Jagannathan & Ma 2003).
@@ -1064,8 +1064,7 @@ From the returns after the first window:
 
 - the return a year, compounded; the mean above cash, the volatility and
   their ratio as in §30; the largest fall from a peak (§25);
-- **traded each time:** $\tfrac12 \sum_i \lvert w_i^{\text{new}} -
-  w_i^{\text{drifted}} \rvert$, averaged over the rebalancings: the share of
+- **traded each time:** $\tfrac12 \sum_i \lvert w_i^{\text{new}} - w_i^{\text{drifted}} \rvert$, averaged over the rebalancings: the share of
   the portfolio sold and bought again. Trading costs and the tax on gains are
   not counted, so a portfolio that trades much is flattered (`--cost` counts
   the costs, §32.6);
@@ -1078,9 +1077,7 @@ From the returns after the first window:
   excess returns over $T$ periods:
 
 $$z = \frac{\sigma_b \mu_a - \sigma_a \mu_b}{\sqrt{\theta}},\qquad
-\theta = \frac{1}{T}\left(2\sigma_a^2\sigma_b^2 - 2\sigma_a\sigma_b\sigma_{ab}
-+ \tfrac12\mu_a^2\sigma_b^2 + \tfrac12\mu_b^2\sigma_a^2
-- \frac{\mu_a\mu_b}{\sigma_a\sigma_b}\sigma_{ab}^2\right)$$
+\theta = \frac{1}{T}\left(2\sigma_a^2\sigma_b^2 - 2\sigma_a\sigma_b\sigma_{ab} + \tfrac12\mu_a^2\sigma_b^2 + \tfrac12\mu_b^2\sigma_a^2 - \frac{\mu_a\mu_b}{\sigma_a\sigma_b}\sigma_{ab}^2\right)$$
 
 The test assumes independent, normal returns; with fat tails it finds
 differences too easily (Ledoit & Wolf 2008), so a small p is a hint and a
@@ -1121,10 +1118,10 @@ power and nothing more; the price level after the last published CPI month
 is held constant (§5.4), and the page says so when the window reaches it.
 
 The obvious alternative, lira cash at the policy rate valued in the unit,
-$c^{u}_t = (1 + c_t)\,u(t-1)/u(t) - 1$, was tried first and gives almost
+$c^{u}_t = (1 + c_t) u(t-1)/u(t) - 1$, was tried first and gives almost
 nothing new: a holding's excess over it is
 
-$$r^{u}_{t,i} - c^{u}_t = (r_{t,i} - c_t)\,\frac{u(t-1)}{u(t)}$$
+$$r^{u}_{t,i} - c^{u}_t = (r_{t,i} - c_t) \frac{u(t-1)}{u(t)}$$
 
 the excess in lira times the unit's own change over the period, a number
 close to one. Weights, risks and ratios would be those in lira, whatever the
@@ -1169,9 +1166,8 @@ holdings filled in the order of their means, each up to $c$.
 *The best ratio.* The trick of §30 (scaling $w$) fails, since $c$ is not
 scale free. The best ratio under the cap lies on the capped frontier
 $w(\lambda) = \arg\min \tfrac12 w'\hat\Sigma w - \lambda\hat\mu' w$, at the
-$\lambda$ where the line from cash touches it. With $m(\lambda) = \hat\mu'
-w(\lambda)$ and $\sigma^2(\lambda) = w(\lambda)'\hat\Sigma w(\lambda)$ that is
-the root of $\lambda\, m(\lambda) - \sigma^2(\lambda)$, which is negative at
+$\lambda$ where the line from cash touches it. With $m(\lambda) = \hat\mu' w(\lambda)$ and $\sigma^2(\lambda) = w(\lambda)'\hat\Sigma w(\lambda)$ that is
+the root of $\lambda m(\lambda) - \sigma^2(\lambda)$, which is negative at
 $\lambda = 0$ and changes sign once, because the ratio of a linear and a
 convex homogeneous function is quasi-concave. It is found by bisection. When
 no mean is above cash there is no best ratio, as before.
@@ -1193,11 +1189,10 @@ column; the portfolios' returns above cash and the chart then use the means
 the portfolios were chosen from.
 
 *Bayes–Stein* (Jorion 1986) moves the means towards a common value, the
-mean of the least risk portfolio, $\mu_0 = \mathbf 1'S^{-1}\bar x /
-\mathbf 1'S^{-1}\mathbf 1$:
+mean of the least risk portfolio, $\mu_0 = \mathbf 1'S^{-1}\bar x / \mathbf 1'S^{-1}\mathbf 1$:
 
-$$\hat\mu_{BS} = (1-\phi)\,\bar x + \phi\,\mu_0\mathbf 1,\qquad
-\phi = \frac{N+2}{(N+2) + T\,(\bar x - \mu_0\mathbf 1)'S^{-1}(\bar x - \mu_0\mathbf 1)}$$
+$$\hat\mu_{BS} = (1-\phi) \bar x + \phi \mu_0\mathbf 1,\qquad
+\phi = \frac{N+2}{(N+2) + T (\bar x - \mu_0\mathbf 1)'S^{-1}(\bar x - \mu_0\mathbf 1)}$$
 
 with $S$ the sample covariance. The further apart the means are, in units of
 what $T$ periods can tell, the less they are moved; the page gives $\phi$.
@@ -1210,7 +1205,7 @@ the page (§30).
 
 *Black–Litterman* (Black & Litterman 1992) blends two opinions about every
 holding. The prior is what holding today's portfolio $w_0$ would imply: the
-returns that make it the best choice, $\Pi = \delta\,\hat\Sigma w_0$
+returns that make it the best choice, $\Pi = \delta \hat\Sigma w_0$
 (reverse optimization; $\delta = 2.5$, a risk aversion typical of
 the literature), with covariance $\tau\hat\Sigma$. The view is the window's
 own means $\bar x$, each as uncertain as a mean of $T$ periods:
@@ -1219,10 +1214,9 @@ by their precisions (He & Litterman 1999),
 
 $$\hat\mu_{BL} = \frac{\Pi/\tau + T\bar x}{1/\tau + T}$$
 
-which is $[(\tau\hat\Sigma)^{-1} + \Omega^{-1}]^{-1}[(\tau\hat\Sigma)^{-1}\Pi +
-\Omega^{-1}\bar x]$ with $P = I$. With $\tau = 1/T$, as here, the two weigh
+which is $[(\tau\hat\Sigma)^{-1} + \Omega^{-1}]^{-1}[(\tau\hat\Sigma)^{-1}\Pi + \Omega^{-1}\bar x]$ with $P = I$. With $\tau = 1/T$, as here, the two weigh
 the same: $\hat\mu_{BL} = (\Pi + \bar x)/2$. The result is a blend of what
-you hold now and what the window says; a holding not held ($\S$32.2) has
+you hold now and what the window says; a holding not held (§32.2) has
 $w_0 = 0$ and takes its prior from how it moves with the rest. The tests
 hold the matrix formula.
 
@@ -1234,7 +1228,7 @@ the means known.
 
 The share of the portfolio's risk that holding $i$ brings is
 
-$$\mathrm{RC}_i = \frac{w_i\,(\hat\Sigma w)_i}{w'\hat\Sigma w}$$
+$$\mathrm{RC}_i = \frac{w_i (\hat\Sigma w)_i}{w'\hat\Sigma w}$$
 
 the weight times how much the variance changes per unit of weight, over
 the variance. The shares add up to 1 (Euler's theorem for the volatility,
@@ -1245,8 +1239,7 @@ offsets it. "More details" gives the shares of every portfolio.
 The **equal risk contribution** portfolio (Maillard, Roncalli & Teïletche
 2010) is the long-only one in which every holding brings the same share,
 $\mathrm{RC}_i = 1/N$. Like hierarchical risk parity it uses no means. It
-is the minimum of the convex function $\tfrac12 y'\hat\Sigma y - \sum_i
-\ln y_i$ for $y > 0$ (Spinu 2013), whose zero gradient is
+is the minimum of the convex function $\tfrac12 y'\hat\Sigma y - \sum_i \ln y_i$ for $y > 0$ (Spinu 2013), whose zero gradient is
 $y_i(\hat\Sigma y)_i = 1$ for all $i$; with $w = y/\sum y$ that is equal
 shares. Newton's method with a line search that keeps $y$ positive
 converges in a few steps. With equal correlations its volatility lies
@@ -1280,10 +1273,8 @@ a studentized bootstrap that allows for both.
 
 With $a$ and $b$ the two series of excess returns, $\mu$ their means and
 $\gamma$ their second moments, the difference of the ratios is
-$\hat\Delta = \mu_a/\sigma_a - \mu_b/\sigma_b$ with $\sigma^2 = \gamma -
-\mu^2$. Its standard error $s$ is found by the delta method from the
-long-run covariance of $(a - \mu_a,\ b - \mu_b,\ a^2 - \gamma_a,\ b^2 -
-\gamma_b)$: autocovariances up to a bandwidth, weighted by the Parzen
+$\hat\Delta = \mu_a/\sigma_a - \mu_b/\sigma_b$ with $\sigma^2 = \gamma - \mu^2$. Its standard error $s$ is found by the delta method from the
+long-run covariance of $(a - \mu_a,\ b - \mu_b,\ a^2 - \gamma_a,\ b^2 - \gamma_b)$: autocovariances up to a bandwidth, weighted by the Parzen
 kernel (Newey & West 1987; Andrews 1991, with his plug-in bandwidth for
 that kernel, from an autoregression of order 1 of each series). The
 statistic is $d = \lvert\hat\Delta\rvert / s$.
@@ -1291,9 +1282,9 @@ statistic is $d = \lvert\hat\Delta\rvert / s$.
 Its distribution when the ratios are equal is found by the circular block
 bootstrap (Politis & Romano 1992): blocks of $T^{1/3}$ (rounded)
 consecutive periods are drawn with replacement, so that what follows what is
-kept; each of $M = 1000$ draws gives $d^* = \lvert\hat\Delta^* - \hat\Delta\rvert / s^*$,
-with $s^*$ found from the draw's own blocks. The p-value is
-$(1 + \#\{d^* \ge d\}) / (1 + M)$, so it is never below 0.001; the pages
+kept; each of $M = 1000$ draws gives $d^\ast = \lvert\hat\Delta^\ast - \hat\Delta\rvert / s^\ast$,
+with $s^\ast$ found from the draw's own blocks. The p-value is
+$(1 + m) / (1 + M)$ with $m$ the number of draws with $d^\ast \ge d$, so it is never below 0.001; the pages
 write "<0.01" under 0.005. The draws use a fixed seed, so a page shows the
 same figure every time.
 
@@ -1330,13 +1321,13 @@ A flow is of one of three kinds, and a plan has some of each.
 
 *The amount.* A fixed series (all amounts within 2 % of their median) is that amount, on its day, whatever prices do. For a variable series the amounts $x_1, \dots, x_n$ (the last 13) are first put into the prices of the last month the CPI is known for (§5.4), so that inflation is not taken for noise. The usual amount $\bar x$ and the ratios to draw from are then found:
 
-- With $m_b(k)$ the median of the $b$ amounts before $x_k$, the error of "the next is the median of the last $b$" is $e_b = \overline{|\ln (x_k / m_b(k))|}$ over $k = 2, \dots, n$. The usual amount is the median of the last three ($b = 3$), which is steady against the noise of one month, unless there are at least three comparisons and $e_1 < 0.8\, e_3$, in which case it is the last amount ($b = 1$): a bill that moves in steps (the heating starts) is better told by the last one, when the median of three takes two months to catch up.
-- The ratios are $\rho_k = x_k / m_b(k)$. A bill that steps up has two or three ratios far above one and the rest near it, and drawing from them would send one future bill in three up by the whole step once more. With $\ell_k = \ln \rho_k$, $\tilde\ell$ their median and $s = \max(1.4826\,\mathrm{MAD}(\ell), 0.2)$ (the robust standard deviation, Rousseeuw & Croux 1993, with a least value), the ratios with $\lvert \ell_k - \tilde\ell \rvert > 3s$ are left out as a level shift or a one-off (the rule of Hampel's identifier, Davies & Gather 1993); the others are divided by their median, so that a climb is not drawn as a ratio either: $r_k = \exp(\ell_k - \mathrm{median}\,\ell_{\text{kept}})$.
+- With $m_b(k)$ the median of the $b$ amounts before $x_k$, the error of "the next is the median of the last $b$" is $e_b = \overline{|\ln (x_k / m_b(k))|}$ over $k = 2, \dots, n$. The usual amount is the median of the last three ($b = 3$), which is steady against the noise of one month, unless there are at least three comparisons and $e_1 < 0.8 e_3$, in which case it is the last amount ($b = 1$): a bill that moves in steps (the heating starts) is better told by the last one, when the median of three takes two months to catch up.
+- The ratios are $\rho_k = x_k / m_b(k)$. A bill that steps up has two or three ratios far above one and the rest near it, and drawing from them would send one future bill in three up by the whole step once more. With $\ell_k = \ln \rho_k$, $\tilde\ell$ their median and $s = \max(1.4826 \mathrm{MAD}(\ell), 0.2)$ (the robust standard deviation, Rousseeuw & Croux 1993, with a least value), the ratios with $\lvert \ell_k - \tilde\ell \rvert > 3s$ are left out as a level shift or a one-off (the rule of Hampel's identifier, Davies & Gather 1993); the others are divided by their median, so that a climb is not drawn as a ratio either: $r_k = \exp(\ell_k - \mathrm{median}(\ell_{\text{kept}}))$.
 - The amount drawn on a due date is $\bar x \cdot r \cdot P(t)$, with $r$ one of the $r_k$ drawn at random and $P(t)$ the price level of §33.5.
 
 On a ledger of one year the first version, which drew from the raw ratios, expected 30 to 40 % more expenses than were paid in the next 30 days, because of a gas bill that went from hundreds to thousands; with this rule the forecast error of the 30 and 60 day backtest fell from 5,780 and 16,976 to 1,622 and 5,294 (the balance staying put: 4,643 and 16,436).
 
-*Seasons.* A monthly bill that follows the season is better forecast as what it was a year before. For the last up to twelve months that have the same month a year before them, $\varepsilon_{\text{level}} = \overline{|\ln (x_k / m_3(k))|}$ is compared with $\varepsilon_{\text{season}} = \overline{|\ln (x_k / x_{k-12})|}$. If at least six months can be compared and $\varepsilon_{\text{season}} < 0.7\, \varepsilon_{\text{level}}$, the amount expected for a month is that of the month a year before, times a ratio drawn from the $x_k / x_{k-12}$; a bill with no season never passes the test. It takes two years of ledger to show a season: with one year a heating bill is the usual amount of the autumn.
+*Seasons.* A monthly bill that follows the season is better forecast as what it was a year before. For the last up to twelve months that have the same month a year before them, $\varepsilon_{\text{level}} = \overline{|\ln (x_k / m_3(k))|}$ is compared with $\varepsilon_{\text{season}} = \overline{|\ln (x_k / x_{k-12})|}$. If at least six months can be compared and $\varepsilon_{\text{season}} < 0.7 \varepsilon_{\text{level}}$, the amount expected for a month is that of the month a year before, times a ratio drawn from the $x_k / x_{k-12}$; a bill with no season never passes the test. It takes two years of ledger to show a season: with one year a heating bill is the usual amount of the autumn.
 
 *The day.* A monthly payment falls on its usual day (the median day of the last three), moved by an offset drawn from the last twelve deviations from it; a payment of any other period is on its date exactly.
 
@@ -1346,9 +1337,9 @@ Spending on a card leaves cash when the card is paid. For a card with a statemen
 
 The closing day is found from the card's past payments $P_j$ (the last 12 besides the first, which may include a balance carried over and only opens the first window). For every candidate day $c = 1, \dots, 31$ (the last day of a month that is shorter) the purchases of each window are added up, $S_c(j)$, and
 
-$$E(c) = \sum_j \bigl|\, P_j - S_c(j) - I_j \,\bigr| ,$$
+$$E(c) = \sum_j \bigl| P_j - S_c(j) - I_j \bigr| ,$$
 
-with $I_j$ the installments billed that month; the day with the smallest error is taken (the latest when several tie). At least four payments are needed: with three, several days of the month tie too easily. The fit counts as found when $E(c) / \sum_j P_j \le 30\,\%$, and the page then tells the share left unexplained. A card that fails either test, or is not in lira, is treated like the other flows, and a note names it. This rule is the program's own; no reference was found for it.
+with $I_j$ the installments billed that month; the day with the smallest error is taken (the latest when several tie). At least four payments are needed: with three, several days of the month tie too easily. The fit counts as found when $E(c) / \sum_j P_j \le 0.3$, and the page then tells the share left unexplained. A card that fails either test, or is not in lira, is treated like the other flows, and a note names it. This rule is the program's own; no reference was found for it.
 
 ### 33.4 Everything else: weeks drawn again in blocks
 
@@ -1362,7 +1353,7 @@ Amounts that are not fixed (variable bills, the pools, the card purchases) follo
 
 ### 33.6 The ranges
 
-With $N$ draws (2,000; 100 to 10,000 are accepted) and a fixed seed, so that a page shows the same figures every time, the simulated balance $B_t^{(i)}$, $i = 1, \dots, N$, gives for each day the quantiles at 2.5, 5, 10, 25, 50, 75, 90, 95 and 97.5 %: the central 50, 80, 90 and 95 % ranges and the median, which is called "expected". The lowest point is the day on which the median path is lowest. The chance of going under an amount $L$ is the share of the draws whose balance is under $L$ on at least one day, $\frac1N \#\{ i : \min_t B_t^{(i)} < L \}$, not the share under it on a given day. The month table adds the flows of each line over the draws, so that its rows add up to the net change.
+With $N$ draws (2,000; 100 to 10,000 are accepted) and a fixed seed, so that a page shows the same figures every time, the simulated balance $B_t^{(i)}$, $i = 1, \dots, N$, gives for each day the quantiles at 2.5, 5, 10, 25, 50, 75, 90, 95 and 97.5 %: the central 50, 80, 90 and 95 % ranges and the median, which is called "expected". The lowest point is the day on which the median path is lowest. The chance of going under an amount $L$ is the share of the draws whose balance is under $L$ on at least one day, $\frac1N \sum_i \mathbf 1\lbrace \min_t B_t^{(i)} < L \rbrace$, not the share under it on a given day. The month table adds the flows of each line over the draws, so that its rows add up to the net change.
 
 ### 33.7 The backtest
 
@@ -1370,7 +1361,7 @@ A forecast is only worth the ranges' having held when it was tried. The backtest
 
 - the **coverage** of the 50, 80, 90 and 95 % ranges: the share of the days on which the balance was inside, which should be near the heading (the unconditional coverage of Christoffersen 1998);
 - the **error**: the mean absolute distance of the median from the balance;
-- the **interval score** of the 80 % range (Gneiting & Raftery 2007, eq. 43; Winkler 1972), $\mathrm{IS}_\alpha = (u - l) + \frac{2}{\alpha}(l - x)\mathbf 1\{x < l\} + \frac{2}{\alpha}(x - u)\mathbf 1\{x > u\}$ with $\alpha = 0.2$: the width, plus a charge for missing that grows with how far. It is lower for narrow ranges and for ranges that hold, and a range that holds only by being wide scores badly.
+- the **interval score** of the 80 % range (Gneiting & Raftery 2007, eq. 43; Winkler 1972), $\mathrm{IS}_\alpha = (u - l) + \frac{2}{\alpha}(l - x)\mathbf 1\lbrace x < l \rbrace + \frac{2}{\alpha}(x - u)\mathbf 1\lbrace x > u \rbrace$ with $\alpha = 0.2$: the width, plus a charge for missing that grows with how far. It is lower for narrow ranges and for ranges that hold, and a range that holds only by being wide scores badly.
 
 Two forecasts with no structure are scored beside it. *No calendar:* the net flow over any $h$ days is whatever it was over any $h$ consecutive days of the last 180 (all the runs of $h$ days, as changes from the balance at the origin; no payment day is known). *The balance stays:* the median error of "no change". The first has ranges that hold nearly as often as their headings, and they are far too wide to use; what the forecast has to show is that it is much narrower and still holds.
 
