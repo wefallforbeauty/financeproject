@@ -17,8 +17,9 @@ everything that flows in and out until then, and the flows are of three kinds:
 
 :func:`simulate` draws the future many times, all pools and card purchases from the same weeks of the past so
 that they stay related, and the balance paths it returns are the forecast: their quantiles are the prediction
-intervals. Amounts that follow prices are multiplied by the price level of the day, projected from a monthly
-rate (:func:`growth`). Whether the intervals can be trusted is a question for a backtest: :func:`coverage`,
+intervals. Amounts that follow prices are multiplied by the price level of the day: each month's inflation is
+drawn from the monthly rates seen lately, so that what prices will do is as uncertain as it was
+(:func:`price_levels`). Whether the intervals can be trusted is a question for a backtest: :func:`coverage`,
 :func:`interval_score` and :func:`pinball_loss` score forecasts against what happened (Gneiting and Raftery
 2007), and :func:`empirical_paths` is the forecast with no structure at all, to compare with.
 
@@ -45,6 +46,14 @@ SEED = 20260619
 CARD_LINE = "cards"
 MAX_PAYMENTS = 12
 """The most payments of a card that a statement day is fitted to."""
+MIN_PAYMENTS = 4
+"""The fewest: with three statements to compare several days of the month tie too easily."""
+SEASON_MONTHS = 12
+"""How many past months a bill's seasonality is judged on."""
+SEASON_MIN = 6
+"""The fewest past months that have the same month a year before them."""
+SEASON_GAIN = 0.7
+"""How much smaller than the other's the error of "the same as a year before" must be to be believed."""
 
 
 # --------------------------------------------------------------------------- prices
@@ -53,6 +62,25 @@ MAX_PAYMENTS = 12
 def growth(days: np.ndarray | Sequence[float] | float, monthly_rate: float) -> np.ndarray:
     """The price level ``days`` after the origin relative to the origin, at a constant monthly rate of inflation."""
     return (1.0 + monthly_rate) ** (np.asarray(days, dtype=float) / DAYS_IN_MONTH)
+
+
+def price_levels(
+    rates: Sequence[float], days: int, draws: int, rng: np.random.Generator, lead: float = 0.0
+) -> np.ndarray:
+    """The price level on each of the next ``days`` days relative to the level that amounts are expressed in,
+    ``draws`` times: (draws, days).
+
+    That level is ``lead`` days before the origin (the last month the CPI is known for, say). Every month from
+    there has the inflation of a month drawn from ``rates``, the monthly rates seen lately, and prices move at a
+    constant rate within it. One rate means no draw and a smooth path, :func:`growth`."""
+    rates = np.asarray(rates, dtype=float)
+    position = (np.arange(1, days + 1) + lead) / DAYS_IN_MONTH
+    if len(rates) == 1:
+        return np.broadcast_to((1.0 + rates[0]) ** position, (draws, days))
+    month = np.floor(position).astype(int)
+    steps = np.log1p(rates[rng.integers(0, len(rates), size=(draws, int(month[-1]) + 1))])
+    before = np.concatenate([np.zeros((draws, 1)), np.cumsum(steps, axis=1)], axis=1)
+    return np.exp(before[:, month] + (position - month) * steps[:, month])
 
 
 def rate_between(first: float, last: float, months: float) -> float:
@@ -101,6 +129,31 @@ def amount_ratios(amounts: Sequence[float]) -> tuple[float, ...]:
     return tuple(out)
 
 
+def seasonal_ratios(by_month: Mapping[tuple[int, int], float]) -> tuple[float, ...] | None:
+    """Whether a monthly bill is better forecast as what it was a year before than as what it usually is.
+
+    ``by_month`` has the amount of each month, keyed by (year, month), all in the same prices. For the last up
+    to twelve months that have the same month a year before them, the error of "the same as a year before" is
+    compared with that of "the median of the three months before" (mean absolute error of the logarithm, so
+    that a bill twice as big and a bill half as big count the same). A heating bill is the case: the usual
+    amount of the autumn is no guide to the winter. The year before wins only when it is clearly better
+    (:data:`SEASON_GAIN`), which a bill without a season never manages; its ratios are then returned, and
+    ``None`` otherwise, or when fewer than :data:`SEASON_MIN` months can be compared."""
+    months = sorted(by_month)
+    pairs = []
+    for k, (year, month) in enumerate(months):
+        amount, before = by_month[(year, month)], by_month.get((year - 1, month))
+        recent = [by_month[m] for m in months[max(0, k - 3) : k]]
+        if before and before > 0 and amount > 0 and recent and min(recent) > 0:
+            pairs.append((amount, before, float(np.median(recent))))
+    pairs = pairs[-SEASON_MONTHS:]
+    if len(pairs) < SEASON_MIN:
+        return None
+    level = np.mean([abs(math.log(a / base)) for a, _, base in pairs])
+    season = np.mean([abs(math.log(a / before)) for a, before, _ in pairs])
+    return tuple(a / before for a, before, _ in pairs) if season < SEASON_GAIN * level else None
+
+
 # --------------------------------------------------------------------------- the calendar
 
 
@@ -142,9 +195,9 @@ def offsets_from(dates: Sequence[date], day: int) -> tuple[int, ...]:
 class Stream:
     """A flow on a known day (1 = the day after the origin), + into cash and − out of it.
 
-    The amount drawn is ``amount * rise * ratio`` and the day ``day + offset``, with the ratio and the offset
-    drawn from the past ones. A day before the first one is moved to the first and a day after the last is out
-    of the forecast. ``rise`` is how much prices rise until the day, 1 for an amount that does not follow them."""
+    The amount drawn is ``amount * ratio``, times the price level of the day when it ``follows`` prices, and
+    the day ``day + offset``, with the ratio and the offset drawn from the past ones. A day before the first one
+    is moved to the first and a day after the last is out of the forecast."""
 
     day: int
     amount: float
@@ -152,7 +205,7 @@ class Stream:
     label: str = ""
     ratios: tuple[float, ...] = (1.0,)
     offsets: tuple[int, ...] = (0,)
-    rise: float = 1.0
+    follows: bool = False
 
 
 @dataclass(frozen=True, eq=False)
@@ -194,8 +247,11 @@ class Plan:
     purchases: list[Pool] = field(default_factory=list)
     """Card purchases by week, drawn together with the pools; a pool's ``line`` is of no use here."""
     bills: list[CardBill] = field(default_factory=list)
-    monthly_rate: float = 0.0
-    """Inflation per month, for the pools and the purchases."""
+    rates: tuple[float, ...] = (0.0,)
+    """The monthly rates of inflation that every month's is drawn from, for what follows prices: the pools, the
+    purchases and the streams that ``follow`` them."""
+    lead: float = 0.0
+    """Days from the prices those amounts are expressed in to the origin; inflation in them is drawn too."""
 
 
 @dataclass
@@ -242,6 +298,7 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
     rng = np.random.default_rng(seed)
     days = plan.days
     rows = np.arange(draws)
+    levels = price_levels(plan.rates, days, draws, rng, plan.lead)
     flows: dict[str, np.ndarray] = {}
 
     def line(name: str) -> np.ndarray:
@@ -256,7 +313,8 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
     for s in plan.streams:
         ratio = _draw(s.ratios, draws, rng)
         day = np.maximum(s.day + _draw(s.offsets, draws, rng).astype(int), 1)
-        place(s.line, day, s.amount * s.rise * ratio)
+        rise = levels[rows, np.minimum(day, days) - 1] if s.follows else 1.0
+        place(s.line, day, s.amount * ratio * rise)
 
     everyone = [*plan.pools, *plan.purchases]
     daily: dict[str, np.ndarray] = {}
@@ -265,9 +323,8 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
         if any(len(p.weeks) != n for p in everyone):
             raise ValueError("The pools of a plan must all cover the same number of weeks.")
         index = block_indices(n, -(-days // WEEK), block or block_length(n), draws, rng)
-        rises = growth(np.arange(1, days + 1), plan.monthly_rate)
         for pool in everyone:
-            daily[pool.name] = np.repeat(pool.weeks[index] / WEEK, WEEK, axis=1)[:, :days] * rises
+            daily[pool.name] = np.repeat(pool.weeks[index] / WEEK, WEEK, axis=1)[:, :days] * levels
         for pool in plan.pools:
             line(pool.line)[:] += daily[pool.name]
 
@@ -409,10 +466,10 @@ def fit_statement(
     installment purchase is not among the ``purchases``, only its parts are billed). For every day of the month
     the purchases of those windows are added up and compared with the payments made; the day with the smallest
     total error wins (the latest when several do). The first payment only opens the first window, since it may
-    contain a balance carried over. ``None`` when fewer than three payments are known."""
+    contain a balance carried over. ``None`` when fewer than four payments are known."""
     pays = sorted(payments)[-(max_payments + 1) :]
     paid = sum(a for _, a in pays[1:])
-    if len(pays) < 3 or paid <= 0:
+    if len(pays) < MIN_PAYMENTS or paid <= 0:
         return None
     parts = parts or {}
     sales = sorted(purchases)
