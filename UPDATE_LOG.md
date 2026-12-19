@@ -1,5 +1,115 @@
 # Update log
 
+## 06 (2026-12-19)
+
+Pull request #12. Version 06 looks ahead: how much cash the household will
+hold on each of the next days, as ranges and not as a line, and a backtest that
+says how far to trust them. Nothing changes where it is not used; the page is
+one more tab under Reports.
+
+### The forecast (`finance forecast`, Reports → Forecast)
+
+- **What is forecast:** the balance of the asset accounts usable the same day
+  (cash, checking, foreign currency), all the household's, in lira; foreign
+  currency is held at the rate of the day the forecast is made from, and a
+  note says so. 1 to 366 days ahead (90 by default), from today or from
+  `--date`.
+- **What is known falls on its day.** Loan installments from the loan's own
+  plan, to the day and the lira. The recurring payments of 01 (salary, rent,
+  bills, a fund bought every month) on their usual days: a fixed amount
+  as it is, a variable one as the usual amount times a ratio drawn from the
+  ratios seen, the day moved by an offset drawn from those seen. A payment
+  that is a little late is expected at once, one that is very late or has
+  stopped is not expected, a repayment ends when the debt does, and a
+  monthly bill with a season is told from one without by comparing it with
+  the same month a year before (needs two years).
+- **Credit cards:** the statement day is found from the card's payments (at
+  least four, and the purchases must explain 70 % of what was paid), and a
+  bill is what was bought in the statement period, the installments billed
+  with it, and what is still to be bought. A card that cannot be fitted is
+  treated like any other flow, and a note names it.
+- **Everything else** is drawn again from the past 52 weeks at most, in
+  blocks of up to four consecutive weeks, the same weeks for every line.
+- **Prices** rise as in each of the last twelve months of the CPI, drawn
+  month by month, or at the rate given (`--inflation`); fixed amounts do not
+  follow them.
+- **What it shows:** the balance to expect and its 80 and 95 % ranges at 7,
+  14, 30, 60, 90 and more days; month by month the flows of each line and the
+  balance at the end; the lowest point; the chance of going under zero and
+  under an amount to keep (`--buffer`); with `--payments` what it expects day
+  by day and each card's statement day. 2,000 futures by default, 100 to
+  10,000 (`--draws`), always the same ones for the same ledger (`--seed`).
+  Notes say what it could not use: a ledger not kept up to date, holdings
+  without a price, foreign currency, no CPI, under half a year of history, a
+  card that could not be fitted, a loan paid from outside the cash accounts.
+
+### The backtest (`finance forecast-backtest`)
+
+- The forecast made again from past dates, every 14 days (`--step`), 60 days
+  ahead (`--days`), each from the ledger as it was then and nothing after;
+  compared with the cash balance that followed. By horizon and over every
+  day: how often the real balance was inside the 50, 80, 90 and 95 % ranges
+  (should be near the heading), how far off the middle was, and the interval
+  score of the 80 % range (Gneiting & Raftery 2007).
+- Two forecasts to beat: one that knows no calendar (the net flow of any
+  such number of days of the last 180) and "the balance stays".
+- On the demo household of one year (14 forecasts, 60 days) the ranges held
+  on 58, 79, 94 and 98 % of the days, against 50, 80, 90 and 95; the error was
+  2,331 against 28,987 (no calendar) and 29,733 (the balance stays). At 60
+  days they held on 36 and 71 % for the 50 and 80 % ranges: too narrow beyond a
+  month, which the command says in words. On two years (34 forecasts) the
+  pooled figures were 35, 61, 73 and 80 %.
+
+### In the interface
+
+- **Reports → Forecast:** the days ahead and the amount to keep, with "More
+  options" (the day it is made from, the rise of prices); notes; four
+  figures (the cash now, the cash on the last day with its 80 % range, the
+  lowest point, the chance of going under the amount to keep); a fan chart
+  (the expected balance, the 50, 80 and 95 % bands, the amount to keep); the
+  months as a table; and under "More details" how the range grows, the
+  payments and receipts expected, and how it is made.
+- **Backtest page:** the coverage table and the error table, with how to read
+  them. Turkish translations for every new text (75).
+
+### The mathematics (`core/forecast.py`, `reports/forecast.py`)
+
+- numpy only, like the other models. The plan (scheduled flows, card bills,
+  pools of weeks) is a plain data structure that `simulate` draws from; the
+  circular block bootstrap, the price paths, the statement day fit and the
+  scores are functions of their own with tests of their own. Loans take a
+  day to be asked about (`loan_state`), so that the installments paid after a
+  forecast's date are not known to it.
+
+### Found while building it
+
+- **A bill that steps up was drawn as a climb again.** On a one-year ledger
+  the first backtest showed the forecast no better than "the balance stays"
+  at 30 and 60 days: expenses were 30 to 40 % too high because of a gas bill
+  that goes from hundreds to thousands when the heating starts. The ratios
+  are now cleaned, and the last bill counts as the usual amount when it has
+  been the better guess (METHOD §33.2): the error at 30 and 60 days fell from
+  5,780 and 16,976 to 1,622 and 5,294.
+- **A statement can fall on a day the month does not have;** Hypothesis found
+  it (a statement day of 28, a payment day of 29).
+- **A test passed because two errors cancelled** (expenses 21,000 too high,
+  card bills 21,000 too low); it now asks for what the calendar can give.
+
+### Tests and documents
+
+- 423 tests (367 before): the maths of §33 (ratios, the usual amount, seasons,
+  blocks, the price paths, the statement day, the scores worked by hand,
+  properties of the quantiles and of the cycles), the plan on the demo
+  household (the shape it finds, loan installments to the day, a repayment
+  capped by the debt, a card paid what was bought, a late payment and a very
+  late one, the same plan when everything after its origin is deleted, notes,
+  a card paid at random, a card with few payments, a heating bill, a bill that
+  steps up, prices), the forecast against what then happened, the backtest and
+  its refusals, the commands, and both pages in both languages.
+- README: the forecast in the feature list, the usage, an example with its
+  backtest and a picture of the page, what is not done and what was found;
+  METHOD §33 and ten new references.
+
 ## 05b (2026-12-19)
 
 Pull request #11. Version 05b adds the rest of 05's portfolio theory as

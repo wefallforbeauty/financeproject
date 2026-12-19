@@ -1,4 +1,4 @@
-# Method (version 05b)
+# Method (version 06)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -1308,6 +1308,82 @@ autocorrelated ones, the robust test in 90 % and 65 %: what the plain test
 gains with dependence is false alarms. The tests hold a slower, written-out
 version of the statistic and a smaller size simulation.
 
+## 33. Cash-flow forecast
+
+The question is "how much will the cash accounts hold on each of the next days, and how sure is that?". The answer is not a line but many: the future is simulated 2,000 times and the quantiles of the simulated balances on each day are the ranges. What is known falls on its day; what is not is drawn again from the past. The forecast describes what the past suggests, not what will happen.
+
+### 33.1 What is forecast
+
+The cash is the asset accounts that can be used the same day (liquidity tier 0 of §6: cash, checking and foreign currency accounts), all the household's, in lira. Foreign currency stays at the origin's rate, the rate on the day the forecast is made from, and the forecast says so; a holding with no price on that day is left out and named. With $T$ the origin (the end of a day, today unless a date is given), $B_0$ the balance at its end and $F_s$ the net flow into cash on day $s$, the forecast of day $t = 1, \dots, H$ ($H \le 366$, 90 unless another is asked) is
+
+$$B_t = B_0 + \sum_{s=1}^{t} F_s .$$
+
+Every transaction that moves cash is a flow. Its line (income, expenses, investing in other assets, card payments, loans, other) is that of its largest counterpart other than a trading account, the rule of the cash flow statement (§10); exchange results and equity adjustments are "other". The ledger is read once, and a plan is built from what is dated up to its origin and nothing later, which is what lets §33.7 stand at past dates. At least 8 weeks of transactions are needed; under 26 weeks the ranges are called rough, and a last transaction more than 14 days before the origin is noted.
+
+A flow is of one of three kinds, and a plan has some of each.
+
+### 33.2 Flows with a schedule
+
+**Loans.** The installments a loan's own plan still has (§16, §17), each on its due date and for its exact amount. Which installments are paid is taken as of the origin, so that a payment dated after it is not known before.
+
+**Recurring payments.** The series of §13 (a salary, a rent, a bill, a fund bought every month), with the same period rules. A series that has stopped, or whose next date has passed by more than $\max(\text{tolerance}, \text{period}/3)$, is left out as more likely ended than late; a payment that is late by less is expected on the first day. A repayment of a debt cannot be more than what is still owed, so it ends when the debt does.
+
+*The amount.* A fixed series (all amounts within 2 % of their median) is that amount, on its day, whatever prices do. For a variable series the amounts $x_1, \dots, x_n$ (the last 13) are first put into the prices of the last month the CPI is known for (§5.4), so that inflation is not taken for noise. The usual amount $\bar x$ and the ratios to draw from are then found:
+
+- With $m_b(k)$ the median of the $b$ amounts before $x_k$, the error of "the next is the median of the last $b$" is $e_b = \overline{|\ln (x_k / m_b(k))|}$ over $k = 2, \dots, n$. The usual amount is the median of the last three ($b = 3$), which is steady against the noise of one month, unless there are at least three comparisons and $e_1 < 0.8\, e_3$, in which case it is the last amount ($b = 1$): a bill that moves in steps (the heating starts) is better told by the last one, when the median of three takes two months to catch up.
+- The ratios are $\rho_k = x_k / m_b(k)$. A bill that steps up has two or three ratios far above one and the rest near it, and drawing from them would send one future bill in three up by the whole step once more. With $\ell_k = \ln \rho_k$, $\tilde\ell$ their median and $s = \max(1.4826\,\mathrm{MAD}(\ell), 0.2)$ (the robust standard deviation, Rousseeuw & Croux 1993, with a least value), the ratios with $\lvert \ell_k - \tilde\ell \rvert > 3s$ are left out as a level shift or a one-off (the rule of Hampel's identifier, Davies & Gather 1993); the others are divided by their median, so that a climb is not drawn as a ratio either: $r_k = \exp(\ell_k - \mathrm{median}\,\ell_{\text{kept}})$.
+- The amount drawn on a due date is $\bar x \cdot r \cdot P(t)$, with $r$ one of the $r_k$ drawn at random and $P(t)$ the price level of §33.5.
+
+On a ledger of one year the first version, which drew from the raw ratios, expected 30 to 40 % more expenses than were paid in the next 30 days, because of a gas bill that went from hundreds to thousands; with this rule the forecast error of the 30 and 60 day backtest fell from 5,780 and 16,976 to 1,622 and 5,294 (the balance staying put: 4,643 and 16,436).
+
+*Seasons.* A monthly bill that follows the season is better forecast as what it was a year before. For the last up to twelve months that have the same month a year before them, $\varepsilon_{\text{level}} = \overline{|\ln (x_k / m_3(k))|}$ is compared with $\varepsilon_{\text{season}} = \overline{|\ln (x_k / x_{k-12})|}$. If at least six months can be compared and $\varepsilon_{\text{season}} < 0.7\, \varepsilon_{\text{level}}$, the amount expected for a month is that of the month a year before, times a ratio drawn from the $x_k / x_{k-12}$; a bill with no season never passes the test. It takes two years of ledger to show a season: with one year a heating bill is the usual amount of the autumn.
+
+*The day.* A monthly payment falls on its usual day (the median day of the last three), moved by an offset drawn from the last twelve deviations from it; a payment of any other period is on its date exactly.
+
+### 33.3 Credit cards
+
+Spending on a card leaves cash when the card is paid. For a card with a statement closing on day $c$ and usually paid on day $p$ of the month, one payment is what was bought in the statement period (between the closing before and this one), plus the installments billed in the month of payment (the whole of an installment purchase is not a purchase here, only its parts are billed, §11); the part of the period after the origin is drawn from the card's own spending (§33.4). A payment falls on the first day after the closing that is day $p$ of a month; in a month too short to have that day it falls on the month's last day, or on the day after the closing when the closing was on that last day.
+
+The closing day is found from the card's past payments $P_j$ (the last 12 besides the first, which may include a balance carried over and only opens the first window). For every candidate day $c = 1, \dots, 31$ (the last day of a month that is shorter) the purchases of each window are added up, $S_c(j)$, and
+
+$$E(c) = \sum_j \bigl|\, P_j - S_c(j) - I_j \,\bigr| ,$$
+
+with $I_j$ the installments billed that month; the day with the smallest error is taken (the latest when several tie). At least four payments are needed: with three, several days of the month tie too easily. The fit counts as found when $E(c) / \sum_j P_j \le 30\,\%$, and the page then tells the share left unexplained. A card that fails either test, or is not in lira, is treated like the other flows, and a note names it. This rule is the program's own; no reference was found for it.
+
+### 33.4 Everything else: weeks drawn again in blocks
+
+What has no schedule (groceries paid in cash, irregular transfers, purchases of funds and shares, windfalls) is kept as a pool for each line: the totals of each of the last $n \le 52$ weeks, in the prices of the origin, with the weeks that end at the ledger's last transaction. A series of §13 is never in a pool, nor is a loan payment or the payment of a modeled card; a card's purchases make a pool of their own.
+
+The future weeks are drawn from the past ones with the circular block bootstrap (Künsch 1989 for the blocks; Politis & Romano 1992 for the wrap-around): blocks of $\ell = \min(4, \max(1, \lfloor n/3 \rfloor))$ consecutive weeks, each starting at any week, so that what follows what is kept. All the pools and the cards' purchases use the same drawn weeks, so that a week of heavy spending is heavy in all of them. A week's total is spread evenly over its seven days. Efron's bootstrap (1979) without blocks would draw weeks as if independent, which understates the spread of a month when heavy weeks come together.
+
+### 33.5 Prices
+
+Amounts that are not fixed (variable bills, the pools, the card purchases) follow prices; fixed ones do not. Amounts are held in the prices of the last month the CPI is known for. From there to the horizon every month's inflation is one of the monthly rates of the last twelve months of the CPI, drawn independently month by month, and prices move at a constant rate within a month; so what prices will do is as uncertain as it was lately. With fewer than six monthly changes of the CPI the prices are held constant, and the forecast says "no CPI" (and, with no CPI at all, notes it). With a rate given (`--inflation`) it is the same every month, and the draw is a smooth path. The yearly rate shown is the twelve monthly changes compounded.
+
+### 33.6 The ranges
+
+With $N$ draws (2,000; 100 to 10,000 are accepted) and a fixed seed, so that a page shows the same figures every time, the simulated balance $B_t^{(i)}$, $i = 1, \dots, N$, gives for each day the quantiles at 2.5, 5, 10, 25, 50, 75, 90, 95 and 97.5 %: the central 50, 80, 90 and 95 % ranges and the median, which is called "expected". The lowest point is the day on which the median path is lowest. The chance of going under an amount $L$ is the share of the draws whose balance is under $L$ on at least one day, $\frac1N \#\{ i : \min_t B_t^{(i)} < L \}$, not the share under it on a given day. The month table adds the flows of each line over the draws, so that its rows add up to the net change.
+
+### 33.7 The backtest
+
+A forecast is only worth the ranges' having held when it was tried. The backtest stands at past origins, every $d$ days (14) from 112 days after the ledger begins to $H$ days before it ends, and for each makes the plan from the ledger as it was then, simulates (1,000 draws) and compares the ranges with the cash balance that followed (at the origin's prices, as the forecast is), as in rolling-origin evaluation (Tashman 2000; Hyndman & Athanasopoulos 2021, 5.10). The scores, by horizon (the days up to 7, 14, 30, 60, 90, 180 that the forecast covers) and pooled over every day, are
+
+- the **coverage** of the 50, 80, 90 and 95 % ranges: the share of the days on which the balance was inside, which should be near the heading (the unconditional coverage of Christoffersen 1998);
+- the **error**: the mean absolute distance of the median from the balance;
+- the **interval score** of the 80 % range (Gneiting & Raftery 2007, eq. 43; Winkler 1972), $\mathrm{IS}_\alpha = (u - l) + \frac{2}{\alpha}(l - x)\mathbf 1\{x < l\} + \frac{2}{\alpha}(x - u)\mathbf 1\{x > u\}$ with $\alpha = 0.2$: the width, plus a charge for missing that grows with how far. It is lower for narrow ranges and for ranges that hold, and a range that holds only by being wide scores badly.
+
+Two forecasts with no structure are scored beside it. *No calendar:* the net flow over any $h$ days is whatever it was over any $h$ consecutive days of the last 180 (all the runs of $h$ days, as changes from the balance at the origin; no payment day is known). *The balance stays:* the median error of "no change". The first has ranges that hold nearly as often as their headings, and they are far too wide to use; what the forecast has to show is that it is much narrower and still holds.
+
+The forecasts of a backtest overlap (60 days each, 14 days apart), so a coverage of 14 forecasts is not the coverage of 14 independent ones; with so few the figures are a guide, not a test. Intervals that hold less often than their heading are too narrow, as empirical intervals usually are, because they leave out that the model itself may be wrong (Chatfield 1993); the page says to take the ranges as a floor on the uncertainty.
+
+### 33.8 What the checks showed
+
+The plan was built by a function that sees only the ledger up to the origin, and a test deletes everything after an origin and checks that the plan is the same. The scores are worked by hand in the tests (coverage, interval score, pinball loss); the statement day is found in seven cases, with noise and with installments, and the statements and payment days that follow each other are checked for every day of the month in a property test (it found a payment day, the 29th, that a short February does not have).
+
+On the demo household of one year (14 forecasts of 60 days, 1,000 draws) the ranges of 50, 80, 90 and 95 % held on 58, 79, 94 and 98 % of the 840 days, and on 36, 71, 86 and 93 % of the days 60 days ahead; the error was 2,331 against 28,987 without a calendar and 29,733 for "the balance stays", the interval score 10,768 against 123,316. On two years (34 forecasts of 60 days, 71 of 30) they held on 35, 61, 73 and 80 % (60 days) and on 45, 69, 80 and 87 % (30 days), with an error of 3,628 and 1,440 against 30,303 and 30,081 without a calendar and 32,495 and 32,265 for "the balance stays". So the forecast is far nearer than a forecast without a calendar and its ranges are far narrower, but beyond a month they hold less often than their headings: they are narrow. The demo household is regular, which is why the errors are small; a real ledger is messier, and the same command gives the same table on it.
+
+What the forecast does not know: a raise, a new rent, a loan not yet taken, a purchase in installments not yet made, a payment that comes once a year and has been seen once, a bill's season in a ledger of under two years, and how the exchange rate will move. Widening the ranges by what the backtest says they missed (conformal prediction, Vovk et al. 2005; Romano et al. 2019 for the quantiles) would repair their width without knowing why they are narrow, and is left as a proposal.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
@@ -1320,11 +1396,13 @@ version of the statistic and a smaller size simulation.
 - Brown, A. L., & Lahey, J. N. (2015). Small victories: Creating intrinsic motivation in task completion and debt repayment. *Journal of Marketing Research*, 52(6), 768–783.
 - Cajas, D. (2021). Riskfolio-Lib: portfolio optimization and quantitative strategic asset allocation in Python (software; the Bayes–Stein shrinkage factor).
 - Campbell, J. Y. (2006). Household finance. *Journal of Finance*, 61(4), 1553–1604.
+- Chatfield, C. (1993). Calculating interval forecasts. *Journal of Business & Economic Statistics*, 11(2), 121–135.
 - Chopra, V. K., & Ziemba, W. T. (1993). The effect of errors in means, variances, and covariances on optimal portfolio choice. *Journal of Portfolio Management*, 19(2), 6–11.
 - Christoffersen, P. F. (1998). Evaluating interval forecasts. *International Economic Review*, 39(4), 841–862.
 - Cleveland, W. S., & McGill, R. (1984). Graphical perception: Theory, experimentation, and application to the development of graphical methods. *Journal of the American Statistical Association*, 79(387), 531–554.
 - Cooper, D., Santesson, S., Farrell, S., Boeyen, S., Housley, R., & Polk, W. (2008). Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile. RFC 5280. IETF.
 - Cornuéjols, G., & Tütüncü, R. (2007). *Optimization Methods in Finance*. Cambridge University Press.
+- Davies, L., & Gather, U. (1993). The identification of multiple outliers. *Journal of the American Statistical Association*, 88(423), 782–792.
 - Dawid, A. P. (1984). Present position and potential developments: Some personal views. Statistical theory: The prequential approach. *Journal of the Royal Statistical Society, Series A*, 147(2), 278–292.
 - DeMiguel, V., Garlappi, L., & Uppal, R. (2009). Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy? *Review of Financial Studies*, 22(5), 1915–1953.
 - DeVaney, S. A. (1994). The usefulness of financial ratios as predictors of household insolvency: Two perspectives. *Financial Counseling and Planning*, 5, 5–24.
@@ -1335,10 +1413,12 @@ version of the statistic and a smaller size simulation.
 - Fisher, I. (1930). *The Theory of Interest*. New York: Macmillan.
 - Gal, D., & McShane, B. B. (2012). Can small victories help win the war? Evidence from consumer debt management. *Journal of Marketing Research*, 49(4), 487–501.
 - Ghostfolio. X-ray rule settings (default thresholds). https://github.com/ghostfolio/ghostfolio/blob/main/apps/api/src/models/rules/rule-settings.ts
+- Gneiting, T., & Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. *Journal of the American Statistical Association*, 102(477), 359–378.
 - Greninger, S. A., Hampton, V. L., Kitt, K. A., & Achacoso, J. A. (1996). Ratios and benchmarks for measuring the financial well-being of families and individuals. *Financial Services Review*, 5(1), 57–70.
 - Gümrük ve Ticaret Bakanlığı (2015). Tüketici Kredisi Sözleşmeleri Yönetmeliği. *Resmî Gazete* 29363, 22 May 2015 (the annual cost rate).
 - He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
 - Hirschman, A. O. (1964). The paternity of an index. *American Economic Review*, 54(5), 761.
+- Hyndman, R. J., & Athanasopoulos, G. (2021). *Forecasting: Principles and Practice* (3rd ed.). OTexts. https://otexts.com/fpp3/
 - IFRS Foundation. IAS 7 *Statement of Cash Flows* (classification into operating, investing and financing activities; §28, the effect of exchange rate changes on cash).
 - Israelsen, C. L. (2005). A refinement to the Sharpe ratio and information ratio. *Journal of Asset Management*, 5(6), 423–427.
 - Jackson, C., Barth, A., Bortz, A., Shao, W., & Boneh, D. (2009). Protecting browsers from DNS rebinding attacks. *ACM Transactions on the Web*, 3(1), article 2.
@@ -1348,6 +1428,7 @@ version of the statistic and a smaller size simulation.
 - Jorion, P. (2007). *Value at Risk: The New Benchmark for Managing Financial Risk* (3rd ed.). McGraw-Hill.
 - Juster, F. T., Lupton, J. P., Smith, J. P., & Stafford, F. (2006). The decline in household saving and the wealth effect. *Review of Economics and Statistics*, 88(1), 20–27.
 - Kellison, S. G. (2009). *The Theory of Interest* (3rd ed.). McGraw-Hill/Irwin.
+- Künsch, H. R. (1989). The jackknife and the bootstrap for general stationary observations. *Annals of Statistics*, 17(3), 1217–1241.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73–84.
 - Ledoit, O., & Wolf, M. (2004a). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*, 88(2), 365–411.
 - Ledoit, O., & Wolf, M. (2004b). Honey, I shrunk the sample covariance matrix. *Journal of Portfolio Management*, 30(4), 110–119.
@@ -1373,19 +1454,24 @@ version of the statistic and a smaller size simulation.
 - Politis, D. N., & Romano, J. P. (1992). A circular block-resampling procedure for stationary data. In R. LePage & L. Billard (eds.), *Exploring the Limits of Bootstrap*, 263–270. Wiley.
 - Portfolio Performance. Time-weighted rate of return (TTWROR). https://help.portfolio-performance.info/en/concepts/performance/time-weighted
 - Rekhter, Y., Moskowitz, B., Karrenberg, D., de Groot, G. J., & Lear, E. (1996). Address Allocation for Private Internets. RFC 1918. IETF.
+- Romano, Y., Patterson, E., & Candès, E. (2019). Conformalized quantile regression. *Advances in Neural Information Processing Systems*, 32.
+- Rousseeuw, P. J., & Croux, C. (1993). Alternatives to the median absolute deviation. *Journal of the American Statistical Association*, 88(424), 1273–1283.
 - Schmidt, M. (2008). The Sankey diagram in energy and material flow management, Part I: History. *Journal of Industrial Ecology*, 12(1), 82–94.
 - Selinger, P. *Tutorial on multiple currency accounting*. https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html
 - Sharpe, W. F. (1966). Mutual fund performance. *Journal of Business*, 39(1), 119–138.
 - Sharpe, W. F. (1994). The Sharpe ratio. *Journal of Portfolio Management*, 21(1), 49–58.
 - Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN 2297383.
 - Tasarruf Mevduatı Sigorta Fonu (TMSF). Decisions of the Fund Board on the insured amount of deposits and participation funds, for 2025 and 2026 (Resmî Gazete, December 2024 and December 2025).
+- Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. *International Journal of Forecasting*, 16(4), 437–450.
 - Türkiye Cumhuriyet Merkez Bankası (TCMB). 1 Hafta Repo (the one-week repo auction rate, the policy rate since May 2010). https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Temel+Faaliyetler/Para+Politikasi/Merkez+Bankasi+Faiz+Oranlari/1+Hafta+Repo
 - Türkiye İş Bankası. Yıllık maliyet oranının hesaplanması (a note with a worked example). https://www.isbank.com.tr/bankamizi-taniyin/Documents/hakkimizda/yillik-maliyet-orani-hesaplanmasi.pdf
 - TurkStat (TÜİK). Announcements on the move of the CPI to base year 2025=100 (2025–2026).
 - U.S. Department of the Treasury. 31 CFR Part 356, Appendix B (the reference CPI of inflation-indexed securities).
 - United Nations, European Commission, IMF, OECD, & World Bank (2009). *System of National Accounts 2008*, chapter 12: Other changes in assets (the revaluation account; nominal, neutral and real holding gains).
 - Virtanen, P., et al. (2020). SciPy 1.0: Fundamental algorithms for scientific computing in Python. *Nature Methods*, 17, 261–272.
+- Vovk, V., Gammerman, A., & Shafer, G. (2005). *Algorithmic Learning in a Random World*. Springer.
 - W3C. Content Security Policy Level 3. https://www.w3.org/TR/CSP3/
 - W3C. Screen Wake Lock API. https://www.w3.org/TR/screen-wake-lock/
 - WHATWG. Fetch Standard: append a request `Origin` header. https://fetch.spec.whatwg.org/#append-a-request-origin-header
+- Winkler, R. L. (1972). A decision-theoretic approach to interval estimation. *Journal of the American Statistical Association*, 67(337), 187–191.
 - Zadrozny, B., & Elkan, C. (2001). Obtaining calibrated probability estimates from decision trees and naive Bayesian classifiers. *Proceedings of the 18th International Conference on Machine Learning*, 609–616.
