@@ -1806,7 +1806,11 @@ def ratios(
         else:
             value = f"{r.value:.2f} ×"
         t.add_row(r.name, value, r.benchmark, labels[r.status], escape(r.note))
-    console.print(f"[bold]Household ratios[/] · flows {report.start + timedelta(days=1)} – {report.end} ({months} months) · balances on {report.end}")
+    covered = f"{report.months:.1f}".removesuffix(".0")
+    console.print(
+        f"[bold]Household ratios[/] · income and expenses {report.first} – {report.last} ({covered} month{'' if covered == '1' else 's'}"
+        f"{', all the ledger has' if report.months < months else ''}) · balances on {report.end}"
+    )
     console.print(t)
     inputs = table("Input", "TRY>")
     for label, value in (
@@ -1821,7 +1825,7 @@ def ratios(
         ("Investment assets", report.investments),
         ("Net worth", report.net_worth),
     ):
-        inputs.add_row(label, money(value))
+        inputs.add_row(label, "—" if value is None else money(value))
     console.print(inputs)
     console.print(
         "[dim]Benchmarks: Greninger et al. (1996), a Delphi study among US financial planners and educators. "

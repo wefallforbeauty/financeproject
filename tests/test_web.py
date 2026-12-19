@@ -1197,6 +1197,16 @@ def test_a_loan_from_its_installment_and_form_mistakes(web):
     assert "3.490%" in page and "4.537%" in page  # the rate worked out from the installment, without and with the taxes
 
 
+def test_ratios_say_which_months_they_cover(web):
+    page = web.get("/reports/ratios").text  # the ledger of the tests has one month of income and expenses
+    first, last = LAST_MONTH, month_start(TODAY) - timedelta(days=1)
+    assert f"Income and expenses {first} – {last} (1 month); balances on {TODAY}." in page
+    assert "The ledger has no more whole months." in page
+    assert "The ledger has no more" not in web.get("/reports/ratios", params={"months": "1"}).text
+    young = web.get("/reports/ratios", params={"date": (LAST_MONTH + timedelta(days=5)).isoformat()}).text
+    assert "(0.2 months)" in young and "<td>Monthly expenses (incl. principal)</td><td class=\"num\">—</td>" in young
+
+
 def test_paying_off_and_the_calculators(web, ledger):
     post(web, "/debts/loans/new", {
         "name": "Car loan", "new_account": "Liabilities:Loans:Car", "kind": "vehicle_loan", "principal": "50000",

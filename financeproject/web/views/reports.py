@@ -333,6 +333,8 @@ def ratio_texts(ratio, _) -> dict:
                 "net worth {growth}, CPI {inflation} ({start} – {end})", growth=percent(detail["growth"] / 100, 1, sign=True),
                 inflation=percent(detail["inflation"] / 100, 1, sign=True), start=detail["start"], end=detail["end"],
             )
+            if detail["added"]:
+                extra += ", " + _("without the {added} TRY of accounts added to the ledger since", added=money(detail["added"], 0))
         note = f"{_(note)}; {extra}"
     else:
         note = _(note) if note else ""
@@ -360,7 +362,7 @@ def ratios_page(request: Request, on: str = Query("", alias="date"), months: int
     inputs = [(label, getattr(report, attr)) for label, attr in RATIO_INPUTS]
     return _page(
         request, "reports_ratios.html", "ratios", report=report, ratios=[ratio_texts(r, _) for r in report.ratios],
-        inputs=inputs, at=at, months=months_, first=report.start + timedelta(days=1),
+        inputs=inputs, at=at, months=months_, covered=money(report.months, 0 if report.months % 1 == 0 else 1),
     )
 
 

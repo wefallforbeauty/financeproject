@@ -18,9 +18,11 @@ are signals for a closer look, not advice. Definitions follow the paper:
 - **Income:** income as recorded, which for salaries is after tax; the paper's
   insolvency ratios use after-tax income as well.
 
-The flows cover the ``months`` months up to ``end`` and the stocks are taken at
-``end``. Inflation protection compares the growth of net worth with the CPI
-over the twelve months up to the latest published CPI month.
+The flows cover the last ``months`` whole months (fewer if the ledger is
+younger, see ``flow_window``) and the stocks are taken at ``end``. Inflation
+protection compares the growth of net worth with the CPI over the twelve months
+up to the latest published CPI month; what accounts held when they were added to
+the ledger since is no growth.
 """
 
 from __future__ import annotations
@@ -29,15 +31,20 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from financeproject.core.dates import add_months, month_end, month_start
-from financeproject.core.kinds import EXPENSE, LIABILITY
+from financeproject.core.dates import (
+    add_months,
+    month_end,
+    month_start,
+    months_between,
+)
+from financeproject.core.kinds import EXPENSE, INCOME, LIABILITY
 from financeproject.ledger.installments import due_between
-from financeproject.ledger.models import Posting, Transaction
+from financeproject.ledger.models import Account, Posting, Transaction
 from financeproject.reports.balance_sheet import build_balance_sheet
-from financeproject.reports.change import make_valuer
+from financeproject.reports.change import make_valuer, networth_change
 from financeproject.reports.context import MarketData, load_market_data
 from financeproject.reports.income import income_statement
 
@@ -45,6 +52,12 @@ CASH_EQUIVALENTS = ("cash", "checking", "time_deposit", "fx")
 INVESTMENTS = ("gold", "fund", "stock", "pension")
 LOANS = ("consumer_loan", "vehicle_loan", "other_debt", "personal_debt", "mortgage")
 SOURCE = "Greninger et al. 1996"
+
+FIRST_DAYS = 7
+"""A ledger whose income and expenses begin this early in a month covers the whole of it."""
+LEAST_MONTHS = Decimal("0.5")
+"""With less than this, nothing is said about the expenses of a month."""
+MONTH_DAYS = Decimal("30.4375")
 
 OK, BELOW, DANGER = "ok", "below", "danger"
 
@@ -67,9 +80,13 @@ class Ratio:
 
 @dataclass
 class RatioReport:
-    start: date
+    first: date
+    last: date
+    """The first and the last day of the income, the expenses and the debt payments."""
+    months: Decimal
+    """How many months that is."""
     end: date
-    months: int
+    """The day of the balances."""
     income: Decimal = Decimal(0)
     expenses: Decimal = Decimal(0)
     principal_repaid: Decimal = Decimal(0)
@@ -85,8 +102,9 @@ class RatioReport:
     ratios: list[Ratio] = field(default_factory=list)
 
     @property
-    def monthly_expenses(self) -> Decimal:
-        return (self.expenses + self.principal_repaid) / self.months
+    def monthly_expenses(self) -> Decimal | None:
+        """``None`` when the ledger is too young to tell."""
+        return (self.expenses + self.principal_repaid) / self.months if self.months >= LEAST_MONTHS else None
 
 
 def _pct(x: Decimal, y: Decimal) -> float | None:
@@ -103,6 +121,30 @@ def _status(value: float | None, ok: float, danger: float | None = None, higher_
     if value <= ok:
         return OK
     return DANGER if danger is not None and value >= danger else BELOW
+
+
+def flow_window(session: Session, end: date, months: int) -> tuple[date, date, Decimal]:
+    """The first and the last day of the income and expenses to look at, and how many months they are.
+
+    Whole months only: a salary comes once a month, and a month that is not
+    over has all of it and part of the expenses, or the other way round. A
+    ledger younger than ``months`` gives the whole months it has; before its
+    first one is over, the days since its first income or expense are taken for
+    the part of a month they are.
+    """
+    last = end if end == month_end(end) else month_start(end) - timedelta(days=1)
+    first = add_months(last, -(months - 1))
+    begun = session.scalar(
+        select(func.min(Transaction.date))
+        .join(Posting, Posting.transaction_id == Transaction.id)
+        .join(Account, Posting.account_id == Account.id)
+        .where(Account.type.in_((INCOME, EXPENSE)), Transaction.date <= end)
+    )
+    if begun is not None and begun > first:
+        first = month_start(begun) if begun.day <= FIRST_DAYS else add_months(begun, 1)
+        if first > last:
+            return begun, end, Decimal((end - begun).days + 1) / MONTH_DAYS
+    return first, last, Decimal(months_between(first, last) + 1)
 
 
 def _debt_payments(session: Session, start: date, end: date, market: MarketData) -> tuple[Decimal, Decimal, Decimal]:
@@ -140,30 +182,33 @@ def _inflation_protection(session: Session, end: date, market: MarketData) -> tu
     first_cpi, last_cpi = add_months(last, -12), last
     if first_cpi < deflator.first_month:
         return None, "the CPI does not go back a year", {"reason": "short_cpi"}
-    nw0 = build_balance_sheet(session, window_start, market=market).net_worth
-    nw1 = build_balance_sheet(session, window_end, market=market).net_worth
-    if nw0.net.try_ <= 0:
+    change = networth_change(session, window_start, window_end, market=market)
+    added = change.flows.get("opening", Decimal(0))
+    if change.start_value <= 0 or change.start_value + added <= 0:
         return None, "no positive net worth a year earlier", {"reason": "no_net_worth"}
-    growth = float(nw1.net.try_ / nw0.net.try_ - 1) * 100
+    growth = float(change.end_value / (change.start_value + added) - 1) * 100
     inflation = (deflator.month_value(last_cpi) / deflator.month_value(first_cpi) - 1) * 100
     if inflation <= 0:
         return None, "no inflation in the window", {"reason": "no_inflation"}
     note = f"net worth {growth:+.1f} %, CPI {inflation:+.1f} % ({window_start} – {window_end})"
-    return growth / inflation, note, {"growth": growth, "inflation": inflation, "start": window_start, "end": window_end}
+    if added:
+        note += f", without the {added:,.0f} TRY of accounts added to the ledger since"
+    detail = {"growth": growth, "inflation": inflation, "start": window_start, "end": window_end, "added": added}
+    return growth / inflation, note, detail
 
 
 def household_ratios(session: Session, end: date, months: int = 12, market: MarketData | None = None) -> RatioReport:
     market = market or load_market_data(session)
-    last_month = month_start(end)
-    first_month = add_months(last_month, -(months - 1))
-    start = first_month - timedelta(days=1)
-    report = RatioReport(start=start, end=end, months=months)
+    first, last, covered = flow_window(session, end, months)
+    report = RatioReport(first=first, last=last, months=covered, end=end)
 
-    statement = income_statement(session, first_month, last_month, depth=1, market=market, end=end)
+    statement = income_statement(session, first, last, depth=1, market=market, end=last)
     report.income = statement.total_income()
     report.expenses = statement.total_expenses()
-    report.principal_repaid, report.loan_payments, report.mortgage_payments = _debt_payments(session, start, end, market)
-    report.installments_due = sum((i.amount for i in due_between(session, first_month, last_month)), Decimal(0))
+    report.principal_repaid, report.loan_payments, report.mortgage_payments = _debt_payments(
+        session, first - timedelta(days=1), last, market
+    )
+    report.installments_due = sum((i.amount for i in due_between(session, first, last)), Decimal(0))
 
     bs = build_balance_sheet(session, end, market=market)
     for v in bs.assets:
@@ -181,8 +226,8 @@ def household_ratios(session: Session, end: date, months: int = 12, market: Mark
     report.net_worth = bs.net_worth.net.try_
 
     monthly = report.monthly_expenses
-    emergency = float(report.liquid / monthly) if monthly > 0 else None
-    emergency_wide = float(report.liquid_wide / monthly) if monthly > 0 else None
+    emergency = float(report.liquid / monthly) if monthly else None
+    emergency_wide = float(report.liquid_wide / monthly) if monthly else None
     savings = _pct(report.income - report.expenses, report.income)
     nonmortgage = _pct(report.loan_payments + report.installments_due, report.income)
     total_debt = _pct(report.loan_payments + report.mortgage_payments + report.installments_due, report.income)

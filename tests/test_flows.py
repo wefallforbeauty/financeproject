@@ -129,6 +129,55 @@ def test_household_ratios(family):
     assert by_name["Inflation protection"].value is None  # no history a year back
 
 
+def test_ratios_of_a_ledger_younger_than_the_months_asked(family):
+    """The expenses of two months were divided by the twelve asked for: an emergency fund of six times its size."""
+    two = household_ratios(family, date(2026, 8, 31), months=2)
+    year = household_ratios(family, date(2026, 8, 31))
+    assert (year.first, year.last, year.months) == (date(2026, 7, 1), date(2026, 8, 31), 2)
+    assert [r.value for r in year.ratios] == [r.value for r in two.ratios]
+    # some days later the balances are new, but September is not over: its salary has come, most of its expenses have not
+    record_income(family, Decimal(50000), "Salary", "Checking", date(2026, 9, 1), "Salary")
+    later = household_ratios(family, date(2026, 9, 10))
+    assert (later.first, later.last, later.end) == (year.first, year.last, date(2026, 9, 10))
+    assert later.income == year.income and later.liquid > year.liquid
+    assert household_ratios(family, date(2026, 9, 10), months=1).first == date(2026, 8, 1)
+
+
+def test_ratios_before_the_first_month_is_over(session):
+    s = session
+    create_account(s, "Assets:Bank:Checking", kind="checking")
+    create_account(s, "Expenses:Food")
+    opening_balance(s, "Checking", Decimal(30000), date(2025, 1, 1))  # long before the ledger was kept
+    empty = household_ratios(s, date(2026, 8, 20))
+    assert empty.ratios[0].value is None and empty.months == 12 and empty.monthly_expenses == 0
+    record_expense(s, Decimal(1000), "Food", "Checking", date(2026, 7, 20), "Groceries")
+    week = household_ratios(s, date(2026, 7, 26))
+    assert week.monthly_expenses is None and week.ratios[0].value is None  # a week says nothing about a month
+    record_expense(s, Decimal(1000), "Food", "Checking", date(2026, 8, 10), "Groceries")
+    young = household_ratios(s, date(2026, 8, 18))
+    assert (young.first, young.last) == (date(2026, 7, 20), date(2026, 8, 18)) and float(young.months) == pytest.approx(30 / 30.4375)
+    assert float(young.monthly_expenses) == pytest.approx(2000 * 30.4375 / 30)
+    # July is not whole (nothing is known of its first nineteen days), August is
+    whole = household_ratios(s, date(2026, 9, 2))
+    assert (whole.first, whole.last, whole.months, whole.expenses) == (date(2026, 8, 1), date(2026, 8, 31), 1, 1000)
+
+
+def test_accounts_added_to_the_ledger_are_no_growth(session):
+    s = session
+    load_bundled_cpi(s)
+    create_account(s, "Assets:Bank:Checking", kind="checking")
+    create_account(s, "Assets:Bank:Found again", kind="time_deposit")
+    create_account(s, "Income:Interest")
+    opening_balance(s, "Checking", Decimal(100000), date(2025, 1, 1))
+    record_income(s, Decimal(15000), "Interest", "Checking", date(2026, 3, 1), "Interest")
+    (before,) = (r for r in household_ratios(s, date(2026, 8, 31)).ratios if r.key == "inflation")
+    assert before.detail["growth"] == pytest.approx(15) and before.detail["added"] == 0 and "added" not in before.note
+    opening_balance(s, "Found again", Decimal(200000), date(2026, 4, 1))
+    (after,) = (r for r in household_ratios(s, date(2026, 8, 31)).ratios if r.key == "inflation")
+    assert after.detail["growth"] == pytest.approx(5)  # 15,000 on the 300,000 there were; it was 215 %
+    assert after.note.endswith(", without the 200,000 TRY of accounts added to the ledger since")
+
+
 def test_ratio_status_bands():
     from financeproject.reports.ratios import _status
 
