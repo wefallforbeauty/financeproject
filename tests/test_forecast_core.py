@@ -30,9 +30,6 @@ def test_prices_grow_at_a_monthly_rate():
     assert fc.growth([0, 30.4375, 60.875], 0.02) == pytest.approx([1.0, 1.02, 1.02**2])
     assert fc.growth(np.arange(10), 0.0) == pytest.approx(np.ones(10))
     assert np.all(np.diff(fc.growth(np.arange(100), 0.01)) > 0)
-    assert fc.rate_between(100, 130, 6) == pytest.approx(1.3 ** (1 / 6) - 1)
-    assert fc.growth(6 * fc.DAYS_IN_MONTH, fc.rate_between(100, 130, 6)) == pytest.approx(1.3)
-    assert fc.rate_between(100, 100, 3) == 0.0 and fc.rate_between(0, 100, 3) == 0.0 and fc.rate_between(100, 130, 0) == 0.0
 
 
 def test_a_month_of_inflation_is_drawn_from_the_months_seen():
@@ -98,7 +95,8 @@ def test_the_ratios_of_amounts_to_the_usual_one():
     assert fc.amount_ratios([10, 20, 30, 45, 40])[2:] == pytest.approx((45 / 20, 40 / 30))
     # robust: a climb is not drawn again, and a step is not noise
     usual = (1.1 * 99 / 105) ** 0.5  # the middle of two ratios, on the logarithms
-    assert fc.amount_ratios([100, 110, 99], robust=True) == pytest.approx((1.1 / usual, 99 / 105 / usual))
+    wider = 2**0.5  # two values are nearer to their own middle than to the true one, by the root of 2 / (2 - 1)
+    assert fc.amount_ratios([100, 110, 99], robust=True) == pytest.approx(((1.1 / usual) ** wider, (99 / 105 / usual) ** wider))
     assert fc.amount_ratios([100], robust=True) == () and fc.amount_ratios([100, 120], robust=True) == (1.0,)
     heating = [440, 575, 3772, 3734, 3959, 3772]  # a bill that steps up when the heating starts
     raw = fc.amount_ratios(heating)
@@ -108,22 +106,116 @@ def test_the_ratios_of_amounts_to_the_usual_one():
     # calm ratios are all kept, however much they differ, if none is far from the rest
     calm = fc.amount_ratios([100, 90, 120, 105, 80, 110, 95, 130], robust=True)
     assert len(calm) == 7 and float(np.median(calm)) == pytest.approx(1.0)
-    assert fc.amount_ratios([100, 100, 100, 100, 160], robust=True) == pytest.approx((1.0, 1.0, 1.0, 1.6))  # not far enough
+    not_far = fc.amount_ratios([100, 100, 100, 100, 160], robust=True)
+    assert not_far == pytest.approx((1.0, 1.0, 1.0, 1.6 ** ((4 / 3) ** 0.5)))
 
 
-def test_the_next_amount_of_a_bill_that_varies():
-    assert fc.next_amount([]) == (0.0, (1.0,))
-    assert fc.next_amount([100.0]) == (100.0, (1.0,))  # nothing to tell the ratios from
+def draw(amounts: fc.Amounts, payments: int, draws: int = 4000, seed: int = 1, level: float = 1.0) -> np.ndarray:
+    return amounts.draw(np.full((draws, payments), level), np.random.default_rng(seed))
+
+
+def test_the_next_amounts_of_a_bill_that_varies():
+    assert fc.Varying.of([100.0]) == fc.Varying((100.0,), 3, (1.0,))  # nothing to tell the ratios from
     # noise around a level: the median of three is steadier than the last one
-    typical, ratios = fc.next_amount([100, 120, 90, 110, 95, 105, 100])
-    assert typical == 100 and len(ratios) == 6
+    bill = fc.Varying.of([100, 120, 90, 110, 95, 105, 100])
+    assert bill.usual == 100 and bill.base == 3 and len(bill.ratios) == 6
     # a step: the last amount has caught up with it, and the step is not drawn again
-    typical, ratios = fc.next_amount([100, 100, 100, 100, 100, 400, 400, 400, 400])
-    assert typical == 400 and ratios == (1.0,) * 7
-    # the same step seen too early to tell (three amounts or fewer) is read as the median of three
-    assert fc.next_amount([100, 100, 400])[0] == 100
+    stepped = fc.Varying.of([100, 100, 100, 100, 100, 400, 400, 400, 400])
+    assert stepped.usual == 400 and stepped.base == 1 and stepped.ratios == (1.0,) * 7
+    # the same step seen too early to tell (fewer than three comparisons) is read as the median of three
+    assert fc.Varying.of([100, 100, 400]).usual == 100
     # a ratio is always something to draw, even if every amount is the same
-    assert fc.next_amount([50, 50, 50, 50]) == (50.0, (1.0, 1.0, 1.0))
+    assert fc.Varying.of([50, 50, 50, 50]) == fc.Varying((50.0,) * 3, 3, (1.0, 1.0, 1.0))
+    assert bill.expected([1.0, 1.1]) == pytest.approx([100.0, 110.0])
+
+
+def test_what_is_drawn_for_a_bill_counts_for_the_bills_after_it():
+    # moved by the last one: a random walk, so the spread of the logarithms grows with the root of the number
+    walk = np.log(draw(fc.Varying((100.0,), 1, (0.8, 1.25)), 9) / 100)
+    assert walk[:, 0].std() == pytest.approx(np.log(1.25), rel=0.02)
+    assert walk[:, 8].std() == pytest.approx(3 * walk[:, 0].std(), rel=0.05)
+    assert np.allclose(np.abs(np.diff(walk, axis=1)), np.log(1.25))  # each is the one before it times a ratio
+    # around the median of three: less far, but further than the first
+    steady = np.log(draw(fc.Varying((100.0,) * 3, 3, (0.8, 1.25)), 9) / 100)
+    assert steady[:, 0].std() < steady[:, 8].std() < walk[:, 8].std()
+    # the amounts are in the prices of the day
+    assert np.allclose(draw(fc.Varying((100.0,), 1, (1.0,)), 3, level=1.5), 150.0)
+
+
+MONTHLY = 30.44
+
+
+def firsts(n: int, first: date = date(2025, 1, 5)) -> list[date]:
+    return [fc.on_day(fc.add_months(first, k), first.day) for k in range(n)]
+
+
+def test_the_chance_of_a_raise_is_that_of_the_payment_a_year_before():
+    dates = firsts(24)  # January 2025 to December 2026; the raises: January 2026 and no other
+    chances = fc.raise_chances(dates, {12}, firsts(27)[24:], MONTHLY)
+    half_a_year = 365.25 / 2 / MONTHLY
+    others = (0.5 + 1) / (half_a_year + 23)  # of the 23 payments after the first one came with a raise
+    # nothing seen yet of the payments a year after a raise: the guess
+    assert chances == pytest.approx((3 / 4, others, others)) and 0.04 < others < 0.06
+    # a raise every January: it is expected more surely than the guess says; every other year, less
+    years = firsts(48)
+    assert fc.raise_chances(years, {12, 24, 36}, firsts(49)[48:], MONTHLY) == pytest.approx(((2 + 3) / (2 + 4),))
+    assert fc.raise_chances(years, {12}, [date(2027, 1, 5)], MONTHLY)[0] == pytest.approx(3 / 5)  # 2027's payment came without
+    # less than a year of payments: the share of those seen that came with one
+    short = fc.raise_chances(firsts(8), {5}, firsts(10)[8:], MONTHLY)
+    assert short == pytest.approx(((0.5 + 1) / (half_a_year + 7),) * 2)
+    none = fc.raise_chances(firsts(8), set(), firsts(9)[8:], MONTHLY)
+    assert 0 < none[0] < short[0] < 0.15
+    # a payment a few days off is still the one of that month
+    moved = [d + timedelta(days=(0, 3, -2)[k % 3]) for k, d in enumerate(dates)]
+    assert fc.raise_chances(moved, {12}, firsts(25)[24:], MONTHLY)[0] == pytest.approx(0.75)
+
+
+def steps(*at_ratio_holds) -> list[fc.Step]:
+    return [fc.Step(*x) for x in at_ratio_holds]
+
+
+def test_a_fixed_amount_stays_until_a_raise_makes_up_for_prices():
+    dates, due = firsts(18), firsts(21)[18:]
+    prices = [1.02**k for k in range(18)]
+    # raised by 25 % in July 2025 and 20 % in January 2026; prices had risen by 1.02^6 in between
+    amount = fc.Fixed.of(6000.0, steps((6, 1.25, True), (12, 1.2, True)), dates, prices, due, MONTHLY)
+    assert amount.level == 6000 and amount.since == pytest.approx(1.02**12) and amount.odd_chance == 0.0
+    assert amount.raises == pytest.approx((1.2 / 1.02**6, *fc.RAISE_SPREAD))
+    assert amount.chances[0] == pytest.approx(0.75) and max(amount.chances[1:]) < 0.15  # July again
+    levels = [1.02**18, 1.02**19, 1.02**20]
+    usual = float(np.median(amount.raises))
+    raised = 6000 * 1.02**6 * usual  # what prices have risen since January, and how past raises compared with that
+    assert amount.expected(levels) == pytest.approx([raised] * 3)
+    drawn = amount.draw(np.tile(levels, (20000, 1)), np.random.default_rng(3))
+    assert np.mean(drawn[:, 0] == 6000.0) == pytest.approx(0.25 + 0.75 * 0.25, abs=0.02)  # no raise, or one of 0.85
+    assert set(np.round(drawn[:, 0] / 6000 / 1.02**6, 6)) <= {round(x, 6) for x in (*amount.raises, 1 / 1.02**6)}
+    assert np.all(drawn[:, 1:] >= drawn[:, :-1])  # never down
+    # prices that have hardly moved since the last raise leave nothing to make up for
+    again = fc.Fixed(100.0, (1.0, 1.0), raises=(1.0,)).draw(np.tile([1.5, 1.5], (5, 1)), np.random.default_rng(0))
+    assert np.allclose(again, 150.0)
+    # no price index: a raise is what the past ones were; none seen, none drawn
+    blind = fc.Fixed.of(130.0, steps((6, 1.3, True)), dates, None, due, MONTHLY)
+    assert blind.raises == (1.3,) and blind.since == 1.0 and blind.expected([1.0] * 3) == pytest.approx([169.0] * 3)
+    never = fc.Fixed.of(100.0, [], dates, None, due, MONTHLY)
+    assert np.all(draw(never, 3) == 100.0)
+
+
+def test_a_payment_out_of_line_changes_only_itself():
+    amount = fc.Fixed.of(50.0, steps((3, 1.6, False), (9, 2.0, False)), firsts(13), None, firsts(17)[13:], MONTHLY)
+    assert amount.odd_chance == pytest.approx(2 / 12) and amount.odd == (1.6, 2.0) and amount.raises == (1.0,)
+    assert amount.expected([1.0] * 4) == [50.0] * 4
+    drawn = draw(amount, 4, draws=20000)
+    assert set(np.unique(drawn)) == {50.0, 80.0, 100.0}
+    assert np.mean(drawn != 50.0, axis=0) == pytest.approx([1 / 6] * 4, abs=0.01)
+
+
+def test_a_bill_with_a_season_is_drawn_around_the_year_before():
+    heating = fc.Seasonal((300.0, 900.0, 1200.0), (0.9, 1.0, 1.1, 1.2))
+    assert heating.expected([1.0, 1.0, 2.0]) == pytest.approx([315.0, 945.0, 2520.0])
+    drawn = draw(heating, 3)
+    ratios = np.round(drawn / np.array([300.0, 900.0, 1200.0]), 9)
+    # one year's ratios as they followed each other, from any month on
+    assert {tuple(row) for row in ratios} == {(0.9, 1.0, 1.1), (1.0, 1.1, 1.2), (1.1, 1.2, 0.9), (1.2, 0.9, 1.0)}
 
 
 def monthly_amounts(pattern, years, noise, seed, first_year=2024):
@@ -177,8 +269,13 @@ def test_statements_close_once_a_month(day, on):
 # --------------------------------------------------------------------------- the simulation
 
 
+def exact(day: int, amount: float, line: str = "expenses", label: str = "", offsets=(0,)) -> fc.Stream:
+    """One payment known to the day and the amount (unless there are offsets), + into cash."""
+    return fc.Stream((day,), line, fc.Exact((abs(amount),)), 1 if amount > 0 else -1, label, offsets)
+
+
 def test_a_scheduled_flow_falls_on_its_day():
-    plan = fc.Plan(days=10, streams=[fc.Stream(3, -250.0, "expenses", "rent"), fc.Stream(10, 1000.0, "income")])
+    plan = fc.Plan(days=10, streams=[exact(3, -250.0, label="rent"), exact(10, 1000.0, "income")])
     sim = fc.simulate(plan, draws=7)
     assert sim.flows["expenses"].shape == (7, 10)
     assert np.all(sim.flows["expenses"][:, 2] == -250.0) and sim.flows["expenses"].sum() == -250.0 * 7
@@ -188,14 +285,14 @@ def test_a_scheduled_flow_falls_on_its_day():
     assert sim.line_total("expenses", 1, 10).tolist() == [-250.0] * 7 and sim.line_total("expenses", 4, 10).sum() == 0
     assert sim.line_total("nothing", 1, 10).tolist() == [0.0] * 7
     assert np.array_equal(sim.daily.sum(axis=0), sim.flows["expenses"].sum(axis=0) + sim.flows["income"].sum(axis=0))
+    # several payments of one stream, each on its day
+    loan = fc.Stream((2, 5, 9), "loans", fc.Exact((10.0, 20.0, 30.0)))
+    assert fc.simulate(fc.Plan(days=10, streams=[loan]), draws=1).flows["loans"][0].tolist() == [0, -10, 0, 0, -20, 0, 0, 0, -30, 0]
 
 
 def test_ratios_and_offsets_come_from_the_past_ones():
-    plan = fc.Plan(
-        days=30,
-        streams=[fc.Stream(10, -100.0, "bills", ratios=(0.5, 1.0, 2.0), offsets=(-2, 0, 5))],
-    )
-    sim = fc.simulate(plan, draws=3000, seed=1)
+    bill = fc.Stream((10,), "bills", fc.Varying((100.0,), 1, (0.5, 1.0, 2.0)), offsets=(-2, 0, 5))
+    sim = fc.simulate(fc.Plan(days=30, streams=[bill]), draws=3000, seed=1)
     flow = sim.flows["bills"]
     assert np.all((flow != 0).sum(axis=1) == 1)  # once in every draw
     days = (flow != 0).argmax(axis=1) + 1
@@ -204,15 +301,35 @@ def test_ratios_and_offsets_come_from_the_past_ones():
     assert set(np.round(-amounts, 6)) == {50.0, 100.0, 200.0}
     for value in (8, 10, 15):  # each a third of the time
         assert abs(np.mean(days == value) - 1 / 3) < 0.04
-    # a day before the first is the first; one after the last is out of the forecast
-    edge = fc.simulate(fc.Plan(days=5, streams=[fc.Stream(2, 1.0, "x", offsets=(-9,)), fc.Stream(5, 1.0, "y", offsets=(0, 1))]), 400, 2)
-    assert np.all(edge.flows["x"][:, 0] == 1.0) and edge.flows["x"].sum() == 400
-    assert 0 < edge.flows["y"].sum() < 400 and set(edge.flows["y"][:, 4]) == {0.0, 1.0}
+
+
+def test_a_payment_that_has_not_come_is_not_early():
+    def days_of(stream, horizon=20, draws=3000):
+        flow = fc.simulate(fc.Plan(days=horizon, streams=[stream]), draws, 2).flows["x"]
+        return {k + 1: float(np.mean(flow[:, k] != 0)) for k in range(horizon) if np.any(flow[:, k])}
+
+    # due tomorrow: of the past offsets those that would have been before today are out
+    assert days_of(exact(1, 1.0, "x", offsets=(-3, -1, 0, 2))) == pytest.approx({1: 0.5, 3: 0.5}, abs=0.04)
+    # due four days ago: it has been six days late before, otherwise it comes on the first day
+    assert days_of(exact(-4, 1.0, "x", offsets=(-1, 0, 6, 0))) == {2: 1.0}
+    assert days_of(exact(-4, 1.0, "x", offsets=(-1, 0))) == {1: 1.0} and days_of(exact(2, 1.0, "x", offsets=(-9,))) == {1: 1.0}
+    # one after the last day is out of the forecast, and one due after it may come early enough to be in it
+    assert days_of(exact(20, 1.0, "x", offsets=(0, 1))) == pytest.approx({20: 0.5}, abs=0.04)
+    assert days_of(exact(21, 1.0, "x", offsets=(0, -1))) == pytest.approx({20: 0.5}, abs=0.04)
+
+
+def test_what_is_owed_ends_a_repayment():
+    plan = fc.Stream((5, 35, 65, 95), "loans", fc.Exact((100.0,) * 4), left=250.0)
+    assert plan.expected([1.0] * 4) == [-100.0, -100.0, -50.0, 0.0]
+    assert fc.simulate(fc.Plan(days=100, streams=[plan]), draws=3).flows["loans"].sum(axis=1).tolist() == [-250.0] * 3
+    drawn = fc.Stream((5, 35, 65), "loans", fc.Varying((100.0,), 1, (0.5, 2.0)), left=250.0)
+    flows = fc.simulate(fc.Plan(days=100, streams=[drawn]), draws=500).flows["loans"]
+    assert flows.sum(axis=1).min() == pytest.approx(-250.0) and np.all(flows <= 0)
 
 
 def test_an_amount_that_follows_prices_is_multiplied_by_their_level():
-    follows = fc.Stream(40, -1000.0, "bills", follows=True)
-    fixed = fc.Stream(40, -1000.0, "rent")
+    follows = fc.Stream((40,), "bills", fc.Varying((1000.0,), 1, (1.0,)))
+    fixed = fc.Stream((40,), "rent", fc.Fixed(1000.0, (0.0,)))
     sim = fc.simulate(fc.Plan(days=60, streams=[follows, fixed], rates=(0.02,)), draws=3)
     assert np.allclose(sim.flows["bills"][:, 39], -1000.0 * 1.02 ** (40 / fc.DAYS_IN_MONTH))
     assert np.allclose(sim.flows["rent"][:, 39], -1000.0)
@@ -241,11 +358,28 @@ def test_pools_are_drawn_from_the_same_weeks():
     # every day of a drawn week is a seventh of that week's total
     weekly = sim.flows["income"].reshape(40, 10, 7) * 7
     assert np.allclose(weekly, weekly[:, :, :1])
-    assert set(np.round(weekly[:, :, 0].ravel(), 9)) <= set(base)
-    # blocks: the next week of a block is the next week of the past
-    runs = np.round(weekly[:, :, 0], 9)
-    inside = [(a, b) for row in runs for k, (a, b) in enumerate(zip(row, row[1:])) if (k + 1) % fc.block_length(n)]
-    assert all(b == a % n + 1 for a, b in inside)
+    # blocks: from one week of a block to the next the total moves as it did in the past, a little wider
+    wider = (n / (n - fc.block_length(n))) ** 0.5
+    moves = np.diff(weekly[:, :, 0], axis=1) / wider
+    inside = np.array([moves[:, k] for k in range(9) if (k + 1) % fc.block_length(n)])
+    assert set(np.round(inside.ravel(), 6)) <= {1.0, float(1 - n)}
+
+
+def test_what_a_week_costs_on_average_is_not_known_exactly():
+    """Over a few weeks the weeks themselves decide, over many the error of the mean: the variance of a total over H
+    weeks drawn from n is that of H weeks times 1 + H/n. Drawn from the past as it is, it would lack the second part."""
+    rng = np.random.default_rng(6)
+    weeks = -rng.gamma(2.0, 350.0, 52)
+    pool = [fc.Pool("spend", "expenses", weeks)]
+    ahead = 26
+    total = fc.draw_weeks(pool, ahead, 20000, np.random.default_rng(1), block=1)["spend"].sum(axis=1)
+    assert total.mean() == pytest.approx(ahead * weeks.mean(), rel=0.01)
+    assert total.var() == pytest.approx(ahead * weeks.var(ddof=1) * (1 + ahead / 52), rel=0.05)
+    # weeks that never differ leave nothing to doubt
+    same = fc.draw_weeks([fc.Pool("rent", "expenses", np.full(12, -7.0))], 5, 10, rng)["rent"]
+    assert np.allclose(same, -7.0) and fc.draw_weeks([], 5, 10, rng) == {}
+    # two weeks are no sample of anything, but they are drawn
+    assert fc.draw_weeks([fc.Pool("x", "x", np.array([1.0, 3.0]))], 3, 5, rng)["x"].shape == (5, 3)
 
 
 def test_the_pools_of_a_plan_cover_the_same_weeks():
@@ -256,32 +390,42 @@ def test_the_pools_of_a_plan_cover_the_same_weeks():
 
 def test_a_card_bill_is_what_was_bought_plus_what_will_be():
     spent = fc.Pool("card", "card", np.full(20, 700.0))  # 100 a day
-    bill = fc.CardBill(day=20, known=1500.0, parts=300.0, first=1, last=14, pool="card")
+    bill = fc.CardBill(day=20, known=1500.0, parts=300.0, windows=(fc.Window("card", 1, 14),))
     sim = fc.simulate(fc.Plan(days=30, purchases=[spent], bills=[bill]), draws=6)
     assert np.allclose(sim.flows["cards"][:, 19], -(1500 + 300 + 1400))
     assert sim.flows["cards"].sum() == pytest.approx(-6 * 3200)
     # a closed statement has no purchases to come; a statement window may begin before the forecast does
-    closed = fc.CardBill(day=5, known=900.0, parts=0.0, first=1, last=0, pool="card")
-    early = fc.CardBill(day=9, known=0.0, parts=0.0, first=-10, last=6, pool="card")
+    closed = fc.CardBill(day=5, known=900.0)
+    early = fc.CardBill(day=9, known=0.0, windows=(fc.Window("card", -10, 6),))
     sim = fc.simulate(fc.Plan(days=30, purchases=[spent], bills=[closed, early]), draws=3)
     assert np.allclose(sim.flows["cards"][:, 4], -900) and np.allclose(sim.flows["cards"][:, 8], -600)
+    # purchases in installments: the parts billed one month and two months after they are bought, each from its pool
+    parts = [fc.Pool("card+1", "card", np.full(20, 70.0)), fc.Pool("card+2", "card", np.full(20, 140.0))]
+    later = fc.CardBill(day=28, known=0.0, windows=(fc.Window("card", 1, 14), fc.Window("card+1", 5, 14), fc.Window("card+2", -3, 4)))
+    sim = fc.simulate(fc.Plan(days=30, purchases=[spent, *parts], bills=[later]), draws=3)
+    assert np.allclose(sim.flows["cards"][:, 27], -(1400 + 10 * 10 + 4 * 20))
     # no pool: only what is known; an overdue payment is made on the first day; one out of the horizon is not
     plan = fc.Plan(days=30, bills=[
-        fc.CardBill(day=-3, known=50.0, parts=10.0, first=1, last=0, pool="none"),
-        fc.CardBill(day=45, known=7.0, parts=0.0, first=1, last=0, pool="none"),
+        fc.CardBill(day=-3, known=50.0, parts=10.0, windows=(fc.Window("none", 1, 9),)), fc.CardBill(day=45, known=7.0),
     ])
     sim = fc.simulate(plan, draws=3)
     assert np.allclose(sim.flows["cards"][:, 0], -60.0) and sim.flows["cards"].sum() == pytest.approx(-180.0)
     # refunds can take a bill to zero, not below
-    refund = fc.CardBill(day=3, known=-80.0, parts=0.0, first=1, last=0, pool="none")
-    assert fc.simulate(fc.Plan(days=5, bills=[refund]), draws=2).flows["cards"].sum() == 0.0
+    assert fc.simulate(fc.Plan(days=5, bills=[fc.CardBill(day=3, known=-80.0)]), draws=2).flows["cards"].sum() == 0.0
+    # what past payments were over their statements is drawn with it, in the prices of the day
+    paid = fc.simulate(fc.Plan(days=5, bills=[fc.CardBill(day=3, known=100.0, misses=(0.0, 25.0))], rates=(0.1,)), draws=400)
+    rise = 1.1 ** (3 / fc.DAYS_IN_MONTH)
+    assert set(np.round(-paid.flows["cards"][:, 2], 6)) == {100.0, round(100 + 25 * rise, 6)}
 
 
 def test_a_seed_gives_the_same_future():
     rng = np.random.default_rng(0)
     plan = fc.Plan(
         days=45,
-        streams=[fc.Stream(12, -500.0, "bills", ratios=(0.8, 1.0, 1.3), offsets=(-1, 0, 1))],
+        streams=[
+            fc.Stream((12, 42), "bills", fc.Varying((500.0,), 1, (0.8, 1.0, 1.3)), offsets=(-1, 0, 1)),
+            fc.Stream((5, 35), "rent", fc.Fixed(900.0, (0.5, 0.5), raises=(1.1, 1.2), odd_chance=0.1, odd=(2.0,))),
+        ],
         pools=[fc.Pool("spend", "expenses", -rng.gamma(2.0, 400.0, 26))],
     )
     a, b = fc.simulate(plan, draws=200, seed=3), fc.simulate(plan, draws=200, seed=3)
@@ -330,20 +474,6 @@ def test_scoring_a_forecast():
     assert fc.interval_score(lower, upper, np.array([3.0]), 0.2) == pytest.approx(10.0)  # inside: the width
     # a narrower interval that holds scores better, one that misses by a lot worse
     assert fc.interval_score(4, 6, 5.0, 0.2) < fc.interval_score(0, 10, 5.0, 0.2) < fc.interval_score(4, 6, 500.0, 0.2)
-    assert fc.pinball_loss(np.array([10.0]), np.array([14.0]), 0.9) == pytest.approx(0.9 * 4)
-    assert fc.pinball_loss(np.array([10.0]), np.array([6.0]), 0.9) == pytest.approx(0.1 * 4)
-    values = np.random.default_rng(0).gamma(2.0, 3.0, 600)
-    assert fc.pinball_loss(np.array([5.0]), values, 0.5) == pytest.approx(0.5 * np.mean(np.abs(values - 5.0)))
-
-
-@given(st.lists(st.floats(-1e3, 1e3), min_size=25, max_size=80), st.sampled_from([0.1, 0.5, 0.9]))
-@settings(max_examples=60, deadline=None)
-def test_the_quantile_minimizes_the_pinball_loss(values, level):
-    values = np.array(values)
-    q = float(np.quantile(values, level, method="inverted_cdf"))
-    best = fc.pinball_loss(np.array([q]), values, level)
-    for shift in (-50.0, -1.0, 1.0, 50.0):
-        assert best <= fc.pinball_loss(np.array([q + shift]), values, level) + 1e-9
 
 
 def test_an_interval_from_the_past_holds_the_future_as_often_as_it_says():

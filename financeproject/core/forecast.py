@@ -5,23 +5,27 @@ number but by a range that says how sure the figure is. The cash held on a day i
 everything that flows in and out until then, and the flows are of three kinds:
 
 - **scheduled flows** (:class:`Stream`): a salary, a rent, a bill, a loan installment. They fall on a known day
-  of the month, nearly. The amount is the usual one times a ratio drawn from the ratios seen before (1 for a
-  fixed amount) and the day is moved by an offset drawn from the offsets seen before (0 for an exact date);
+  of the month, nearly: the day is moved by an offset drawn from the offsets seen before (0 for an exact date).
+  The amounts are known (:class:`Exact`), or stay the same but for a step now and then (:class:`Fixed`: a rent, a
+  salary between two raises), or differ every time (:class:`Varying`: a bill), in which case each is drawn around
+  the ones before it, those drawn already included, so that what is further away is less certain;
 - **card bills** (:class:`CardBill`): spending on a card leaves cash only when the card is paid. One bill is
   what was bought in the statement period, part of which is known already and part still to be bought, and the
-  installments billed with it. The part still to be bought is drawn from the card's own spending;
+  installments billed with it, of purchases made already and of purchases still to be made. What is still to be
+  bought is drawn from the card's own spending;
 - **everything else** (:class:`Pool`): groceries paid in cash, irregular transfers, windfalls. They have no
   schedule. The totals of the past weeks are drawn again with replacement, in blocks of consecutive weeks
   (the circular block bootstrap of Politis and Romano, 1992, which keeps what follows what), so that a future
-  week looks like a past one.
+  week looks like a past one. What a week costs on average is not known exactly either: the past is drawn once
+  more, whole, to see how far its mean could have been from the one it had.
 
 :func:`simulate` draws the future many times, all pools and card purchases from the same weeks of the past so
 that they stay related, and the balance paths it returns are the forecast: their quantiles are the prediction
 intervals. Amounts that follow prices are multiplied by the price level of the day: each month's inflation is
 drawn from the monthly rates seen lately, so that what prices will do is as uncertain as it was
-(:func:`price_levels`). Whether the intervals can be trusted is a question for a backtest: :func:`coverage`,
-:func:`interval_score` and :func:`pinball_loss` score forecasts against what happened (Gneiting and Raftery
-2007), and :func:`empirical_paths` is the forecast with no structure at all, to compare with.
+(:func:`price_levels`). Whether the intervals can be trusted is a question for a backtest: :func:`coverage` and
+:func:`interval_score` score forecasts against what happened (Gneiting and Raftery 2007), and
+:func:`empirical_paths` is the forecast with no structure at all, to compare with.
 
 :func:`fit_statement` finds, from a card's past payments and purchases, the day of the month its statement
 closes; :func:`cycles` lays out the statements and payments to come. Methods and references: docs/METHOD.md.
@@ -34,6 +38,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from statistics import median
+from typing import NamedTuple, Protocol
 
 import numpy as np
 
@@ -44,6 +49,7 @@ from financeproject.core.dates import (
     on_day,
     usual_day,
 )
+from financeproject.core.recurring import Step
 
 WEEK = 7
 DAYS_IN_MONTH = 30.4375
@@ -65,6 +71,13 @@ LEVEL_GAIN = 0.8
 """How much smaller than the median of three's the error of "the last amount" must be for it to be the usual one."""
 SEASON_GAIN = 0.7
 """How much smaller than the other's the error of "the same as a year before" must be to be believed."""
+YEAR = 365.25
+RAISE_AGAIN = (3.0, 4.0)
+"""A guess to start from: of four payments a year after one that came with a raise, three come with one again."""
+RAISE_ELSE = (0.5, YEAR / 2)
+"""And of the others, one every year (half a raise in half a year, in days)."""
+RAISE_SPREAD = (0.85, 1.0, 1.15)
+"""What a raise is, over the rise of prices since the one before: drawn along with what the past ones were."""
 
 
 # --------------------------------------------------------------------------- prices
@@ -92,13 +105,6 @@ def price_levels(
     steps = np.log1p(rates[rng.integers(0, len(rates), size=(draws, int(month[-1]) + 1))])
     before = np.concatenate([np.zeros((draws, 1)), np.cumsum(steps, axis=1)], axis=1)
     return np.exp(before[:, month] + (position - month) * steps[:, month])
-
-
-def rate_between(first: float, last: float, months: float) -> float:
-    """The constant monthly rate that takes a price level from ``first`` to ``last`` in ``months`` months."""
-    if first <= 0 or last <= 0 or months <= 0:
-        return 0.0
-    return math.exp(math.log(last / first) / months) - 1.0
 
 
 # --------------------------------------------------------------------------- the weeks of the past
@@ -139,7 +145,8 @@ def amount_ratios(amounts: Sequence[float], robust: bool = False, base: int = 3)
     further than three robust standard deviations from their median (:data:`RATIO_SCALE`, at least) are a level
     shift or a one-off, not noise, and are left out; what is left is divided by its median, so that a climb
     through the autumn is not drawn as a ratio either, and what is drawn is how far the amounts lie from their
-    usual."""
+    usual. Being measured from their own middle, n ratios look closer together than they are: they are spread out
+    again by the square root of n / (n − 1), on the logarithms."""
     out = []
     for i in range(1, len(amounts)):
         usual = float(np.median(amounts[max(0, i - base) : i]))
@@ -150,7 +157,8 @@ def amount_ratios(amounts: Sequence[float], robust: bool = False, base: int = 3)
         middle = float(np.median(logs))
         scale = max(1.4826 * float(np.median(np.abs(logs - middle))), RATIO_SCALE)
         kept = logs[np.abs(logs - middle) <= 3 * scale]
-        out = [float(r) for r in np.exp(kept - np.median(kept))]
+        wider = math.sqrt(len(kept) / (len(kept) - 1)) if len(kept) > 1 else 1.0
+        out = [float(r) for r in np.exp((kept - np.median(kept)) * wider)]
     return tuple(out)
 
 
@@ -170,21 +178,6 @@ def level_base(amounts: Sequence[float]) -> int:
         return math.fsum(errors) / len(errors) if len(errors) >= 3 else math.inf
 
     return 1 if miss(1) < LEVEL_GAIN * miss(3) else 3
-
-
-def next_amount(amounts: Sequence[float]) -> tuple[float, tuple[float, ...]]:
-    """The amount to expect next of a bill that varies, and the ratios to draw it from.
-
-    The usual amount is the median of the last three: steady against the noise of one month. A bill that moves in
-    steps (the heating starts, a raise) is better told by the last one, which has caught up with the step when
-    the median of three has not: the last one is taken when, over the amounts so far, it would have been nearer
-    to the next by a fifth than the median of three (:data:`LEVEL_GAIN`; it takes three amounts to tell). The
-    ratios are those of the amount to that usual, :func:`amount_ratios` made robust."""
-    amounts = [float(a) for a in amounts]
-    if not amounts:
-        return 0.0, (1.0,)
-    base = level_base(amounts)
-    return float(np.median(amounts[-base:])), amount_ratios(amounts, robust=True, base=base) or (1.0,)
 
 
 def seasonal_ratios(by_month: Mapping[tuple[int, int], float]) -> tuple[float, ...] | None:
@@ -220,24 +213,217 @@ def offsets_from(dates: Sequence[date], day: int) -> tuple[int, ...]:
     return tuple((d - nearest_on_day(day, d)).days for d in dates)
 
 
+# --------------------------------------------------------------------------- the size of a payment
+
+
+class Amounts(Protocol):
+    """The sizes of the payments of one stream, one after another (positive, in the money of their day)."""
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        """What each is most likely to be; ``rises`` has the price level expected on the day of each."""
+        ...
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        """What each is in every draw: (draws, payments), as ``levels`` is, the price level drawn for its day."""
+        ...
+
+
+@dataclass(frozen=True)
+class Exact:
+    """Amounts that are certain: the installments of a loan."""
+
+    amounts: tuple[float, ...]
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        return list(self.amounts)
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        return np.broadcast_to(np.array(self.amounts), levels.shape)
+
+
+@dataclass(frozen=True)
+class Fixed:
+    """An amount that stays the same but for a raise now and then: a rent, a subscription, a salary.
+
+    Between raises it does not follow prices; a raise makes up for them. It brings the amount up by what prices have
+    risen since the last one, times one of ``raises``, and never down. Now and then a payment is out of line (a
+    bonus), and the one after it is not."""
+
+    level: float
+    """The amount that holds now."""
+    chances: tuple[float, ...]
+    """For each payment to come, the chance that it comes with a raise."""
+    since: float = 1.0
+    """The price level when the amount was last raised, relative to the one that amounts are expressed in."""
+    raises: tuple[float, ...] = (1.0,)
+    odd_chance: float = 0.0
+    odd: tuple[float, ...] = (1.0,)
+    """The payments out of line, over the amount that held."""
+
+    @classmethod
+    def of(
+        cls, level: float, steps: Sequence[Step], dates: Sequence[date], prices: Sequence[float] | None,
+        due: Sequence[date], gap: float,
+    ) -> Fixed:
+        """From the payments made on ``dates``: the amount that holds, its past changes (:func:`core.recurring.
+        steps_of`), the price level on each date (``None``: not known), the dates to come and the days between two."""
+        raised = [s for s in steps if s.holds]
+        odd = [s for s in steps if not s.holds]
+        chances = raise_chances(dates, {s.at for s in raised}, due, gap)
+        last = raised[-1].at if raised else 0
+        if prices is None:
+            # with no prices to compare with, a raise is what the past ones were
+            since, raises = 1.0, tuple(s.ratio for s in raised) or (1.0,)
+        else:
+            since = prices[last]
+            over = [b.ratio / (prices[b.at] / prices[a.at]) for a, b in zip(raised, raised[1:])]
+            raises = (*over, *RAISE_SPREAD)
+        share = len(odd) / (len(dates) - 1) if len(dates) > 1 else 0.0
+        return cls(level, chances, since, raises, share, tuple(s.ratio for s in odd) or (1.0,))
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        level, since, out = self.level, self.since, []
+        usual = median(self.raises)
+        for chance, rise in zip(self.chances, rises, strict=True):
+            if chance >= 0.5:
+                level, since = level * max(rise / since * usual, 1.0), rise
+            out.append(level)
+        return out
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        out = np.empty(levels.shape)
+        draws, payments = levels.shape
+        level, since = np.full(draws, self.level), np.full(draws, self.since)
+        for j in range(payments):
+            raised = rng.random(draws) < self.chances[j]
+            risen = np.maximum(levels[:, j] / since * _draw(self.raises, draws, rng), 1.0)
+            level = np.where(raised, level * risen, level)
+            since = np.where(raised, levels[:, j], since)
+            is_odd = rng.random(draws) < self.odd_chance
+            out[:, j] = np.where(is_odd, level * _draw(self.odd, draws, rng), level)
+        return out
+
+
+@dataclass(frozen=True)
+class Varying:
+    """An amount that differs every time: a bill.
+
+    The usual amount is the median of the last three: steady against the noise of one month. A bill that moves in
+    steps (the heating starts) is better told by the last one alone (:func:`level_base`). Each amount to come is the
+    usual one times a ratio drawn from the past ones, and it counts as a past amount for those after it: the first
+    is drawn around what is known, the third around amounts that were themselves drawn."""
+
+    past: tuple[float, ...]
+    """The last amounts, oldest first, in the prices that amounts are expressed in."""
+    base: int
+    ratios: tuple[float, ...]
+
+    @classmethod
+    def of(cls, amounts: Sequence[float]) -> Varying:
+        amounts = [float(a) for a in amounts]
+        base = level_base(amounts)
+        return cls(tuple(amounts[-base:]), base, amount_ratios(amounts, robust=True, base=base) or (1.0,))
+
+    @property
+    def usual(self) -> float:
+        return median(self.past)
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        return [self.usual * rise for rise in rises]
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        draws, payments = levels.shape
+        n = len(self.past)
+        seen = np.empty((draws, n + payments))
+        seen[:, :n] = self.past
+        for j in range(n, n + payments):
+            seen[:, j] = np.median(seen[:, max(j - self.base, 0) : j], axis=1) * _draw(self.ratios, draws, rng)
+        return seen[:, n:] * levels
+
+
+@dataclass(frozen=True)
+class Seasonal:
+    """A bill that is told best by the same month a year before (:func:`seasonal_ratios`): the heating.
+
+    The ratios of amounts to those a year before are drawn as they followed each other, from a month drawn at
+    random on: a winter colder than the last is so for more than a month."""
+
+    before: tuple[float, ...]
+    """For each payment to come, the amount a year before it, in the prices that amounts are expressed in."""
+    ratios: tuple[float, ...]
+    """Of the past amounts to those a year before them, in order."""
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        usual = median(self.ratios)
+        return [amount * usual * rise for amount, rise in zip(self.before, rises, strict=True)]
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        draws, payments = levels.shape
+        start = rng.integers(0, len(self.ratios), size=draws)
+        index = (start[:, None] + np.arange(payments)) % len(self.ratios)
+        return np.array(self.before) * np.array(self.ratios)[index] * levels
+
+
+def raise_chances(dates: Sequence[date], raised: set[int], due: Sequence[date], gap: float) -> tuple[float, ...]:
+    """The chance that each of the payments ``due`` comes with a raise, from which of the past ones (``dates``) did.
+
+    An amount that holds for months changes on dates of its own: a rent in the month of the contract, a salary in
+    January. So the payment of the year before tells most: when it came with a raise, another is likely. The chance is
+    the share of the past payments that came with one, counted apart for those a year after a raise and for all the
+    others, and started from a guess (:data:`RAISE_AGAIN`, :data:`RAISE_ELSE`) that a few payments outweigh."""
+
+    def after_one(on: date) -> bool:
+        day = on_day(add_months(on, -12), on.day)
+        k = min(range(len(dates)), key=lambda i: abs((dates[i] - day).days))
+        return k in raised and abs((dates[k] - day).days) <= gap / 2
+
+    hits = {True: RAISE_AGAIN[0], False: RAISE_ELSE[0]}
+    trials = {True: RAISE_AGAIN[1], False: RAISE_ELSE[1] / gap}
+    for i, on in enumerate(dates):
+        if i:
+            again = after_one(on)
+            hits[again] += i in raised
+            trials[again] += 1
+    return tuple(hits[again] / trials[again] for again in map(after_one, due))
+
+
 # --------------------------------------------------------------------------- the parts of a plan
 
 
 @dataclass(frozen=True)
 class Stream:
-    """A flow on a known day (1 = the day after the origin), + into cash and − out of it.
+    """Payments on known days (1 = the day after the origin), one after another.
 
-    The amount drawn is ``amount * ratio``, times the price level of the day when it ``follows`` prices, and
-    the day ``day + offset``, with the ratio and the offset drawn from the past ones. A day before the first one
-    is moved to the first and a day after the last is out of the forecast."""
+    Each is moved by an offset drawn from the past ones, of those that leave it after the origin: what has not come
+    by then is not early any more. One that no offset leaves there comes on the first day, and one moved past the
+    last day is out of the forecast."""
 
-    day: int
-    amount: float
+    days: tuple[int, ...]
     line: str
+    amounts: Amounts
+    direction: int = -1
+    """+1 into cash, −1 out of it."""
     label: str = ""
-    ratios: tuple[float, ...] = (1.0,)
     offsets: tuple[int, ...] = (0,)
-    follows: bool = False
+    left: float | None = None
+    """What is still owed: the payments end with it, the last one being what is left."""
+
+    def expected(self, rises: Sequence[float]) -> list[float]:
+        """What each payment is most likely to be, + into cash and − out of it."""
+        sizes = self.amounts.expected(rises)
+        if self.left is not None:
+            left = self.left
+            for k, size in enumerate(sizes):
+                sizes[k] = min(size, left)
+                left -= sizes[k]
+        return [self.direction * size for size in sizes]
+
+    def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        sizes = self.amounts.draw(levels, rng)
+        if self.left is not None:
+            paid = np.cumsum(sizes, axis=1)
+            sizes = np.clip(self.left - (paid - sizes), 0.0, sizes)
+        return self.direction * sizes
 
 
 @dataclass(frozen=True, eq=False)
@@ -252,20 +438,28 @@ class Pool:
     weeks: np.ndarray
 
 
+class Window(NamedTuple):
+    """The days ``first`` … ``last`` of a pool of purchases (amounts spent, as positive numbers)."""
+
+    pool: str
+    first: int
+    last: int
+
+
 @dataclass(frozen=True)
 class CardBill:
     """The payment of a card on day ``day``: the purchases of the statement period plus the installments.
 
-    ``known`` was bought by the origin; the purchases of the days ``first`` … ``last`` are still to be bought
-    and drawn from the card's pool of purchases (``pool``, amounts spent as positive numbers)."""
+    ``known`` was bought by the origin; what is bought in the ``windows`` is still to come and drawn from the pools
+    of the card's purchases. ``misses`` is what past payments were over what their statements explain, in the prices
+    that amounts are expressed in: one is drawn for each bill (nothing but zeros when they follow the purchases)."""
 
     day: int
     known: float
-    parts: float
-    first: int
-    last: int
-    pool: str
+    parts: float = 0.0
+    windows: tuple[Window, ...] = ()
     offsets: tuple[int, ...] = (0,)
+    misses: tuple[float, ...] = (0.0,)
     label: str = ""
 
 
@@ -280,10 +474,9 @@ class Plan:
     """Card purchases by week, drawn together with the pools; a pool's ``line`` is of no use here."""
     bills: list[CardBill] = field(default_factory=list)
     rates: tuple[float, ...] = (0.0,)
-    """The monthly rates of inflation that every month's is drawn from, for what follows prices: the pools, the
-    purchases and the streams that ``follow`` them."""
+    """The monthly rates of inflation that every month's is drawn from."""
     lead: float = 0.0
-    """Days from the prices those amounts are expressed in to the origin; inflation in them is drawn too."""
+    """Days from the prices that amounts are expressed in to the origin; inflation in them is drawn too."""
 
 
 @dataclass
@@ -320,13 +513,46 @@ def _draw(values: Sequence[float] | Sequence[int], draws: int, rng: np.random.Ge
     return values[rng.integers(0, len(values), size=draws)]
 
 
+def _days(due: int, offsets: Sequence[int], draws: int, rng: np.random.Generator) -> np.ndarray:
+    """The day a payment due on day ``due`` is made in every draw: after the origin, however early it has been."""
+    possible = [due + o for o in offsets if due + o >= 1]
+    return _draw(possible or [1], draws, rng).astype(int)
+
+
+def draw_weeks(
+    pools: Sequence[Pool], weeks: int, draws: int, rng: np.random.Generator, block: int | None = None
+) -> dict[str, np.ndarray]:
+    """The totals of the next ``weeks`` weeks of every pool: name → (draws, weeks).
+
+    All are drawn from the same weeks of the past, in blocks, so that a week of heavy spending in one is a week of
+    heavy spending in the others as well. Drawing from the past alone would take its mean for the true one, and over
+    a quarter or more that is the larger part of what is not known: a household spends more or less than it did. So
+    the whole past is drawn once more in every draw, and the weeks are moved by what that changes their mean. A
+    sample also lies closer to its own mean than to the true one: the distances are made larger by the square root
+    of n / (n − the length of a block)."""
+    if not pools:
+        return {}
+    n = len(pools[0].weeks)
+    if any(len(p.weeks) != n for p in pools):
+        raise ValueError("The pools of a plan must all cover the same number of weeks.")
+    block = block or block_length(n)
+    index = block_indices(n, weeks, block, draws, rng)
+    again = block_indices(n, n, block, draws, rng)
+    wider = math.sqrt(n / (n - block)) if n > block else 1.0
+    out = {}
+    for pool in pools:
+        mean = pool.weeks.mean()
+        away = pool.weeks - mean
+        out[pool.name] = mean + wider * (away[index] + away[again].mean(axis=1, keepdims=True))
+    return out
+
+
 def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None = None) -> Simulation:
     """Draw the future ``draws`` times.
 
-    The pools and the card purchases are drawn from the same weeks of the past, in blocks, so that a week of
-    heavy spending in one is a week of heavy spending in the others as well; the ratios and the offsets of the
-    scheduled flows are drawn independently of those and of each other. A given ``seed`` gives the same figures
-    every time."""
+    The pools and the card purchases are drawn together (:func:`draw_weeks`); the amounts and the days of the
+    scheduled flows independently of those and of each other, but for the prices, which are the same for all in a
+    draw. A given ``seed`` gives the same figures every time."""
     rng = np.random.default_rng(seed)
     days = plan.days
     rows = np.arange(draws)
@@ -343,30 +569,25 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
         line(name)[rows[ok], day[ok] - 1] += amount[ok]
 
     for s in plan.streams:
-        ratio = _draw(s.ratios, draws, rng)
-        day = np.maximum(s.day + _draw(s.offsets, draws, rng).astype(int), 1)
-        rise = levels[rows, np.minimum(day, days) - 1] if s.follows else 1.0
-        place(s.line, day, s.amount * ratio * rise)
+        amounts = s.draw(levels[:, np.clip(s.days, 1, days) - 1], rng)
+        for j, due in enumerate(s.days):
+            place(s.line, _days(due, s.offsets, draws, rng), amounts[:, j])
 
-    everyone = [*plan.pools, *plan.purchases]
-    daily: dict[str, np.ndarray] = {}
-    if everyone:
-        n = len(everyone[0].weeks)
-        if any(len(p.weeks) != n for p in everyone):
-            raise ValueError("The pools of a plan must all cover the same number of weeks.")
-        index = block_indices(n, -(-days // WEEK), block or block_length(n), draws, rng)
-        for pool in everyone:
-            daily[pool.name] = np.repeat(pool.weeks[index] / WEEK, WEEK, axis=1)[:, :days] * levels
-        for pool in plan.pools:
-            line(pool.line)[:] += daily[pool.name]
+    daily = {
+        name: np.repeat(weekly / WEEK, WEEK, axis=1)[:, :days] * levels
+        for name, weekly in draw_weeks([*plan.pools, *plan.purchases], -(-days // WEEK), draws, rng, block).items()
+    }
+    for pool in plan.pools:
+        line(pool.line)[:] += daily[pool.name]
 
     for bill in plan.bills:
-        spent = daily.get(bill.pool)
-        first, last = max(bill.first, 1), min(bill.last, days)
-        later = spent[:, first - 1 : last].sum(axis=1) if spent is not None and last >= first else 0.0
-        amount = np.maximum(bill.known + bill.parts + later, 0.0) * np.ones(draws)
-        day = np.maximum(bill.day + _draw(bill.offsets, draws, rng).astype(int), 1)
-        place(CARD_LINE, day, -amount)
+        amount = np.full(draws, bill.known + bill.parts)
+        for pool, first, last in bill.windows:
+            if pool in daily:
+                amount += daily[pool][:, max(first, 1) - 1 : max(last, 0)].sum(axis=1)
+        day = _days(bill.day, bill.offsets, draws, rng)
+        amount += _draw(bill.misses, draws, rng) * levels[rows, np.minimum(day, days) - 1]
+        place(CARD_LINE, day, -np.maximum(amount, 0.0))
     return Simulation(days, draws, flows)
 
 
@@ -428,13 +649,6 @@ def interval_score(lower: np.ndarray, upper: np.ndarray, actual: np.ndarray, alp
     return float(np.mean(width + 2.0 / alpha * outside))
 
 
-def pinball_loss(quantile: np.ndarray, actual: np.ndarray, level: float) -> float:
-    """The mean pinball loss of a forecast quantile at ``level``: the loss that the true quantile minimizes."""
-    quantile, actual = np.broadcast_arrays(np.asarray(quantile), np.asarray(actual))
-    diff = actual - quantile
-    return float(np.mean(np.maximum(level * diff, (level - 1.0) * diff)))
-
-
 # --------------------------------------------------------------------------- credit cards
 
 
@@ -473,8 +687,13 @@ class Statement:
     """How many days earlier or later than that the payments were."""
     error: float
     """What the statement day leaves unexplained, as a share of what was paid."""
-    payments: int
-    """The payments it was fitted to."""
+    misses: tuple[tuple[date, float], ...]
+    """Of every payment it was fitted to, the date and what it was over the purchases and installments it paid."""
+
+    @property
+    def payments(self) -> int:
+        """The payments it was fitted to."""
+        return len(self.misses)
 
 
 @dataclass(frozen=True)
@@ -505,19 +724,24 @@ def fit_statement(
         return None
     parts = parts or {}
     sales = sorted(purchases)
-    errors = []
-    for cut_day in range(1, 32):
-        error = 0.0
+
+    def misses(cut_day: int) -> list[float]:
+        out = []
         for (before, _), (on, amount) in zip(pays, pays[1:]):
             lo, hi = cut_before(cut_day, before), cut_before(cut_day, on)
             window = sum(a for d, a in sales if lo < d <= hi)
-            error += abs(amount - window - parts.get(month_start(on), 0.0))
-        errors.append(error)
-    low = min(errors)
-    cut_day = max(c for c, e in enumerate(errors, start=1) if e <= low + 1e-9)
+            out.append(amount - window - parts.get(month_start(on), 0.0))
+        return out
+
+    tried = {cut_day: misses(cut_day) for cut_day in range(1, 32)}
+    errors = {cut_day: sum(map(abs, missed)) for cut_day, missed in tried.items()}
+    low = min(errors.values())
+    cut_day = max(c for c, e in errors.items() if e <= low + 1e-9)
     days = [d for d, _ in pays]
     pay_day = usual_day(days)
-    return Statement(cut_day, pay_day, offsets_from(days[1:], pay_day), low / paid, len(pays) - 1)
+    return Statement(
+        cut_day, pay_day, offsets_from(days[1:], pay_day), low / paid, tuple(zip(days[1:], tried[cut_day], strict=True))
+    )
 
 
 def cycles(cut_day: int, pay_day: int, origin: date, end: date) -> list[Cycle]:

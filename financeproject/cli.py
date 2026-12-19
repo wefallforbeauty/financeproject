@@ -3086,6 +3086,8 @@ def forecast(
                     notes.append(f"incl. {money(k.parts, 0)} installments")
             elif k.kind == "loan":
                 notes.append("installment")
+            elif k.raised:
+                notes.append("with the raise expected by then")
             t.add_row(
                 str(k.on), escape(k.label[:40]), money(k.amount, 0) if k.amount > 0 else "", money(-k.amount, 0) if k.amount < 0 else "",
                 escape(" ".join(notes)),
@@ -3107,8 +3109,9 @@ def forecast(
         console.print(f"[yellow]Note:[/] {escape(str(note))}")
     console.print(
         f"[dim]{f.draws:,} futures. What is known falls on its day; the rest is drawn from the past {f.weeks} weeks. Prices rise "
-        f"{_pct(f.inflation, 1)} a year ({f.inflation_source}). The ranges are rough, a little narrow when the history is short: "
-        "see 'finance forecast-backtest'. This describes what the past suggests; it is not advice.[/]"
+        f"{_pct(f.inflation, 1)} a year ({f.inflation_source}). On made-up households of many kinds the ranges held about as "
+        "often as they say; try them on your own past with 'finance forecast-backtest'. This describes what the past suggests; "
+        "it is not advice.[/]"
     )
 
 

@@ -12,14 +12,17 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
+import forecast_bench as bench
 import numpy as np
 import pytest
 
 from financeproject.core import forecast as fc
+from financeproject.core.inflation import Deflator
 from financeproject.demo import build_demo, synthetic_prices
 from financeproject.errors import FinanceError
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.db import init_db, make_engine, session_scope
+from financeproject.ledger.installments import record_installment_purchase
 from financeproject.ledger.models import Transaction
 from financeproject.ledger.queries import account_balance
 from financeproject.ledger.transactions import (
@@ -28,7 +31,7 @@ from financeproject.ledger.transactions import (
     record_income,
     record_transfer,
 )
-from financeproject.prices.store import upsert_price
+from financeproject.prices.store import load_index, upsert_price
 from financeproject.prices.update import load_bundled_cpi
 from financeproject.reports import forecast as rf
 from financeproject.reports.context import load_market_data
@@ -135,7 +138,7 @@ def test_the_plan_finds_the_shape_of_the_household(session, history):
     origin = date(2026, 4, 19)
     built = rf.build_plan(session, history, origin, 90)
     assert built.weeks == 52 and built.last_entry == origin and built.start > 0
-    # a salary on the 1st that follows prices, a rent on the 3rd, an internet bill that never changes
+    # a salary on the 1st that follows prices (it rises every month here), a rent on the 3rd, an internet bill that never changes
     salary = known_named(built, "SAMPLE EMPLOYER LTD")
     assert [k.on for k in salary] == [date(2026, 5, 1), date(2026, 6, 1), date(2026, 7, 1)]
     assert all(k.line == "income" and k.amount > 0 and not k.exact for k in salary)
@@ -144,10 +147,13 @@ def test_the_plan_finds_the_shape_of_the_household(session, history):
     assert [k.on.day for k in rent] == [3, 3, 3] and all(k.line == "expenses" and k.amount < 0 for k in rent)
     internet = known_named(built, "INTERNET PROVIDER")
     assert [k.amount for k in internet] == [-649.0] * 3 and all(k.exact for k in internet)
-    assert all(s.follows for s in streams_named(built, "SAMPLE EMPLOYER LTD")) and not any(s.follows for s in streams_named(built, "INTERNET PROVIDER"))
+    [salaries], [bill] = streams_named(built, "SAMPLE EMPLOYER LTD"), streams_named(built, "INTERNET PROVIDER")
+    assert isinstance(salaries.amounts, fc.Varying) and isinstance(bill.amounts, fc.Fixed) and max(bill.amounts.chances) < 0.03
     # the amounts a month brings differ from the usual by the ratios seen; the day does not move in this household
-    stream = streams_named(built, "ELECTRICITY COMPANY")[0]
-    assert stream.day == 21 and len(stream.ratios) >= 8 and min(stream.ratios) < 0.95 < 1.05 < max(stream.ratios) and set(stream.offsets) == {0}
+    [stream] = streams_named(built, "ELECTRICITY COMPANY")
+    ratios = stream.amounts.ratios
+    assert stream.days[0] == 21 and len(stream.days) == 3 and len(ratios) >= 8 and min(ratios) < 0.95 < 1.05 < max(ratios)
+    assert set(stream.offsets) == {0}
     # quarterly shares and a gold purchase every other month are recurring too
     assert [k.on for k in known_named(built, "Share purchase")] == [date(2026, 7, 12)]
     assert [k.on for k in known_named(built, "XAU_G savings")] == [date(2026, 6, 5)]
@@ -168,7 +174,8 @@ def test_the_installments_of_a_loan_are_known_to_the_day(session, history):
 
     state = loan_state(session, all_loans(session)[0], origin)
     assert [-k.amount for k in loan] == pytest.approx([float(i.payment) for i in state.remaining[:3]])
-    assert [s.day for s in built.plan.streams if s.line == "loans" and s.label == "Consumer loan"] == [1, 31, 62]
+    [stream] = [s for s in built.plan.streams if s.line == "loans" and s.label == "Consumer loan"]
+    assert stream.days == (1, 31, 62) and isinstance(stream.amounts, fc.Exact) and stream.direction == -1
     # after the last installment there is none
     later = rf.build_plan(session, history, date(2026, 8, 1), 60)
     assert not known_named(later, "Consumer loan")
@@ -205,7 +212,7 @@ def test_a_card_is_paid_what_was_bought_and_the_installments(session, history):
     assert [k.on for k in june] == [date(2026, 6, 15), date(2026, 7, 15)] and june[0].more and not june[0].exact
     assert -june[0].amount < float(next(a for d, a in next(iter(history.cards.values())).payments if d == date(2026, 6, 15)))
     # June's statement closes in 12 days and covers May 1st to 31st, of which 18 days are known; July's covers June
-    assert [(b.first, b.last) for b in mid.plan.bills] == [(-18, 12), (13, 42)]
+    assert [(b.windows[0].first, b.windows[0].last) for b in mid.plan.bills] == [(-18, 12), (13, 42)]
     # the day of the statement is also found with only a few payments, and the opening balance is no purchase
     few = rf.build_plan(session, history, date(2025, 7, 20), 30)
     assert few.cards[0].modeled and few.cards[0].cut_day == 31 and few.cards[0].payments == 6
@@ -238,6 +245,140 @@ def test_a_payment_that_is_late_is_expected_at_once_and_one_that_is_very_late_is
         near = rf.build_plan(s, hist, date(2026, 7, 14), 20)
         assert [k.on for k in known_named(near, "Landlord")] == [date(2026, 7, 15)] and not known_named(near, "EMPLOYER")
     engine.dispose()
+
+
+# --------------------------------------------------------------------------- made-up ledgers with one thing each
+
+
+@pytest.fixture
+def ledger():
+    """An empty ledger with the bundled CPI, a checking account with money in it and a card."""
+    engine = make_engine(":memory:")
+    init_db(engine)
+    with session_scope(engine) as s:
+        load_bundled_cpi(s)
+        create_account(s, "Assets:Bank:Checking", kind="checking")
+        create_account(s, "Liabilities:Card:Card", kind="credit_card")
+        for path in ("Income:Salary", "Expenses:Rent", "Expenses:Shopping", "Expenses:Water"):
+            create_account(s, path)
+        opening_balance(s, "Checking", D(500000), date(2024, 12, 31))
+        yield s
+    engine.dispose()
+
+
+def test_a_rent_paid_a_day_early_is_not_expected_again_the_next_day(ledger):
+    """Due on the 1st, paid on March 31st for April: the plan had a "late" rent on its first day, and May's after it."""
+    s = ledger
+    for on in (date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1), date(2026, 3, 31)):
+        record_expense(s, D(9000), "Expenses:Rent", "Checking", on, "Rent", payee="Landlord")
+    built = rf.build_plan(s, rf.read_history(s), date(2026, 4, 3), 60)
+    assert [k.on for k in known_named(built, "Landlord")] == [date(2026, 5, 1), date(2026, 6, 1)]
+    assert streams_named(built, "Landlord")[0].offsets == (0, 0, 0, -1)
+
+
+def test_a_salary_keeps_its_amount_until_the_month_of_its_raise(ledger):
+    """Raised every January: the plan expects it unchanged to December and raised after it. It used to rise a little
+    every month, as a bill does."""
+    s = ledger
+    for m in range(1, 23):
+        on = date(2025 + (m - 1) // 12, (m - 1) % 12 + 1, 1)
+        record_income(s, D(50000 if on.year == 2025 else 65000), "Income:Salary", "Checking", on, "Salary", payee="EMPLOYER")
+    hist = rf.read_history(s)
+    built = rf.build_plan(s, hist, date(2026, 10, 10), 120)
+    salary = known_named(built, "EMPLOYER")
+    assert [k.on.month for k in salary] == [11, 12, 1, 2]
+    assert [k.amount for k in salary[:2]] == [65000.0] * 2 and all(k.exact for k in salary[:2])
+    assert 65000 * 1.15 < salary[2].amount == salary[3].amount < 65000 * 1.45 and not salary[2].exact  # prices since January
+    [stream] = streams_named(built, "EMPLOYER")
+    assert stream.amounts.chances[2] == pytest.approx(0.75) and max(stream.amounts.chances[:2]) < 0.1
+    # with no raise of its own month in sight the amount stays
+    assert all(k.amount == 65000.0 and k.exact for k in known_named(rf.build_plan(s, hist, date(2026, 10, 10), 60), "EMPLOYER"))
+
+
+def test_two_bills_of_one_month_are_both_its_bill(ledger):
+    """A bill compared with the year before: the amounts of a month with two payments are added, not overwritten."""
+    s = ledger
+    winter = {12: 900, 1: 1000, 2: 950, 3: 700}
+    for m in range(1, 22):
+        on = date(2025 + (m - 1) // 12, (m - 1) % 12 + 1, 10)
+        amount = winter.get(on.month, 200) + on.month
+        if on == date(2026, 1, 10):  # paid in two parts
+            record_expense(s, D(amount - 400), "Expenses:Water", "Checking", on, "Water", payee="WATERWORKS")
+            record_expense(s, D(400), "Expenses:Water", "Checking", on + timedelta(days=3), "Water", payee="WATERWORKS")
+        else:
+            record_expense(s, D(amount), "Expenses:Water", "Checking", on, "Water", payee="WATERWORKS")
+    hist = rf.read_history(s)
+    built = rf.build_plan(s, hist, date(2026, 9, 20), 130)
+    [stream] = streams_named(built, "WATERWORKS")
+    assert isinstance(stream.amounts, fc.Seasonal) and [k.on.month for k in known_named(built, "WATERWORKS")] == [10, 11, 12, 1]
+    january = rf.Prices(hist.index, date(2026, 9, 20)).real(1001.0, date(2026, 1, 10))
+    assert stream.amounts.before[3] == pytest.approx(january, rel=0.01)
+
+
+def test_installment_purchases_still_to_be_made_are_in_the_card_bills(ledger):
+    """A purchase in three parts every month: the bills to come hold the parts of the purchases of the coming months as
+    well. Only the purchases already made used to be there, so that the cash looked better the further away."""
+    s = ledger
+    for m in range(1, 16):
+        month = date(2025 + (m - 1) // 12, (m - 1) % 12 + 1, 1)
+        record_expense(s, D(1000), "Expenses:Shopping", "Card", month.replace(day=6), "Market", payee="MARKET")
+        record_expense(s, D(400 + 20 * m), "Expenses:Shopping", "Card", month.replace(day=25), "Market", payee="MARKET")
+        record_installment_purchase(s, D(3000), "Expenses:Shopping", "Card", month.replace(day=12), "Shoes", 3)
+        # the statement of the 20th is paid on the 5th: what was bought from the 21st on and the parts due this month
+        if m > 1:
+            bill = 1000 + (400 + 20 * (m - 2)) * (m > 2) + 1000 * min(m - 1, 3)
+            record_transfer(s, D(bill), "Checking", "Card", month.replace(day=5), "Card payment")
+    origin = date(2026, 3, 8)
+    hist = rf.read_history(s)
+    built = rf.build_plan(s, hist, origin, 120, inflation=0.0)
+    assert built.cards[0].modeled and built.cards[0].error < 1e-9 and built.cards[0].cut_day == 24
+    [card] = hist.cards.values()
+    pool = f"card:{card.account_id}"
+    assert {p.name for p in built.plan.purchases} == {pool, f"{pool}+1", f"{pool}+2", f"{pool}+3"}
+    april, may, june, july = built.plan.bills
+    # April's bill: the parts of purchases made by now are known, and of those to come one bought in March is in it
+    assert april.windows == (fc.Window(pool, -11, 16), fc.Window(f"{pool}+1", -7, 23))
+    assert {w.pool: (w.first, w.last) for w in june.windows if w.pool != pool} == {
+        f"{pool}+1": (54, 84), f"{pool}+2": (24, 53), f"{pool}+3": (-7, 23),
+    }
+    assert [b.parts for b in (april, may, june, july)] == [2000.0, 1000.0, 0.0, 0.0]  # January's and February's purchases
+    # July's bill is a month of market and three parts of 1,000, as any month's is, in the prices of the origin
+    late = -fc.simulate(built.plan, 4000).line_total("cards", 100, 120).mean()
+    prices = rf.Prices(hist.index, origin, 0.0)
+    market = sum(prices.real(a, d) for d, a in card.purchases[-24:]) / 12
+    shoes = 3000 * float(np.mean([prices.real(1.0, d) for d, _ in card.purchases[-24:]]))
+    assert late == pytest.approx(market + shoes, rel=0.1)
+    # a statement that has closed is known, also in the last days of a month whose purchases are billed in the next one
+    closed = [k for k in rf.build_plan(s, hist, date(2026, 2, 25), 60).known if k.kind == "card"]
+    assert [(k.on.month, k.exact, k.more) for k in closed] == [(3, True, False), (4, False, True)]
+
+
+def test_what_past_payments_were_over_their_statements_is_drawn(ledger):
+    """A yearly fee the statement does not explain: the bills to come have it now and then."""
+    s = ledger
+    for m in range(1, 15):
+        month = date(2025 + (m - 1) // 12, (m - 1) % 12 + 1, 1)
+        record_expense(s, D(2000 + 10 * m), "Expenses:Shopping", "Card", month.replace(day=10), "Market", payee="MARKET")
+        if m > 1:
+            fee = 600 if m == 7 else 0
+            record_transfer(s, D(2000 + 10 * (m - 1) + fee), "Checking", "Card", month.replace(day=5), "Card payment")
+    built = rf.build_plan(s, rf.read_history(s), date(2026, 2, 20), 30)
+    misses = built.plan.bills[0].misses
+    assert built.cards[0].modeled and 0 < built.cards[0].error < 0.05 and len(misses) == 12
+    assert sum(abs(x) > 1e-6 for x in misses) == 1 and max(misses) > 600
+
+
+def test_the_price_index_of_a_month_is_not_known_before_it_is_published(ledger):
+    """Standing on April 2nd the index of March is not out: a backtest that used it would know the future."""
+    index = load_index(ledger)
+
+    def last(on):
+        return rf.Prices(index, on).deflator.last_month
+
+    assert last(date(2026, 4, 2)) == last(date(2026, 4, 4)) == date(2026, 2, 1) and last(date(2026, 4, 5)) == date(2026, 3, 1)
+    prices = rf.Prices(index, date(2026, 4, 2))
+    assert prices.basis == ("cpi", {"months": 12, "last": "2026-02"}) and 40 < prices.lead < 50
+    assert prices.level(date(2026, 2, 14)) == pytest.approx(1.0, abs=0.01) and prices.level(date(2025, 2, 14)) < 0.8
 
 
 # --------------------------------------------------------------------------- nothing after the origin is looked at
@@ -450,8 +591,8 @@ def test_a_heating_bill_is_forecast_as_the_winter_before_it():
             assert -k.amount == pytest.approx(last_year[(k.on.year - 1, k.on.month)], rel=0.3)
         assert -gas[2].amount > 4 * 800  # January costs far more than the autumn's usual
         # the ratios are those of one year to the next, not the jumps from one month to the next
-        stream = [st for st in built.plan.streams if st.label == "GAS COMPANY"][0]
-        assert max(stream.ratios) < 1.3 and min(stream.ratios) > 0.75
+        [amounts] = [st.amounts for st in built.plan.streams if st.label == "GAS COMPANY"]
+        assert isinstance(amounts, fc.Seasonal) and max(amounts.ratios) < 1.3 and min(amounts.ratios) > 0.75
         # a bill with no season stays the usual amount
         quiet = rf.build_plan(s, hist, date(2025, 10, 20), 60)
         assert quiet.plan.streams
@@ -474,13 +615,14 @@ def test_a_bill_that_steps_up_is_not_drawn_as_a_climb_again():
             record_expense(s, D(amount), "Expenses:Gas", "Checking", date(year, month, 12), "GAS", payee="GAS COMPANY")
         hist = rf.read_history(s)
         for origin, expected in ((date(2026, 3, 20), 3772), (date(2026, 1, 20), 3734)):  # the step seen a month or three on
-            stream = streams_named(rf.build_plan(s, hist, origin, 60), "GAS COMPANY")[0]
-            # what is expected is the level it is at, not that level made several times larger by the jump it took
-            assert -stream.amount == expected and 0.8 < min(stream.ratios) and max(stream.ratios) < 1.3, origin
-            assert 0.95 < float(np.mean(stream.ratios)) < 1.1, origin
+            [stream] = streams_named(rf.build_plan(s, hist, origin, 60), "GAS COMPANY")
+            ratios = stream.amounts.ratios
+            # what is expected is the level it is at, not that level made 6.5 times larger by the jump it took
+            assert stream.amounts.usual == expected and 0.8 < min(ratios) and max(ratios) < 1.4, origin
+            assert 0.95 < float(np.mean(ratios)) < 1.1, origin
         # seen with three bills only, a step cannot be told from the noise: the median of three
-        early = streams_named(rf.build_plan(s, hist, date(2025, 12, 20), 60), "GAS COMPANY")
-        assert [-st.amount for st in early] == [575, 575]
+        [early] = streams_named(rf.build_plan(s, hist, date(2025, 12, 20), 60), "GAS COMPANY")
+        assert early.amounts.usual == 575 and len(early.days) == 2
     engine.dispose()
 
 
@@ -519,3 +661,17 @@ def test_a_backtest_needs_a_past_to_stand_in():
 def test_a_backtest_stops_where_the_ledger_does(session, history):
     short = rf.backtest(session, days=30, step=30, draws=200, hist=history, end=date(2026, 3, 31))
     assert short.origins[-1] == date(2026, 3, 1) and [r.horizon for r in short.rows] == [7, 14, 30, None]
+
+
+def test_the_ranges_hold_what_happens_as_often_as_they_say():
+    """Households of many kinds (tests/forecast_bench.py; docs/METHOD.md has the table of many more): the real balance
+    of 30, 60 and 90 days later is inside the 80 % range about 80 % of the time. When every bill was drawn on its own,
+    raises were unknown and the average of the past was taken for the true one, it was 70 % here."""
+    index = bench.bundled_index()
+    deflator = Deflator(index)
+    homes = [bench.household(seed, deflator) for seed in range(20)]
+    tally = bench.run(homes, index, origins=4, draws=400)
+    held = {share: np.mean([tally.coverage(h, share) for h in (30, 60, 90)]) for share in rf.INTERVALS}
+    assert 0.45 < held[0.5] < 0.62 and 0.75 < held[0.8] < 0.90 and 0.88 < held[0.95] <= 0.98
+    assert abs(np.mean(tally.under[90]) - np.mean(tally.over[90])) < 0.08  # it leans to neither side
+    assert np.mean(tally.score[90]) < 2.5

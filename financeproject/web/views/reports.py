@@ -478,6 +478,8 @@ def _expected_payments(f, _) -> list[dict]:
                 notes.append(_("{parts} of it installments", parts=money(k.parts, 0)))
         elif k.kind == "loan":
             notes.append(_("loan installment"))
+        elif k.raised:
+            notes.append(_("with the raise expected by then"))
         rows.append({"known": k, "notes": "; ".join(notes)})
     return rows
 
