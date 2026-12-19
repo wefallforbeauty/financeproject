@@ -296,6 +296,18 @@ def test_the_forecast_has_a_range_that_widens(session, history):
     assert f.months[-1].closing == pytest.approx(f.median[-1])
     assert f.months[1].flows["income"] > 90000 and f.months[1].flows["loans"] == pytest.approx(-6112.27 + 1250, abs=1)
     assert f.weeks == 52 and f.draws == 2000 and f.inflation_source.startswith("CPI") and f.last_entry == origin
+    assert f.inflation_basis == ("cpi", {"months": 12, "last": "2026-03"}) and f.inflation_source == "CPI, 12 months to 2026-03"
+    given = rf.forecast(session, origin, 30, hist=history, inflation=0.4, draws=200)
+    assert given.inflation == 0.4 and given.inflation_basis == ("given", {}) and given.inflation_source == "as given"
+    # what follows prices grows with the rise asked for, what never changed does not
+    still = rf.build_plan(session, history, origin, 90, inflation=0.0)
+    steep = rf.build_plan(session, history, origin, 90, inflation=0.8)
+
+    def pay(built):
+        return [k.amount for k in known_named(built, "SAMPLE EMPLOYER LTD")]
+
+    assert all(a > b for a, b in zip(pay(steep), pay(still), strict=True)) and pay(steep)[-1] / pay(still)[-1] > 1.1
+    assert [k.amount for k in known_named(steep, "INTERNET PROVIDER")] == [-649.0] * 3 == [k.amount for k in known_named(still, "INTERNET PROVIDER")]
     # the same seed, the same forecast; another seed another one, near it
     again = rf.forecast(session, origin, 90, hist=history)
     assert np.array_equal(again.paths[0.5], f.paths[0.5])
@@ -319,6 +331,18 @@ def test_the_horizon_and_the_ledger_must_make_sense(session, history):
         rf.forecast(session, date(2026, 4, 19), 0, hist=history)
     with pytest.raises(FinanceError, match="between 1 and 366"):
         rf.forecast(session, date(2026, 4, 19), 400, hist=history)
+    with pytest.raises(FinanceError, match="number of draws is between 100 and 10,000"):
+        rf.forecast(session, date(2026, 4, 19), 30, hist=history, draws=5)
+    with pytest.raises(FinanceError, match="number of draws is between 100 and 10,000"):
+        rf.backtest(session, days=30, hist=history, draws=20_000)
+    with pytest.raises(FinanceError, match="between -50 % and 1,000 % a year"):
+        rf.forecast(session, date(2026, 4, 19), 30, hist=history, inflation=-0.8)
+    with pytest.raises(FinanceError, match="between -50 % and 1,000 % a year"):
+        rf.build_plan(session, history, date(2026, 4, 19), 30, inflation=12.0)
+    with pytest.raises(FinanceError, match="between 1 and 366"):
+        rf.backtest(session, days=0, hist=history)
+    with pytest.raises(FinanceError, match="step is at least one day"):
+        rf.backtest(session, days=30, step=0, hist=history)
     with pytest.raises(FinanceError, match="at least 8 weeks of transactions; the ledger has 3 up to 2025-01-25"):
         rf.build_plan(session, history, date(2025, 1, 25), 30)
     with pytest.raises(FinanceError, match="no transactions up to 2024-06-01"):

@@ -67,6 +67,17 @@ BASELINE_DAYS = 180
 """How far back the forecast with no structure looks."""
 MIN_BACKTEST_DAYS = 112
 """History needed before the first origin of a backtest."""
+MIN_DRAWS, MAX_DRAWS = 100, 10_000
+"""Futures simulated: fewer give ranges too ragged to read, more take more memory than they are worth."""
+LABELS = {
+    "income": "Income received",
+    "expenses": "Expenses paid",
+    "investing": "Investing (other assets)",
+    "cards": "Card payments",
+    "loans": "Loans",
+    "other": "Other",
+}
+"""The lines of the forecast, named as in the cash flow statement."""
 HORIZONS = (7, 14, 30, 60, 90, 180)
 INTERVALS = {0.5: (0.25, 0.75), 0.8: (0.10, 0.90), 0.9: (0.05, 0.95), 0.95: (0.025, 0.975)}
 """The central intervals whose coverage a backtest reports, by their share, with the quantile levels at their ends."""
@@ -82,6 +93,14 @@ NOTES = {
     "card_foreign": "{card} is not in lira; its payments are treated like other flows.",
     "loan_outside": "{loan} is paid from outside the cash accounts; its installments are left out.",
 }
+
+
+PRICE_SOURCES = {
+    "cpi": "CPI, {months} months to {last}",
+    "given": "as given",
+    "none": "no CPI",
+}
+"""Where the rate of price rise came from: the consumer price index of the last months, the rate asked for, or nothing."""
 
 
 def note_text(code: str, args: dict) -> str:
@@ -327,20 +346,25 @@ class Prices:
         monthly = [v / 100 for _, v in sorted(monthly_pct(known).items())][-self.LOOKBACK :]
         if annual is not None:
             self.rates = ((1.0 + annual) ** (1.0 / 12.0) - 1.0,)
-            self.annual, self.source = annual, "given"
+            self.annual, self.basis = annual, ("given", {})
         elif len(monthly) >= self.MIN_MONTHS:
             self.rates = tuple(monthly)
             self.annual = float(np.prod(1.0 + np.array(monthly)) ** (12 / len(monthly)) - 1.0)
             last = max(known)
-            self.source = f"CPI, {len(monthly)} months to {last:%Y-%m}"
+            self.basis = ("cpi", {"months": len(monthly), "last": f"{last:%Y-%m}"})
         else:
-            self.rates, self.annual, self.source = (0.0,), 0.0, "none"
+            self.rates, self.annual, self.basis = (0.0,), 0.0, ("none", {})
         self.monthly = float(np.exp(np.mean(np.log1p(self.rates))) - 1.0)
         self.lead = 0.0
         if self.deflator is not None:
             last = self.deflator.last_month
             anchor = last.toordinal() + (days_in_month(last) - 1) / 2
             self.lead = max(origin.toordinal() - anchor, 0.0)
+
+    @property
+    def source(self) -> str:
+        code, args = self.basis
+        return PRICE_SOURCES[code].format(**args)
 
     def real(self, amount: float, on: date) -> float:
         """An amount of day ``on`` in the prices of the last month the CPI is known for."""
@@ -433,6 +457,8 @@ def build_plan(
     session: Session, hist: History, origin: date, days: int, inflation: float | None = None
 ) -> Built:
     """The plan for the ``days`` after ``origin``, from what the ledger held by then and nothing later."""
+    if inflation is not None and not -0.5 < inflation < 10:
+        raise FinanceError("The inflation is between -50 % and 1,000 % a year.")
     last_entry = hist.last_on(origin)
     if last_entry is None or hist.first is None:
         raise FinanceError(f"The ledger has no transactions up to {origin}.")
@@ -649,6 +675,8 @@ class Forecast:
     inflation: float
     """A year, as a fraction."""
     inflation_source: str
+    inflation_basis: tuple[str, dict]
+    """The same as a key of ``PRICE_SOURCES`` and the fields it needs."""
     weeks: int
     last_entry: date
     draws: int
@@ -674,6 +702,8 @@ def forecast(
     """The cash on each of the ``days`` after ``origin``, with prediction intervals."""
     if not 1 <= days <= 366:
         raise FinanceError("The horizon is between 1 and 366 days.")
+    if not MIN_DRAWS <= draws <= MAX_DRAWS:
+        raise FinanceError(f"The number of draws is between {MIN_DRAWS:,} and {MAX_DRAWS:,}.")
     hist = hist or read_history(session)
     built = build_plan(session, hist, origin, days, inflation)
     sim = fc.simulate(built.plan, draws, seed)
@@ -707,7 +737,7 @@ def forecast(
     totals = {line: float(sim.line_total(line, 1, days).mean()) for line in LINES if line in sim.flows}
     return Forecast(
         origin, days, built.start, dates, paths, months, lowest, below, built.known, built.cards, built.notes,
-        built.prices.annual, built.prices.source, built.weeks, built.last_entry, draws, totals,
+        built.prices.annual, built.prices.source, built.prices.basis, built.weeks, built.last_entry, draws, totals,
     )
 
 
@@ -774,6 +804,12 @@ def backtest(
     hist: History | None = None,
 ) -> Backtest:
     """Stand at past origins, forecast ``days`` ahead from what the ledger held then, and compare."""
+    if not 1 <= days <= 366:
+        raise FinanceError("The horizon is between 1 and 366 days.")
+    if step < 1:
+        raise FinanceError("The step is at least one day.")
+    if not MIN_DRAWS <= draws <= MAX_DRAWS:
+        raise FinanceError(f"The number of draws is between {MIN_DRAWS:,} and {MAX_DRAWS:,}.")
     hist = hist or read_history(session)
     if hist.first is None or hist.last is None:
         raise FinanceError("The ledger has no transactions yet.")
