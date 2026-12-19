@@ -491,7 +491,9 @@ def equal_risk_contribution(cov: np.ndarray) -> np.ndarray:
 
     ``y_i (Σy)_i`` equal for all ``i`` is the condition ``∇ (½ y'Σy − Σ ln y_i) = 0``: the minimum of a
     convex function on ``y > 0``, found by Newton's method with a line search that keeps ``y`` positive
-    (Spinu 2013). The weights are ``y / Σy``."""
+    (Spinu 2013). Close to the minimum the function no longer tells two points apart in floating point: there
+    the full step is taken, and the last one is when it would lower the function by less than 1e-16.
+    The weights are ``y / Σy``."""
     n = len(cov)
     if n == 1:
         return np.ones(1)
@@ -503,18 +505,19 @@ def equal_risk_contribution(cov: np.ndarray) -> np.ndarray:
 
     for _ in range(200):
         gradient = q @ y - 1 / y
-        if np.abs(gradient).max() <= 1e-13:
-            break
         direction = -np.linalg.solve(q + np.diag(1 / y**2), gradient)
+        slope = float(gradient @ direction)
         t, f = 1.0, objective(y)
-        while t > 1e-12:
+        while slope < -1e-8 and t > 1e-12:
             moved = y + t * direction
-            if (moved > 0).all() and objective(moved) <= f + 1e-4 * t * float(gradient @ direction):
+            if (moved > 0).all() and objective(moved) <= f + 1e-4 * t * slope:
                 break
             t /= 2
-        else:
+        if t <= 1e-12:
             break
         y = y + t * direction
+        if slope > -1e-16:
+            break
     return y / y.sum()
 
 

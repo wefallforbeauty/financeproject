@@ -6,6 +6,7 @@ import calendar
 import re
 from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
+from functools import lru_cache
 
 from financeproject.core.text import fold
 from financeproject.errors import DateError
@@ -49,8 +50,13 @@ def month_start(d: date) -> date:
     return d.replace(day=1)
 
 
+@lru_cache(maxsize=None)
+def _month_length(year: int, month: int) -> int:
+    return calendar.monthrange(year, month)[1]
+
+
 def days_in_month(m: date) -> int:
-    return calendar.monthrange(m.year, m.month)[1]
+    return _month_length(m.year, m.month)
 
 
 def month_end(d: date) -> date:
@@ -73,6 +79,7 @@ def on_day(month: date, day: int) -> date:
     return month.replace(day=min(day, days_in_month(month)))
 
 
+@lru_cache(maxsize=1 << 14)  # usual_day asks for every day of the month, for the same dates again and again
 def nearest_on_day(day: int, on: date) -> date:
     """The day ``day`` of a month that is nearest to ``on``; the earlier of two as near."""
     return min((on_day(add_months(on, k), day) for k in (-1, 0, 1)), key=lambda d: (abs((on - d).days), d))
