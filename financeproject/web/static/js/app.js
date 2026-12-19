@@ -595,7 +595,9 @@
       const t = tokens();
       const series = [];
       data.bands.forEach((band, i) => {
-        const common = { type: "line", stack: "band" + i, symbol: "none", silent: true, emphasis: { disabled: true }, lineStyle: { opacity: 0 }, tooltip: { show: false } };
+        // a band is its low edge with its width stacked on it; by default a positive width is not stacked on a low edge
+        // under zero but drawn from zero up, hence "all"
+        const common = { type: "line", stack: "band" + i, stackStrategy: "all", symbol: "none", silent: true, emphasis: { disabled: true }, lineStyle: { opacity: 0 }, tooltip: { show: false } };
         series.push(Object.assign({ name: "low" + i, data: band.low }, common));
         series.push(Object.assign({ name: "width" + i, data: band.high.map((h, k) => h - band.low[k]), areaStyle: { color: t.accent, opacity: layers[i] } }, common));
       });

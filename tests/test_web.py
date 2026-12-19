@@ -1275,6 +1275,14 @@ def test_bundled_libraries_match_their_recorded_hashes():
         assert (vendor / name).stat().st_size > 0
 
 
+def test_stacked_series_say_how_they_stack():
+    """By default the charts' library stacks a value only on values of its own sign: the ranges of the forecast, drawn as
+    their low edge and the width on it, started from zero wherever the low edge was under it."""
+    js = (WEB / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    stacked = re.findall(r"\bstack: [^,]+,([^\n]*)", js)
+    assert stacked and all('stackStrategy: "all"' in rest for rest in stacked)
+
+
 def test_portfolio_pages(demo_web):
     page = demo_web.get("/investments/frontier").text
     chart = json.loads(re.search(r'<script type="application/json" id="frontier-data">(.*?)</script>', page, re.DOTALL).group(1))
