@@ -60,6 +60,7 @@ from financeproject.web.forms import (
     day_value,
     optional,
     percent_value,
+    whole_value,
 )
 from financeproject.web.i18n import translator
 
@@ -163,15 +164,12 @@ def _create_loan(s, data: dict):
             kwargs["opening_owed"] = amount_value(data.get("owed"), "principal owed")
     if optional(data.get("disbursed")):
         kwargs["disbursed"] = day_value(data.get("disbursed"), "payout day")
-    count = data.get("count", "").strip()
-    if not count.isdigit():
-        raise FinanceError("The number of installments is missing.")
     return define_loan(
         s,
         name,
         account,
         principal=amount_value(data.get("principal"), "principal"),
-        count=int(count),
+        count=whole_value(data.get("count"), "number of installments", 1),
         first_due=day_value(data.get("first_due"), "first due date"),
         monthly_rate=percent_value(data.get("rate"), "interest rate") if terms_by == "rate" else None,
         installment=amount_value(data.get("installment"), "installment") if terms_by == "installment" else None,
@@ -359,13 +357,8 @@ def payoff_page(request: Request):
 def _offer(q) -> dict:
     """The annual cost rate of a credit offer, as ``finance apr`` works it out."""
     principal = amount_value(q.get("amount"), "credit amount")
-    count = q.get("count", "").strip()
-    if not count.isdigit() or int(count) < 1:
-        raise FinanceError("The number of installments must be at least 1.")
-    count = int(count)
-    first_in = int(q.get("first_in") or 1)
-    if first_in < 0:
-        raise FinanceError("The months until the first installment cannot be negative.")
+    count = whole_value(q.get("count"), "number of installments", 1)
+    first_in = whole_value(q.get("first_in"), "number of months until the first installment", default=1)
     if q.get("mode", "installment") == "installment":
         payments = [amount_value(q.get("installment"), "installment")] * count
         if optional(q.get("last")):
@@ -397,10 +390,8 @@ def _offer(q) -> dict:
 
 def _cash(s, q) -> dict:
     """Cash or installments, as ``finance cash-or-installments`` compares them."""
-    count = q.get("count", "").strip()
-    if not count.isdigit() or int(count) < 1:
-        raise FinanceError("The number of installments must be at least 1.")
-    first_in = int(q.get("first_in") or 1)
+    count = whole_value(q.get("count"), "number of installments", 1)
+    first_in = whole_value(q.get("first_in"), "number of months until the first installment", default=1)
     if optional(q.get("rate")) and optional(q.get("annual_rate")):
         raise FinanceError("Give what the money earns a month or a year, not both.")
     if optional(q.get("rate")):
@@ -414,7 +405,7 @@ def _cash(s, q) -> dict:
         monthly, source = monthly_from_annual(expected.rate), expected
     try:
         r = cash_or_installments(amount_value(q.get("cash"), "cash price"), amount_value(q.get("installment"), "installment"),
-                                 int(count), monthly, first_in)
+                                 count, monthly, first_in)
     except ValueError as exc:
         raise FinanceError(str(exc)) from exc
     return {"r": r, "monthly": monthly, "yearly": effective_annual(monthly), "source": source,

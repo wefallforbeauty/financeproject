@@ -55,6 +55,7 @@ from financeproject.web.forms import (
     month_range,
     month_value,
     optional,
+    percent_value,
 )
 from financeproject.web.i18n import translator
 from financeproject.web.views.dashboard import coming_text
@@ -436,7 +437,7 @@ def _forecast_inputs(days: int | None, buffer: str, on: str, inflation: str) -> 
         if keep < 0:
             raise FinanceError("The amount to keep cannot be negative.")
         out["buffer"] = float(keep)
-    out["inflation"] = float(amount_value(inflation, "inflation", positive=False) / 100) if optional(inflation) else None
+    out["inflation"] = float(percent_value(inflation, "inflation", negative=True)) if optional(inflation) else None
     return out
 
 

@@ -14,6 +14,10 @@ from financeproject.errors import AmountError
 
 _NOISE = re.compile(r"[\s  '₺$€£]|(?<![A-Za-z])(?:TL|TRY)(?![A-Za-z])", re.IGNORECASE)
 _PLAIN = re.compile(r"\d+(?:\.\d+)?|\.\d+")
+_GROUPED = {",": re.compile(r"\d{1,3}(?:,\d{3})+"), ".": re.compile(r"\d{1,3}(?:\.\d{3})+")}
+"""A whole number with its thousands separated."""
+_EITHER = re.compile(r"[1-9]\d{0,2}[.,]\d{3}")
+"""One separator that may be of thousands as well as of decimals."""
 
 NUMBER_FORMATS = {
     # name: (thousands separator, decimal separator)
@@ -62,6 +66,9 @@ def parse_decimal(text: str | int | Decimal, decimal_sep: str | None = None) -> 
     - a separator that appears more than once is a thousands separator;
     - a single ``,`` or ``.`` is a decimal separator, so ``"1.234"`` is 1.234.
       Pass ``decimal_sep=","`` for files where it means 1234.
+
+    A thousands separator has to separate thousands: ``"12.50"`` with
+    ``decimal_sep=","`` is refused, not read as 1250, and so is ``"12.10.2026"``.
     """
     if isinstance(text, bool):
         raise AmountError(f"Invalid amount: {text!r}")
@@ -92,11 +99,11 @@ def parse_decimal(text: str | int | Decimal, decimal_sep: str | None = None) -> 
         else:
             decimal_sep = "."
 
-    if decimal_sep is None:
-        s = s.replace(",", "").replace(".", "")
-    else:
-        thousands = "." if decimal_sep == "," else ","
-        s = s.replace(thousands, "").replace(decimal_sep, ".")
+    thousands = ("." if "." in s else ",") if decimal_sep is None else ("." if decimal_sep == "," else ",")
+    whole, point, rest = (s, "", "") if decimal_sep is None else s.partition(decimal_sep)
+    if thousands in rest or thousands in whole and not _GROUPED[thousands].fullmatch(whole):
+        raise AmountError(f"Invalid amount: {raw!r} ({thousands!r} does not separate thousands in it).")
+    s = whole.replace(thousands, "") + ("." if point else "") + rest
 
     if not _PLAIN.fullmatch(s):
         raise AmountError(f"Invalid amount: {raw!r}")
@@ -112,9 +119,9 @@ def infer_decimal_separator(texts: Iterable[str]) -> str | None:
 
     A value decides it when it has both separators (the last one is decimal),
     one separator several times (it groups thousands, so the other is decimal),
-    or one separator followed by other than exactly three digits. ``"1.234"`` and
-    ``"1,234"`` are ambiguous and decide nothing. Values that disagree are an
-    error: the file mixes formats.
+    or one separator that cannot be of thousands (``12.5``, ``0.125``, ``1234.500``).
+    ``"1.234"`` and ``"1,234"`` are ambiguous and decide nothing. Values that
+    disagree are an error: the file mixes formats.
     """
     votes: set[str] = set()
     for text in texts:
@@ -126,10 +133,8 @@ def infer_decimal_separator(texts: Iterable[str]) -> str | None:
             votes.add(",")
         elif commas > 1:
             votes.add(".")
-        elif dots == 1 or commas == 1:
-            sep = "." if dots else ","
-            if len(s) - s.rfind(sep) - 1 != 3:
-                votes.add(sep)
+        elif (dots or commas) and not _EITHER.fullmatch(s):
+            votes.add("." if dots else ",")
     if len(votes) > 1:
         raise AmountError("The amounts mix '1.234,56' and '1,234.56' formats; give the decimal separator explicitly.")
     return votes.pop() if votes else None
@@ -137,12 +142,26 @@ def infer_decimal_separator(texts: Iterable[str]) -> str | None:
 
 def is_ambiguous_amount(text: str) -> bool:
     """True for values like ``"1.234"`` whose meaning depends on the decimal separator."""
-    s, _ = _strip(str(text))
-    dots, commas = s.count("."), s.count(",")
-    if dots + commas != 1:
-        return False
-    sep = "." if dots else ","
-    return len(s) - s.rfind(sep) - 1 == 3
+    return bool(_EITHER.fullmatch(_strip(str(text))[0]))
+
+
+def typed_amount(text: str) -> Decimal:
+    """An amount as a person types it.
+
+    ``125,50`` and ``125.50`` are both 125.5, and ``1.234,56`` and ``1,234.56`` are
+    read by their last separator. One separator with three digits after it is read
+    as the number format in use writes it: ``1.250`` is a thousand two hundred and
+    fifty with ``1.234,56``, and ``12,345`` is 12.345. But nobody types the last
+    zero of ``10,000`` if it is ten, so that is refused rather than read as 10.
+    """
+    raw = str(text).strip()
+    if not is_ambiguous_amount(raw):
+        return parse_decimal(raw)
+    thousands, point = NUMBER_FORMATS[_number_format]
+    value = parse_decimal(raw, point)
+    if thousands not in raw and value == value.quantize(Decimal("0.01")):
+        raise AmountError(f"{raw!r} can mean {value.normalize():f} or {parse_decimal(raw, thousands):f}: write one of them.")
+    return value
 
 
 def quantum(decimals: int) -> Decimal:

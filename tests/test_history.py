@@ -136,6 +136,11 @@ def test_search(book):
     assert [r.description for r in find_transactions(s, text="iyi bakkal")[0]] == ["ŞEKER"]
     assert [r.description for r in find_transactions(s, text="450")[0]] == ["ŞEKER"]
     assert [r.description for r in find_transactions(s, text="12,5")[0]] == ["Simit"]
+    # an amount as either number format shows it
+    for shown in ("30.000,00", "30,000.00", "30.000", "30,000", "30000", "₺30.000"):
+        assert [r.description for r in find_transactions(s, text=shown)[0]] == ["Salary"], shown
+    # a sign in the text is looked for, not a wildcard
+    assert find_transactions(s, text="100%")[1] == find_transactions(s, text="S_mit")[1] == find_transactions(s, text="%")[1] == 0
     rows, total = find_transactions(s, limit=2)
     assert total == 5 and [r.date for r in rows] == [date(2026, 5, 10), date(2026, 5, 9)]
     assert find_transactions(s, start=date(2026, 5, 2), end=date(2026, 5, 9))[1] == 2

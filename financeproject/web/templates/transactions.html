@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import account_options with context %}
+{% from "_macros.html" import account_options, kept_option with context %}
 {% block title %}{{ _("Transactions") }}{% endblock %}
 {% block content %}
 <header class="page-head">
@@ -13,6 +13,7 @@
   <label class="field"><span>{{ _("Account or category") }}</span>
     <select name="account">
       <option value="">{{ _("All") }}</option>
+      {{ kept_option(options.money + options.categories, f.account) }}
       <optgroup label="{{ _('Accounts') }}">{{ account_options(options.money, f.account) }}</optgroup>
       <optgroup label="{{ _('Categories') }}">{{ account_options(options.categories, f.account) }}</optgroup>
     </select>

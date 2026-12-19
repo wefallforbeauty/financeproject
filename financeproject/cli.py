@@ -51,6 +51,7 @@ from financeproject.core.money import (
     format_amount,
     parse_decimal,
     set_number_format,
+    typed_amount,
 )
 from financeproject.core.prices import PriceBook
 from financeproject.errors import FinanceError
@@ -214,7 +215,8 @@ def money(value: Decimal | float | None, decimals: int = 2) -> str:
 
 
 def amount(text: str) -> Decimal:
-    return parse_decimal(text)
+    """An amount given on the command line; '1,250' is read as the display format chosen writes it."""
+    return typed_amount(text)
 
 
 def day(text: str | None) -> date:
@@ -641,7 +643,7 @@ def _parse_leg(text: str) -> Leg:
         return Leg(account.strip(), None)
     if len(parts) > 2:
         raise FinanceError(f"Cannot read the posting {text!r} (format: ACCOUNT=AMOUNT [UNIT])")
-    return Leg(account.strip(), parse_decimal(parts[0]), parts[1].upper() if len(parts) == 2 else None)
+    return Leg(account.strip(), amount(parts[0]), parts[1].upper() if len(parts) == 2 else None)
 
 
 @txn_app.command("add")

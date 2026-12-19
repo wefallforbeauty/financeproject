@@ -20,6 +20,7 @@ import time
 from datetime import date, timedelta
 from decimal import Decimal as D
 from html import unescape
+from html.parser import HTMLParser
 from importlib import resources
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,7 +49,7 @@ from financeproject.ledger.transactions import (
 )
 from financeproject.web import security, server, shortcut
 from financeproject.web.app import ACTION_LABELS, create_app, templates
-from financeproject.web.forms import kind_groups
+from financeproject.web.forms import kind_groups, percent_value
 from financeproject.web.i18n import LANGUAGES, Translator, catalog, translator
 from financeproject.web.jobs import Jobs
 from financeproject.web.views import imports as imports_view
@@ -129,6 +130,46 @@ def hidden_fields(page: str, action: str) -> dict[str, str]:
     start = page.index(f'action="{action}"')
     form = page[start : page.index("</form>", start)]
     return {k: unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form)}
+
+
+class FormReader(HTMLParser):
+    """What a browser would send for each form of a page if nobody touched it: action → fields. In a list with nothing
+    marked as chosen, that is its first option."""
+
+    def __init__(self, page: str):
+        super().__init__(convert_charrefs=True)
+        self.forms: dict[str, dict[str, str]] = {}
+        self._form: dict[str, str] | None = None
+        self._select = self._text = None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._form = self.forms.setdefault(a.get("action", ""), {})
+        elif self._form is None:
+            return
+        elif tag == "input" and a.get("name") and (a.get("type") not in ("checkbox", "radio") or "checked" in a):
+            self._form[a["name"]] = a.get("value") or ""
+        elif tag == "select":
+            self._select = a.get("name")
+        elif tag == "option" and self._select and (self._select not in self._form or "selected" in a):
+            self._form[self._select] = a.get("value") or ""
+        elif tag == "textarea":
+            self._text = a["name"]
+            self._form[self._text] = ""
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._form = None
+        elif tag == "select":
+            self._select = None
+        elif tag == "textarea":
+            self._text = None
+
+    def handle_data(self, data):
+        if self._form is not None and self._text:
+            self._form[self._text] += data
 
 
 def wait_for_job(client: TestClient, seconds: float = 60.0):
@@ -423,6 +464,60 @@ def test_new_transactions_of_every_kind(web, ledger):
     assert answer.status_code == 400 and "must be more than zero" in answer.text
 
 
+def legs(path: Path, number: int) -> list[tuple[str, D, str]]:
+    with opened(path) as s:
+        return sorted((p.account.path, p.amount, p.commodity_code) for p in s.get(Transaction, number).postings)
+
+
+def test_a_note_on_an_old_transaction_changes_nothing_else(web, ledger):
+    """The form had no option for an account that is closed: the browser showed the first of the list, and saving a note
+    moved the transaction there."""
+    from financeproject.ledger.accounts import close_account
+    from financeproject.ledger.transactions import record_transfer
+
+    with opened(ledger) as s:
+        for path, kind in (("Assets:Bank:Old Bank", "checking"), ("Assets:Gold:Grams", "gold"), ("Assets:Gold:Box", "gold")):
+            create_account(s, path, kind=kind, commodity="XAU_G" if kind == "gold" else None)
+        opening_balance(s, "Old Bank", D(700), LAST_MONTH)
+        opening_balance(s, "Grams", D(50), LAST_MONTH)
+        numbers = [
+            record_expense(s, D(700), "Groceries", "Old Bank", LAST_MONTH + timedelta(days=3), "The last of it").id,
+            record_transfer(s, D("12.3456"), "Grams", "Box", LAST_MONTH + timedelta(days=5), "Into the box").id,
+        ]
+        close_account(s, "Old Bank", LAST_MONTH + timedelta(days=6))
+    for number in numbers:
+        before = legs(ledger, number)
+        form = FormReader(web.get(f"/transactions/{number}").text).forms[f"/transactions/{number}"]
+        assert post(web, f"/transactions/{number}", {**form, "note": "looked at again"}).status_code == 303
+        assert legs(ledger, number) == before
+        with opened(ledger) as s:
+            assert s.get(Transaction, number).note == "looked at again"
+    page = web.get(f"/transactions/{numbers[0]}").text
+    assert '<option value="Assets:Bank:Old Bank" selected>Bank:Old Bank</option>' in page
+    assert 'value="12.3456"' in web.get(f"/transactions/{numbers[1]}").text  # it was rounded to 12.35
+    # the list filtered by it keeps saying so
+    filters = web.get("/transactions", params={"account": "Assets:Bank:Old Bank"}).text
+    assert '<option value="Assets:Bank:Old Bank" selected>' in filters and filters.count(" selected>") == 1
+
+
+def test_saving_a_transaction_as_it_is_changes_nothing(demo_web):
+    """Every kind of transaction of the demo, in both number formats."""
+    path = demo_web.app.state.ledger.path
+    with opened(path) as s:
+        shapes: dict[tuple, int] = {}
+        for tx in s.scalars(select(Transaction).order_by(Transaction.id)):
+            key = tuple(sorted((p.account.path, p.amount > 0) for p in tx.postings))
+            shapes[key] = tx.id  # the last one of each
+        numbers = sorted(shapes.values())
+        assert len(numbers) > 25 and s.scalar(select(func.count()).select_from(Change)) == 0
+    for style, some in (("1,234.56", numbers), ("1.234,56", numbers[::3])):
+        post(demo_web, "/settings/display", {"language": "en", "theme": "auto", "number_format": style})
+        for number in some:
+            form = FormReader(demo_web.get(f"/transactions/{number}").text).forms[f"/transactions/{number}"]
+            assert post(demo_web, f"/transactions/{number}", form).status_code == 303, number
+    assert count(path, Change) == 0
+
+
 def test_amounts_like_ten_thousand_follow_the_number_format(web, ledger):
     post(web, "/settings/display", {"language": "en", "theme": "auto", "number_format": "1.234,56"})
     answer = post(web, "/transactions/new", {
@@ -434,6 +529,19 @@ def test_amounts_like_ten_thousand_follow_the_number_format(web, ledger):
         tx = s.get(Transaction, transaction_id(ledger, "Ten thousand"))
         assert max(p.amount for p in tx.postings) == D(10000)
     assert "10.000,00" in web.get(answer.headers["location"]).text
+    # written the other way round it is ten, or a slip of a thousand times: asked, not guessed
+    answer = post(web, "/transactions/new", {
+        "kind": "expense", "amount": "20,000", "category": "Expenses:Food:Groceries", "account": "Assets:Bank:Checking",
+    })
+    assert answer.status_code == 400 and "can mean 20 or 20000: write one of them" in answer.text
+    # a rate has no thousands: 3.495 is three and a half per cent, not 3,495
+    assert percent_value("3.495", "rate") == percent_value("3,495", "rate") == D("0.03495")
+    assert percent_value("-2", "inflation", negative=True) == D("-0.02")
+    for text, message in ((" ", "The rate is missing"), ("-2", "The rate cannot be negative"), ("a lot", "Cannot read the rate 'a lot'")):
+        with pytest.raises(FinanceError, match=message):
+            percent_value(text, "rate")
+    page = web.get("/reports/forecast", params={"inflation": "32.555"}).text
+    assert 'value="32.555"' in page and "between -50 % and 1,000 %" not in page
 
 
 def test_search_and_filters(web):
@@ -573,6 +681,22 @@ def test_how_each_row_was_categorized():
 
 
 # --------------------------------------------------------------------------- categories
+
+
+def test_numbers_of_months_are_whole_numbers(web, ledger):
+    """Anything else showed Python's own message ("invalid literal for int()")."""
+    said = "The number of installments must be a whole number, "
+    purchase = {"kind": "expense", "amount": "900", "category": "Expenses:Food:Groceries", "account": "Liabilities:Credit Card:Bonus"}
+    answer = post(web, "/transactions/new", {**purchase, "installments": "three"})
+    assert answer.status_code == 400 and said in answer.text
+    assert post(web, "/transactions/new", {**purchase, "installments": " 3 "}).status_code == 303
+    offer = {"calc": "offer", "amount": "10000", "installment": "1000", "count": "12"}
+    for changes, message in (
+        ({"count": ""}, said + "1 or more"), ({"count": "0"}, said + "1 or more"), ({"count": "a year"}, said + "1 or more"),
+        ({"first_in": "-1"}, "The number of months until the first installment must be a whole number, 0 or more"),
+    ):
+        page = web.get("/debts/calculators", params={**offer, **changes}).text
+        assert message in page and "literal" not in page, changes
 
 
 def test_categorize_one_at_a_time_and_with_a_rule(web, ledger):

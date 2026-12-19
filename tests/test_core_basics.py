@@ -29,6 +29,7 @@ from financeproject.core.money import (
     is_ambiguous_amount,
     parse_decimal,
     set_number_format,
+    typed_amount,
 )
 from financeproject.core.text import fold
 from financeproject.errors import AmountError, DateError
@@ -68,10 +69,39 @@ def test_parse_decimal_with_explicit_separator():
     assert parse_decimal("1,234.5", decimal_sep=".") == Decimal("1234.5")
 
 
-@pytest.mark.parametrize("bad", ["", "abc", "1,2,3.4.5", "1e5", "--", "TL"])
+@pytest.mark.parametrize("bad", ["", "abc", "1,2,3.4.5", "1e5", "--", "TL", "1,2,3", "12.10.2026", "1.23.456", "1.2345,6", "1,234.567,8"])
 def test_parse_decimal_rejects(bad):
     with pytest.raises(AmountError):
         parse_decimal(bad)
+
+
+def test_a_thousands_separator_separates_thousands():
+    """``12.50`` in a file whose decimal separator is the comma was read as 1250, and a date as twelve million."""
+    for text, sep in (("12.50", ","), ("1,5", "."), ("1234.567", ","), ("1.234.56", ","), ("1,23,456.7", ".")):
+        with pytest.raises(AmountError, match="does not separate thousands"):
+            parse_decimal(text, decimal_sep=sep)
+    assert parse_decimal("12.345.678,9", decimal_sep=",") == Decimal("12345678.9")
+    assert parse_decimal("1234,56", decimal_sep=",") == Decimal("1234.56") and parse_decimal("12.50", decimal_sep=".") == Decimal("12.5")
+
+
+def test_an_amount_as_it_is_typed():
+    """One separator and three digits: what the number format in use makes of it, never a silent factor of a thousand."""
+    try:
+        for style, thousand, point in (("1,234.56", "1,250", "12.345"), ("1.234,56", "1.250", "12,345")):
+            set_number_format(style)
+            assert typed_amount(thousand) == 1250 and typed_amount("-" + thousand) == -1250
+            assert typed_amount(point) == Decimal("12.345")  # grams of gold
+            assert typed_amount("125,50") == typed_amount("125.50") == Decimal("125.5")
+            assert typed_amount("1.234,56") == typed_amount("1,234.56") == Decimal("1234.56")
+            assert typed_amount("0.125") == typed_amount("0,125") == Decimal("0.125")
+            assert typed_amount("1234.500") == typed_amount("1234,500") == Decimal("1234.5")  # no thousands in it
+            assert typed_amount("10000") == 10000 and typed_amount(f" {thousand} TL ") == 1250
+            other = thousand.translate(str.maketrans(",.", ".,"))
+            for text, readings in ((other, "1.25 or 1250"), (other.replace("1", "10").replace("250", "000"), "10 or 10000")):
+                with pytest.raises(AmountError, match=f"can mean {readings}: write one of them"):
+                    typed_amount(text)
+    finally:
+        set_number_format("1,234.56")
 
 
 def test_parse_decimal_refuses_floats_and_bools():
@@ -90,6 +120,8 @@ def test_infer_decimal_separator_from_a_column():
     assert infer_decimal_separator(["1.234", "-450"]) is None  # undecided
     assert is_ambiguous_amount("1.234") and is_ambiguous_amount("-1,500")
     assert not is_ambiguous_amount("1.23") and not is_ambiguous_amount("1.234,5")
+    assert not is_ambiguous_amount("0.125") and not is_ambiguous_amount("1234.500")  # no thousands start like these
+    assert infer_decimal_separator(["1.234", "0.125"]) == "." and infer_decimal_separator(["1,234", "1234,500"]) == ","
     with pytest.raises(AmountError):
         infer_decimal_separator(["1.234,56", "1,234.56"])
 

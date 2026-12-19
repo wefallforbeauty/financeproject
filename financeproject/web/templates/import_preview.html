@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import category_choices with context %}
+{% from "_macros.html" import category_choices, kept_option with context %}
 {% block title %}{{ _("Preview: {file}", file=file_name) }}{% endblock %}
 {% block content %}
 <header class="page-head">
@@ -48,8 +48,7 @@
             {% if editable(r) %}
               <input type="hidden" name="was_{{ r.line }}" value="{{ r.counter_account }}">
               <select name="cat_{{ r.line }}" aria-label="{{ _('Category of line {n}', n=r.line) }}">
-                {{ category_choices(choices, r.amount, r.counter_account) }}
-                {% if r.counter_account not in choices.categories|map(attribute="value")|list %}<option value="{{ r.counter_account }}" selected>{{ r.counter_account }}</option>{% endif %}
+                {{ kept_option(choices.categories, r.counter_account) }}{{ category_choices(choices, r.amount, r.counter_account) }}
               </select>
             {% else %}<span class="sub">{{ r.counter_account }}</span>{% endif %}
           </td>

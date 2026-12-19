@@ -3,6 +3,12 @@
   {% for o in options %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}{% if o.commodity and o.commodity != "TRY" %} ({{ o.commodity }}){% endif %}</option>{% endfor %}
 {%- endmacro %}
 
+{# The choice as it is, when it is not among those offered (a closed account, a suggestion that is an account of one's
+   own): without it the browser would show the first option as if it had been chosen, and saving would book that. #}
+{% macro kept_option(options, selected) -%}
+  {% if selected and selected not in options|map(attribute="value")|list %}<option value="{{ selected }}" selected>{{ selected|short }}</option>{% endif %}
+{%- endmacro %}
+
 {% macro category_options(choices, selected="") -%}
   <optgroup label="{{ _('Expenses') }}">{% for o in choices.expense %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>
   <optgroup label="{{ _('Income') }}">{% for o in choices.income %}<option value="{{ o.value }}" {% if o.value == selected %}selected{% endif %}>{{ o.label }}</option>{% endfor %}</optgroup>

@@ -66,6 +66,21 @@ def test_full_flow(db, tmp_path):
     assert "Backup" in ok(db, "backup", "--target", str(tmp_path / "backups"))
 
 
+def test_an_amount_with_thousands_is_not_a_thousandth_of_itself(db):
+    """"1,250", as the program itself writes it, was recorded as 1.25."""
+    ok(db, "init")
+    ok(db, "account", "add", "Assets:Bank:Checking", "--kind", "checking")
+    ok(db, "account", "add", "Expenses:Rent")
+    assert "1,250.00" in ok(db, "expense", "1,250", "Rent", "--from", "Checking", "--date", "2026-10-01")
+    assert "3,400.00" in ok(db, "txn", "add", "--description", "By hand", "-p", "Rent=3,400", "-p", "Checking", "--date", "2026-10-02")
+    refused = run(db, "expense", "10.000", "Rent", "--from", "Checking", "--date", "2026-10-03")
+    assert refused.exit_code == 1 and "'10.000' can mean 10 or 10000: write one of them" in refused.output
+    ok(db, "config", "number-format", "1.234,56")
+    assert "10.000,00" in ok(db, "expense", "10.000", "Rent", "--from", "Checking", "--date", "2026-10-03")
+    # a rate has no thousands: 3.495 % a month, whatever the format
+    assert "installments at 3.495 % a month" in ok(db, "apr", "--amount", "100.000", "--count", "24", "--rate", "3.495")
+
+
 def test_number_format_setting(db):
     ok(db, "init")
     ok(db, "account", "add", "Assets:Bank:Checking", "--kind", "checking")
