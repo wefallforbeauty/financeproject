@@ -1,5 +1,6 @@
 """Reports: the balance sheet, income statement, cash flow, where the money went (Sankey), the change in
-net worth, household ratios and recurring payments. Each page is the matching command of the command line."""
+net worth, household ratios, recurring payments and the cash forecast. Each page is the matching command of the
+command line."""
 
 from __future__ import annotations
 
@@ -20,6 +21,13 @@ from financeproject.reports.cashflow import LINES, cash_flow
 from financeproject.reports.change import UNITS as CHANGE_UNITS
 from financeproject.reports.change import networth_change
 from financeproject.reports.context import load_market_data
+from financeproject.reports.forecast import INTERVALS as FORECAST_INTERVALS
+from financeproject.reports.forecast import LABELS as FORECAST_LABELS
+from financeproject.reports.forecast import LINES as FORECAST_LINES
+from financeproject.reports.forecast import NOTES as FORECAST_NOTES
+from financeproject.reports.forecast import PRICE_SOURCES
+from financeproject.reports.forecast import backtest as run_backtest
+from financeproject.reports.forecast import forecast as run_forecast
 from financeproject.reports.income import IncomeStatement, income_statement
 from financeproject.reports.ratios import BELOW, DANGER, OK, household_ratios
 from financeproject.reports.recurring import recurring, upcoming
@@ -34,6 +42,7 @@ from financeproject.web.app import (
     short,
 )
 from financeproject.web.forms import (
+    amount_value,
     bounded,
     day_value,
     month_range,
@@ -53,6 +62,7 @@ TABS = (
     ("change", "Change in net worth"),
     ("ratios", "Ratios"),
     ("recurring", "Recurring payments"),
+    ("forecast", "Forecast"),
 )
 CHANGE_LABELS = {"try": "TRY", "real": "Real TRY", "usd": "USD", "gold": "Gold (g)"}
 CHANGE_LINES = (
@@ -99,6 +109,7 @@ TEXTS = (
     *(text for texts in RATIO_TEXTS.values() for text in texts if text), *INFLATION_REASONS.values(),
     *(label for _, label in STATUS.values()), *SERIES_STATUS.values(), *(label for label, _ in RATIO_INPUTS),
     *(label for _, label, _parts in LINES), *TIERS.values(), *TERMS.values(), "Income", "Expenses",
+    *FORECAST_NOTES.values(), *FORECAST_LABELS.values(), *PRICE_SOURCES.values(),
 )
 """Texts this module translates through a variable (the translation test reads them)."""
 
@@ -365,4 +376,115 @@ def recurring_page(request: Request, show_all: str = Query("", alias="all")):
         monthly=" + ".join(f"{money(v, 0)} {c}" for c, v in sorted(monthly.items())),
         coming=[(item, *coming_text(item, _, this_month)) for item in coming], today=today,
         hidden=sum(1 for x in series if x.status(today) == STOPPED) if not show_all else 0,
+    )
+
+
+# --------------------------------------------------------------------------- forecast
+
+FORECAST_MARKS = (7, 14, 30, 60, 90, 180, 270)
+"""The days ahead the table of the range's growth shows (and the last day)."""
+BAND_SHARES = (0.95, 0.8, 0.5)
+"""The ranges the chart shades, widest first."""
+
+
+def _forecast_inputs(days: int | None, buffer: str, on: str, inflation: str) -> dict:
+    """What the form asked for, read; a bad value is a ``FinanceError``."""
+    out: dict = {"days": bounded(days, 90, 1, 366), "origin": day_value(on) if optional(on) else date.today()}
+    out["buffer"] = None
+    if optional(buffer):
+        keep = amount_value(buffer, "amount to keep", positive=False)
+        if keep < 0:
+            raise FinanceError("The amount to keep cannot be negative.")
+        out["buffer"] = float(keep)
+    out["inflation"] = float(amount_value(inflation, "inflation", positive=False) / 100) if optional(inflation) else None
+    return out
+
+
+def _fan(f, buffer: float | None, _) -> dict:
+    """The chart of a forecast: the day it starts from, then every day's median and ranges."""
+    start = [f.start]
+    dates = [f.origin.isoformat(), *(d.isoformat() for d in f.dates)]
+
+    def series(level: float) -> list[float]:
+        return [round(v, 2) for v in [*start, *f.paths[level].tolist()]]
+
+    bands = [
+        {"share": percent(share, 0), "low": series(FORECAST_INTERVALS[share][0]), "high": series(FORECAST_INTERVALS[share][1])}
+        for share in BAND_SHARES
+    ]
+    threshold = {"value": buffer, "label": _("Amount to keep")} if buffer else {"value": 0.0, "label": _("Zero")}
+    low, high = bands[0]["low"], bands[0]["high"]
+    return {
+        "dates": dates, "median": series(0.5), "bands": bands, "threshold": threshold, "decimals": 0, "suffix": "TRY",
+        "labels": {"expected": _("Expected"), "range": _("{share} range")},
+        "summary": _(
+            "Cash from {first} to {last}: {start} on the first day, {end} expected on the last ({share} range {low} – {high}).",
+            first=dates[0], last=dates[-1], start=money(f.start, 0), end=money(f.median[-1], 0), share=percent(0.8, 0),
+            low=money(f.paths[0.1][-1], 0), high=money(f.paths[0.9][-1], 0),
+        ),
+        "extent": [min(low), max(high)],
+    }
+
+
+def _expected_payments(f, _) -> list[dict]:
+    rows = []
+    for k in f.known:
+        notes = []
+        if k.late:
+            notes.append(_("late"))
+        if k.kind == "card":
+            notes.append(_("so far: what is still to be bought will be added") if k.more else _("statement closed"))
+            if k.parts:
+                notes.append(_("{parts} of it installments", parts=money(k.parts, 0)))
+        elif k.kind == "loan":
+            notes.append(_("loan installment"))
+        rows.append({"known": k, "notes": "; ".join(notes)})
+    return rows
+
+
+@router.get("/reports/forecast")
+def forecast_page(
+    request: Request, days: int | None = None, buffer: str = "", on: str = Query("", alias="date"), inflation: str = ""
+):
+    _ = translator(config.language())
+    form = {"days": bounded(days, 90, 1, 366), "buffer": buffer, "date": on, "inflation": inflation}
+    more_active = sum(1 for key in ("date", "inflation") if optional(form[key]))
+    common = {"form": form, "more_active": more_active}
+    try:
+        asked = _forecast_inputs(days, buffer, on, inflation)
+        thresholds = (0.0,) if asked["buffer"] is None else (0.0, asked["buffer"])
+        with ledger_session(request) as s:
+            f = run_forecast(s, asked["origin"], asked["days"], inflation=asked["inflation"], thresholds=thresholds)
+    except FinanceError as exc:
+        return _page(request, "reports_forecast.html", "forecast", f=None, error=str(exc), **common)
+    chance = f.below[asked["buffer"]] if asked["buffer"] else f.below[0.0]
+    marks = sorted({d for d in FORECAST_MARKS if d < f.days} | {f.days})
+    shown = [
+        line for line in FORECAST_LINES
+        if line in ("income", "expenses", "investing", "cards", "loans") or any(abs(m.flows.get(line, 0.0)) >= 0.5 for m in f.months)
+    ]
+    months = [{"row": m, "partial": m.first != m.month or m.last != month_end(m.month)} for m in f.months]
+    code, fields = f.inflation_basis
+    return _page(
+        request, "reports_forecast.html", "forecast", f=f, error=None, chart=_fan(f, asked["buffer"], _), chance=chance,
+        keep=asked["buffer"], marks=marks, months=months, lines=[(line, FORECAST_LABELS[line]) for line in shown],
+        net_total=sum(f.totals.values()), price_source=_(PRICE_SOURCES[code], **fields), payments=_expected_payments(f, _),
+        notes=[
+            {"text": _(FORECAST_NOTES[n.code], **n.args), "tone": "info" if n.code == "fx" else "warning"} for n in f.notes
+        ],
+        cards=[c for c in f.cards if c.modeled], **common,
+    )
+
+
+@router.get("/reports/forecast/backtest")
+def forecast_backtest_page(request: Request, days: int | None = None, step: int | None = None):
+    form = {"days": bounded(days, 60, 1, 366), "step": bounded(step, 14, 1, 120)}
+    try:
+        with ledger_session(request) as s:
+            bt = run_backtest(s, days=form["days"], step=form["step"])
+    except FinanceError as exc:
+        return _page(request, "reports_forecast_backtest.html", "forecast", bt=None, error=str(exc), form=form)
+    return _page(
+        request, "reports_forecast_backtest.html", "forecast", bt=bt, error=None, form=form, shares=tuple(FORECAST_INTERVALS),
+        first=bt.origins[0], last=bt.origins[-1],
     )

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box with context %}
+{% block title %}{{ _("Forecast backtest") }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("How the cash forecast would have done: from past days, with what the ledger held then, against what the cash did next.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+<form class="filters compact" method="get" action="/reports/forecast/backtest">
+  <label class="field"><span>{{ _("Days ahead") }}</span><input type="number" min="1" max="366" name="days" value="{{ form.days }}"></label>
+  <label class="field" title="{{ _('The days between one forecast and the next.') }}"><span>{{ _("Forecast every (days)") }}</span><input type="number" min="1" max="120" name="step" value="{{ form.step }}"></label>
+  <button class="btn" type="submit">{{ _("Show") }}</button>
+  <a class="btn" href="/reports/forecast">{{ _("Back to the forecast") }}</a>
+</form>
+{{ error_box(error) }}
+{% if bt %}
+<p class="muted small">{{ _("{n} forecasts, {step} days apart, from {first} to {last}, each {days} days ahead. Amounts in TRY at the prices of each forecast's day.", n=bt.origins|length, step=bt.step, first=first.isoformat(), last=last.isoformat(), days=bt.days) }}</p>
+
+<article class="card flush mb">
+  <div class="card-head"><h2>{{ _("How often the real balance was inside the range") }}</h2></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Days ahead") }}</th><th class="num">{{ _("Compared") }}</th>{% for share in shares %}<th class="num">{{ percent(share, 0) }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in bt.rows %}
+      <tr><td>{{ _("all days") if row.horizon is none else row.horizon }}</td><td class="num">{{ money(row.plan.n, 0) }}</td>{% for share in shares %}<td class="num">{{ percent(row.plan.coverage.get(share), 0) }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="pager">{{ _("A range holds the real balance as often as its heading says, if it is the right width: below it, the range is too narrow.") }}</p>
+</article>
+
+<article class="card flush mb">
+  <div class="card-head"><h2>{{ _("How far off it was") }}</h2></div>
+  <div class="table-wrap">
+  <table class="data wrap-head">
+    <thead><tr><th>{{ _("Days ahead") }}</th><th class="num">{{ _("Forecast error") }}</th><th class="num">{{ _("No calendar") }}</th><th class="num">{{ _("Balance stays") }}</th><th class="num wide-only">{{ _("Forecast score") }}</th><th class="num wide-only">{{ _("No calendar score") }}</th></tr></thead>
+    <tbody>
+      {% for row in bt.rows %}
+      <tr><td>{{ _("all days") if row.horizon is none else row.horizon }}</td><td class="num">{{ money(row.plan.mae, 0) }}</td><td class="num">{{ money(row.baseline.mae, 0) if row.baseline else "—" }}</td><td class="num">{{ money(row.naive_mae, 0) }}</td>
+        <td class="num wide-only">{{ money(row.plan.interval, 0) }}</td><td class="num wide-only">{{ money(row.baseline.interval, 0) if row.baseline else "—" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="pager">{{ _("TRY; lower is better.") }}</p>
+</article>
+
+<article class="card">
+  <h2>{{ _("How to read it") }}</h2>
+  <p class="small muted">{{ _("Forecast error: how far the expected balance was from the real one, on average. No calendar: the same kind of range made from the net flow of any such number of days of the last 180, knowing no payment day. Balance stays: the error of saying that nothing will change.") }}</p>
+  <p class="small muted">{{ _("Score: the interval score of the 80% range (Gneiting and Raftery 2007). It adds the width of the range to a charge for every miss, so a range is not rewarded for being wide. Lower is better.") }}</p>
+  <p class="small muted">{{ _("Each forecast used the ledger as it was on its day and nothing after. The forecasts overlap, so they are not independent: read the shares as a rough guide, not a precise one.") }}</p>
+</article>
+{% endif %}
+{% endblock %}

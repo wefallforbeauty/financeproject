@@ -2979,6 +2979,191 @@ def backtest(
     )
 
 
+# --------------------------------------------------------------------------- 06: cash-flow forecast
+
+
+def _inflation(text: str | None) -> float | None:
+    """'30' or '30,5' (per cent a year) → 0.30; None stays None."""
+    return None if text is None else float(parse_decimal(text) / 100)
+
+
+def _chance(value: float, draws: int) -> str:
+    if value <= 0:
+        return f"none of the {draws:,} futures"
+    if value >= 1:
+        return f"all of the {draws:,} futures"
+    return _pct(value, 1)
+
+
+@app.command()
+@guarded
+def forecast(
+    ctx: typer.Context,
+    days: Annotated[int, typer.Option(help="How many days ahead (1 to 366)")] = 90,
+    on: Annotated[Optional[str], typer.Option("--date", help="Forecast from the end of this day (default: today)")] = None,
+    inflation: Annotated[
+        Optional[str], typer.Option(help="Price rise a year, in per cent, instead of the last twelve months' (e.g. 30)")
+    ] = None,
+    buffer: Annotated[Optional[str], typer.Option(help="Also give the chance of the cash going under this amount")] = None,
+    payments: Annotated[bool, typer.Option("--payments", help="List the payments and receipts the forecast expects")] = False,
+    draws: Annotated[int, typer.Option(help="Futures simulated (100 to 10,000)")] = 2000,
+    seed: Annotated[Optional[int], typer.Option(help="Random seed: the same seed gives the same forecast")] = None,
+) -> None:
+    """The cash accounts (tier 0) over the next days: the balance to expect, the range it stays in, its lowest point.
+
+    Known flows (loan installments, recurring payments, credit card bills) fall on their days; the rest is drawn from
+    the past. The ranges are prediction intervals: 'finance forecast-backtest' shows how often the real balance
+    stayed inside them."""
+    from financeproject.core.forecast import SEED
+    from financeproject.reports.forecast import LABELS, LINES
+    from financeproject.reports.forecast import forecast as make_forecast
+
+    origin = day(on)
+    thresholds = (0.0,) if buffer is None else (0.0, float(amount(buffer)))
+    with ledger(ctx) as s:
+        f = make_forecast(
+            s, origin, days, inflation=_inflation(inflation), thresholds=thresholds, draws=draws, seed=SEED if seed is None else seed
+        )
+    paths = f.paths
+    console.print(
+        f"[bold]Cash forecast[/] · {origin} – {f.dates[-1]} · cash, checking and foreign currency accounts · "
+        f"TRY at the prices of {origin}"
+    )
+    console.print(
+        f"Cash on {origin}: [bold]{money(f.start, 0)}[/]. In {days} days: [bold]{money(f.median[-1], 0)}[/] "
+        f"(80 % range {money(paths[0.1][-1], 0)} – {money(paths[0.9][-1], 0)})."
+    )
+    marks = sorted({d for d in (7, 14, 30, 60, 90, 180, 270) if d < days} | {days})
+    t = table("In>", "Date", "Expected>", "80 % range>", "95 % range>")
+    for d in marks:
+        k = d - 1
+        t.add_row(
+            f"{d} days", str(f.dates[k]), money(f.median[k], 0),
+            f"{money(paths[0.1][k], 0)} – {money(paths[0.9][k], 0)}", f"{money(paths[0.025][k], 0)} – {money(paths[0.975][k], 0)}",
+        )
+    console.print(t)
+
+    shown = [
+        line for line in LINES
+        if line in ("income", "expenses", "investing", "cards", "loans") or any(abs(m.flows.get(line, 0.0)) >= 0.5 for m in f.months)
+    ]
+
+    def heading(m) -> str:
+        whole = m.first.day == 1 and (m.last + timedelta(days=1)).day == 1
+        return f"{_short_month(m.month)}" + ("" if whole else f"\n{m.first.day}–{m.last.day}") + ">"
+
+    t = table("", *(heading(m) for m in f.months), "Total>")
+    for line in shown:
+        t.add_row("  " + LABELS[line], *(money(m.flows.get(line, 0.0), 0) for m in f.months), money(f.totals.get(line, 0.0), 0))
+    t.add_section()
+    t.add_row("[bold]Net change[/]", *(f"[bold]{money(m.net, 0)}[/]" for m in f.months), f"[bold]{money(sum(f.totals.values()), 0)}[/]")
+    t.add_row("[bold]Cash at the end[/]", *(f"[bold]{money(m.closing, 0)}[/]" for m in f.months), "")
+    t.add_row("  80 % range, low", *(money(m.low, 0) for m in f.months), "")
+    t.add_row("  80 % range, high", *(money(m.high, 0) for m in f.months), "")
+    console.print(t)
+
+    low = f.lowest
+    console.print(
+        f"Lowest the cash gets on the way: about [bold]{money(low.median, 0)}[/] (80 % range {money(low.low, 0)} – "
+        f"{money(low.high, 0)}), most likely around {low.day}."
+    )
+    for threshold, chance in f.below.items():
+        console.print(
+            f"Chance of the cash going under {'zero' if threshold == 0 else money(threshold, 0)} at some point: {_chance(chance, f.draws)}."
+        )
+
+    if payments:
+        t = table("Date", "What", "In>", "Out>", "Note")
+        for k in f.known:
+            notes = []
+            if not k.exact:
+                notes.append("≈")
+            if k.late:
+                notes.append("late")
+            if k.kind == "card":
+                notes.append("so far" if k.more else "statement closed")
+                if k.parts:
+                    notes.append(f"incl. {money(k.parts, 0)} installments")
+            elif k.kind == "loan":
+                notes.append("installment")
+            t.add_row(
+                str(k.on), escape(k.label[:40]), money(k.amount, 0) if k.amount > 0 else "", money(-k.amount, 0) if k.amount < 0 else "",
+                escape(" ".join(notes)),
+            )
+        console.print("\n[bold]Payments and receipts expected[/]")
+        console.print(t)
+        console.print(
+            "[dim]≈ = the usual amount; the forecast draws what it will really be. 'so far' = a card bill whose statement has not "
+            "closed: what is still to be bought will be added.[/]"
+        )
+        for c in f.cards:
+            if c.modeled:
+                console.print(
+                    f"[dim]{escape(c.account.split(':')[-1])}: the statement closes on day {c.cut_day} (the last day of a shorter "
+                    f"month) and is paid on day {c.pay_day}, found from {c.payments} payments ({_pct(c.error, 0)} unexplained). "
+                    f"Owed: {money(c.owed, 0)}.[/]"
+                )
+    for note in f.notes:
+        console.print(f"[yellow]Note:[/] {escape(str(note))}")
+    console.print(
+        f"[dim]{f.draws:,} futures. What is known falls on its day; the rest is drawn from the past {f.weeks} weeks. Prices rise "
+        f"{_pct(f.inflation, 1)} a year ({f.inflation_source}). The ranges are rough, a little narrow when the history is short: "
+        "see 'finance forecast-backtest'. This describes what the past suggests; it is not advice.[/]"
+    )
+
+
+@app.command("forecast-backtest")
+@guarded
+def forecast_backtest(
+    ctx: typer.Context,
+    days: Annotated[int, typer.Option(help="How far ahead each forecast looks (1 to 366)")] = 60,
+    step: Annotated[int, typer.Option(help="Days between the forecasts")] = 14,
+    inflation: Annotated[
+        Optional[str], typer.Option(help="Price rise a year, in per cent, instead of the last twelve months' (e.g. 30)")
+    ] = None,
+    draws: Annotated[int, typer.Option(help="Futures simulated for each forecast (100 to 10,000)")] = 1000,
+    seed: Annotated[Optional[int], typer.Option(help="Random seed")] = None,
+) -> None:
+    """How the forecast would have done: stand at past days, forecast from what the ledger held then, compare with what happened.
+
+    The forecast is also compared with one that knows nothing of the calendar (the net flow of any such number of days
+    in the last 180) and with 'the balance stays'."""
+    from financeproject.core.forecast import SEED
+    from financeproject.reports.forecast import INTERVALS
+    from financeproject.reports.forecast import backtest as run_backtest
+
+    with ledger(ctx) as s:
+        bt = run_backtest(s, days=days, step=step, draws=draws, seed=SEED if seed is None else seed, inflation=_inflation(inflation))
+    console.print(
+        f"[bold]Forecast backtest[/] · {len(bt.origins)} forecasts, {bt.step} days apart, from {bt.origins[0]} to {bt.origins[-1]}, "
+        f"each {bt.days} days ahead · TRY at the prices of each forecast's day"
+    )
+
+    def horizon(h: int | None) -> str:
+        return "all days" if h is None else str(h)
+
+    t = table("Days ahead>", "Compared>", *(f"{_pct(share, 0)}>" for share in INTERVALS))
+    for row in bt.rows:
+        t.add_row(horizon(row.horizon), f"{row.plan.n:,}", *(_pct(row.plan.coverage.get(share), 0) for share in INTERVALS))
+    console.print("\n[bold]How often the real balance was inside the range[/]  [dim]should be near the heading[/]")
+    console.print(t)
+    t = table("Days ahead>", "Forecast error>", "No calendar>", "Balance stays>", "Forecast score>", "No calendar score>")
+    for row in bt.rows:
+        t.add_row(
+            horizon(row.horizon), money(row.plan.mae, 0), money(row.baseline.mae, 0) if row.baseline else "—", money(row.naive_mae, 0),
+            money(row.plan.interval, 0), money(row.baseline.interval, 0) if row.baseline else "—",
+        )
+    console.print("\n[bold]How far off[/]  [dim]TRY; lower is better[/]")
+    console.print(t)
+    console.print(
+        "[dim]Error: the average distance of the median from the real balance. Score: the interval score of the four-in-five "
+        "range (Gneiting and Raftery 2007), which charges for width and for misses; lower is better. No calendar: the same "
+        "ranges from the net flow of any such number of days of the last 180, knowing no payment day. Each forecast used the "
+        "ledger as it was then, and nothing after. Intervals that hold less often than their heading are too narrow: take "
+        "them as a floor on the uncertainty.[/]"
+    )
+
+
 def main() -> None:
     app()
 

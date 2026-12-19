@@ -491,6 +491,10 @@ code.url, .fingerprint code { word-break: break-all; }
 .chart-key .key.ring { width: 10px; height: 10px; border: 2px solid var(--ink-2); border-radius: 50%; }
 .chart-key .key.diamond { width: 8px; height: 8px; margin: 0 2px; background: var(--series-2); transform: rotate(45deg); }
 .chart-key .key.square { width: 10px; height: 10px; background: var(--series-3); }
+.chart-key .key.band { width: 14px; height: 10px; border-radius: 2px; background: var(--accent); }
+.chart-key .key.band-50 { opacity: 0.48; }
+.chart-key .key.band-80 { opacity: 0.26; }
+.chart-key .key.band-95 { opacity: 0.1; }
 @media (max-width: 720px) {
   /* on a phone the headings may take two lines, so that the columns that matter fit without scrolling */
   .data.wrap-head thead th { white-space: normal; vertical-align: bottom; }

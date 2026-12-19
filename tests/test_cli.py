@@ -212,6 +212,39 @@ def test_reports(demo_db, tmp_path):
     assert "Sample Broker" in out and "Deposit insurance" in out
 
 
+def test_the_forecast_commands(demo_db):
+    db = demo_db
+    when = ("--date", "2026-08-15", "--days", "60", "--draws", "300")
+    out = ok(db, "forecast", *when, "--buffer", "100000", "--payments")
+    assert "Cash forecast · 2026-08-15 – 2026-10-14" in out and "Cash at the end" in out and "80 % range" in out
+    assert "Lowest the cash gets on the way" in out and "Chance of the cash going under zero at some point" in out
+    assert "going under 100,000 at some point" in out and "Card payments" in out and "Net change" in out
+    assert "SAMPLE EMPLOYER LTD" in out and "installment" in out and "Sample Card" in out and "Payments and receipts expected" in out
+    assert "the statement closes on day 31" in out and "paid on day 15" in out
+    assert "Payments and receipts expected" not in ok(db, "forecast", *when)
+    # the same seed gives the same forecast, another gives another
+    assert ok(db, "forecast", *when, "--seed", "3") == ok(db, "forecast", *when, "--seed", "3")
+    assert ok(db, "forecast", *when, "--seed", "3") != ok(db, "forecast", *when, "--seed", "4")
+    # a price rise of one's own
+    assert "40.0 % a year (as given)" in ok(db, "forecast", *when, "--inflation", "40")
+    assert "12.5 % a year (as given)" in ok(db, "forecast", *when, "--inflation", "12,5")
+    for args, text in (
+        (("--days", "0"), "between 1 and 366"),
+        (("--days", "400"), "between 1 and 366"),
+        (("--draws", "5"), "number of draws is between 100 and 10,000"),
+        (("--inflation", "-80"), "between -50 % and 1,000 %"),
+        (("--inflation", "lots"), "Invalid amount"),
+        (("--date", "2025-10-05"), "at least 8 weeks"),
+    ):
+        result = run(db, "forecast", *args)
+        assert result.exit_code == 1 and text in result.output, (args, result.output)
+    out = ok(db, "forecast-backtest", "--days", "30", "--step", "28", "--draws", "200")
+    assert "Forecast backtest · " in out and "How often the real balance was inside the range" in out and "all days" in out
+    assert "No calendar" in out and "Balance stays" in out and "50 %" in out and "95 %" in out
+    result = run(db, "forecast-backtest", "--days", "300")
+    assert result.exit_code == 1 and "too short for a backtest of 300 days" in result.output
+
+
 def test_categorize_and_recategorize(demo_db):
     db = demo_db
     assert "prequential" in ok(db, "categorize", "--evaluate")
