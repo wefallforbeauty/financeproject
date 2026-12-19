@@ -906,7 +906,9 @@ def demo_web(demo_file) -> TestClient:
 REPORT_PAGES = [
     "/reports/balance-sheet", "/reports/income", "/reports/income?real=1&depth=1&months=3", "/reports/cash-flow",
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
-    "/reports/ratios", "/reports/recurring", "/reports/recurring?all=1", "/debts", "/debts/loans/new", "/debts/installments",
+    "/reports/ratios", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
+    "/reports/forecast?days=30&buffer=100000", "/reports/forecast?days=366&inflation=45&date=" + (TODAY - timedelta(days=40)).isoformat(),
+    "/reports/forecast/backtest", "/reports/forecast/backtest?days=30&step=30", "/debts", "/debts/loans/new", "/debts/installments",
     "/debts/payoff", "/debts/calculators", "/investments", "/investments/risk?window=60", "/investments/concentration",
     "/investments/frontier", "/investments/frontier?frequency=daily&covariance=sample&risk_free=40",
     "/investments/backtest", "/investments/backtest?window=20&step=2", "/rules",
@@ -1148,6 +1150,62 @@ def test_the_turkish_translation_is_complete():
         else:
             assert en == tr_, english
     assert set(LANGUAGES) == {"en", "tr"}
+
+
+def test_the_forecast_pages(demo_web):
+    page = demo_web.get("/reports/forecast").text
+    assert "Cash forecast" in page and "Lowest on the way" in page and "Chance of going under zero" in page
+    assert "Payments and receipts expected" in page and "How this is made" in page and "/reports/forecast/backtest" in page
+    chart = json.loads(re.search(r'<script type="application/json" id="forecast-data">(.*?)</script>', page, re.DOTALL).group(1))
+    assert len(chart["dates"]) == 91 and chart["dates"][0] == TODAY.isoformat() and len(chart["median"]) == 91
+    wide, middle, narrow = chart["bands"]
+    assert [b["share"] for b in chart["bands"]] == ["95%", "80%", "50%"]
+    for k in range(91):
+        assert wide["low"][k] <= middle["low"][k] <= narrow["low"][k] <= chart["median"][k] <= narrow["high"][k] <= middle["high"][k] <= wide["high"][k]
+    assert wide["low"][0] == wide["high"][0] == chart["median"][0]  # it starts from what the cash is
+    assert wide["high"][-1] - wide["low"][-1] > wide["high"][5] - wide["low"][5] > 0 and chart["threshold"] == {"value": 0.0, "label": "Zero"}
+    assert chart["extent"] == [min(wide["low"]), max(wide["high"])] and chart["summary"].startswith("Cash from ")
+    # the options stay folded until used; asking for them opens them
+    assert "<summary>More options</summary>" in page and "<summary>More details</summary>" in page and "<details class=\"more\" open>" not in page
+    page = demo_web.get("/reports/forecast", params={"days": "30", "buffer": "100000", "inflation": "40"}).text
+    assert "Chance of going under 100,000" in page and "under zero:" in page and "as given" in page and "<details class=\"more\" open>" in page
+    chart = json.loads(re.search(r'<script type="application/json" id="forecast-data">(.*?)</script>', page, re.DOTALL).group(1))
+    assert len(chart["dates"]) == 31 and chart["threshold"]["value"] == 100000.0 and "40.0%" in page
+    earlier = (TODAY - timedelta(days=60)).isoformat()
+    page = demo_web.get("/reports/forecast", params={"date": earlier, "days": "20"}).text
+    assert f"Cash on {earlier}" in page and "<summary>More options (1)</summary>" in page
+    # a mistake is explained on the page, not a failure; the form stays
+    for params, text in (
+        ({"buffer": "lots"}, "Cannot read the amount to keep"),
+        ({"buffer": "-5"}, "cannot be negative"),
+        ({"inflation": "-90"}, "between -50 % and 1,000 %"),
+        ({"inflation": "x"}, "Cannot read the inflation"),
+        ({"date": "2020-01-01"}, "no transactions up to 2020-01-01"),
+        ({"date": "soon"}, "Cannot read the date"),
+    ):
+        answer = demo_web.get("/reports/forecast", params=params)
+        assert answer.status_code == 200 and text in answer.text and 'name="days"' in answer.text and 'data-chart="fan"' not in answer.text, params
+    assert 'name="days" value="366"' in demo_web.get("/reports/forecast", params={"days": "999"}).text
+    page = demo_web.get("/reports/forecast/backtest", params={"days": "45", "step": "21"}).text
+    assert "How often the real balance was inside the range" in page and "How far off it was" in page and "forecasts, 21 days apart" in page
+    assert page.count("<td>all days</td>") == 2 and "<td>30</td>" in page and "<td>45</td>" not in page.split("How far off")[0].split("<tbody>")[1].split("all days")[0]
+    answer = demo_web.get("/reports/forecast/backtest", params={"days": "300"})
+    assert answer.status_code == 200 and "too short for a backtest of 300 days" in answer.text and "How far off it was" not in answer.text
+    config.save_setting("display", "language", "tr")
+    page = demo_web.get("/reports/forecast", params={"buffer": "50000"}).text
+    assert "Nakit tahmini" in page and "Yoldaki en düşük" in page and "50,000 altına düşme olasılığı" in page and "Beklenen ödemeler ve tahsilatlar" in page
+    assert "%80 aralığı" in page and "Cash forecast" not in page and ">Tahmin<" in page
+    page = demo_web.get("/reports/forecast/backtest").text
+    assert "Gerçek bakiyenin aralığın içinde kalma sıklığı" in page and "tüm günler" in page and "Takvimsiz" in page
+
+
+def test_the_forecast_page_of_a_small_ledger(web):
+    page = web.get("/reports/forecast", params={"days": "30"}).text
+    assert 'data-chart="fan"' in page and "Cash on " in page
+    # what the forecast could not use is said above it, as warnings
+    assert page.count('<div class="alert warning">') == 3 and "days before " in page and "Only 9 weeks of transactions: the ranges are rough." in page
+    assert "Bonus: fewer than four payments, so its statement day could not be found" in page
+    assert "60,200<span" in page  # 20,000 + 500 + 40,000 − 300: the cash held (the card's 1,250.40 is not paid yet)
 
 
 def test_plural_forms():

@@ -579,8 +579,99 @@
     redrawOnThemeChange(draw, chart);
   }
 
+  /* The forecast of the cash: the expected balance day by day, with the ranges around it (widest first, each a
+     stacked area from its low edge to its high edge, so that the edges are not drawn). */
+  function fanChart(element) {
+    const data = chartData(element);
+    if (!data || data.dates.length < 2) return;
+    const chart = window.echarts.init(element, null, { renderer: "svg" });
+    const shortDate = (text) => new Intl.DateTimeFormat(textLocale, { day: "numeric", month: "short" }).format(parseDay(text));
+    const layers = [0.1, 0.18, 0.3]; // drawn over one another: the middle band shows the three
+    const [low, high] = data.extent;
+    const threshold = data.threshold.value;
+    const showThreshold = threshold > low && threshold < high;
+
+    function draw() {
+      const t = tokens();
+      const series = [];
+      data.bands.forEach((band, i) => {
+        const common = { type: "line", stack: "band" + i, symbol: "none", silent: true, emphasis: { disabled: true }, lineStyle: { opacity: 0 }, tooltip: { show: false } };
+        series.push(Object.assign({ name: "low" + i, data: band.low }, common));
+        series.push(Object.assign({ name: "width" + i, data: band.high.map((h, k) => h - band.low[k]), areaStyle: { color: t.accent, opacity: layers[i] } }, common));
+      });
+      series.push({
+        type: "line",
+        name: data.labels.expected,
+        data: data.median,
+        symbol: "none",
+        lineStyle: { width: 2, color: t.accent, cap: "round", join: "round" },
+        itemStyle: { color: t.accent },
+        emphasis: { disabled: true },
+        markLine: showThreshold
+          ? {
+              silent: true,
+              symbol: "none",
+              lineStyle: { color: t.muted, width: 1, type: "dashed" },
+              label: { show: true, position: "insideEndTop", color: t.ink2, formatter: data.threshold.label },
+              data: [{ yAxis: threshold }],
+            }
+          : undefined,
+      });
+      chart.setOption(
+        {
+          animation: false,
+          grid: { left: 4, right: 28, top: 14, bottom: 4, containLabel: true }, // room for the last date's label
+          tooltip: {
+            trigger: "axis",
+            axisPointer: { type: "line", lineStyle: { color: t.baseline, width: 1 } },
+            backgroundColor: t.surface,
+            borderColor: t.grid,
+            textStyle: { color: t.ink },
+            extraCssText: "box-shadow: none; border-radius: 8px;",
+            formatter(params) {
+              const k = params[0].dataIndex;
+              let html = '<div class="tt-value">' + escapeHtml(number(data.median[k], data.decimals) + " " + data.suffix) + "</div>";
+              html += '<div class="tt-label">' + escapeHtml(data.labels.expected + " · " + longDate(data.dates[k])) + "</div>";
+              if (k > 0) {
+                for (let i = data.bands.length - 1; i >= 0; i--) {
+                  const band = data.bands[i];
+                  html +=
+                    '<div class="tt-label">' +
+                    escapeHtml(data.labels.range.replace("{share}", band.share) + ": " + number(band.low[k], data.decimals) + " – " + number(band.high[k], data.decimals)) +
+                    "</div>";
+                }
+              }
+              return html;
+            },
+          },
+          xAxis: {
+            type: "category",
+            boundaryGap: false,
+            data: data.dates,
+            axisLine: { lineStyle: { color: t.baseline } },
+            axisTick: { show: false },
+            axisLabel: { color: t.muted, formatter: shortDate, hideOverlap: true },
+          },
+          yAxis: {
+            type: "value",
+            scale: true, // the range is the story: from zero it would be a sliver
+            splitNumber: 4,
+            axisLabel: { color: t.muted, formatter: (v) => compact(v) },
+            splitLine: { lineStyle: { color: t.grid } },
+          },
+          series,
+        },
+        true
+      );
+      element.setAttribute("aria-label", data.summary);
+    }
+
+    redrawOnThemeChange(draw, chart);
+  }
+
   function reportCharts() {
     if (typeof window.echarts === "undefined") return;
+    document.querySelectorAll('[data-chart="fan"]').forEach(fanChart);
     document.querySelectorAll('[data-chart="bars"]').forEach(barsChart);
     document.querySelectorAll('[data-chart="sankey"]').forEach(sankeyChart);
     document.querySelectorAll('[data-chart="frontier"]').forEach(frontierChart);
