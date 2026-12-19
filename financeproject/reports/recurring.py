@@ -29,23 +29,24 @@ from financeproject.ledger.installments import due_between
 from financeproject.ledger.loans import all_loans, loan_state
 
 
-def candidates(session: Session) -> dict[tuple, tuple[str, str, int, str, list[Occurrence]]]:
+def candidates(session: Session, simple: list | None = None) -> dict[tuple, tuple[str, str, int, str, list[Occurrence]]]:
+    """The candidate series; ``simple`` is the ledger's simple transactions when the caller has read them already."""
     groups: dict[tuple, tuple[str, str, int, str, list[Occurrence]]] = {}
     occurrences: dict[tuple, list[Occurrence]] = defaultdict(list)
-    for tx, bs, category in simple_transactions(session):
+    for tx, bs, category in simple if simple is not None else simple_transactions(session):
         name = tx.payee or tx.description
         key_words = words(name)
         if not key_words:
             continue
         direction = 1 if bs.amount > 0 else -1
         key = (direction, category.account_id, bs.commodity_code, " ".join(key_words))
-        occurrences[key].append(Occurrence(tx.date, abs(bs.amount)))
+        occurrences[key].append(Occurrence(tx.date, abs(bs.amount), tx.id))
         groups[key] = (" ".join(name.split()), category.account.path, direction, bs.commodity_code, occurrences[key])
     return groups
 
 
-def recurring(session: Session, min_regularity: float = 0.75) -> list[Series]:
-    return find_series(candidates(session), min_regularity)
+def recurring(session: Session, min_regularity: float = 0.75, simple: list | None = None) -> list[Series]:
+    return find_series(candidates(session, simple), min_regularity)
 
 
 @dataclass(frozen=True)
