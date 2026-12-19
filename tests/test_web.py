@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import threading
 import time
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 from html import unescape
@@ -68,6 +69,8 @@ BASE = "http://127.0.0.1:8765"
 CSRF = security.csrf_for(TOKEN)
 WEB = Path(str(resources.files("financeproject.web")))
 TODAY = date.today()
+NOW = (TODAY.isoformat(), (TODAY + timedelta(days=1)).isoformat())
+"""The day a page says is today: the tests started on ``TODAY`` and may end after midnight."""
 LAST_MONTH = add_months(month_start(TODAY), -1)
 
 
@@ -289,7 +292,7 @@ def test_the_overview(web):
     assert "1 transaction needs a category." in page and 'href="/categorize"' in page
     found = re.search(r'<script type="application/json" id="networth-data">(.*?)</script>', page, re.DOTALL)
     chart = json.loads(found.group(1))
-    assert chart["unit"] == "nominal_try" and chart["dates"][-1] == TODAY.isoformat()
+    assert chart["unit"] == "nominal_try" and chart["dates"][-1] in NOW
     assert chart["units"]["nominal_try"][-1] == pytest.approx(58949.60)
     assert "usd" not in chart["summaries"]  # no dollar price in this ledger
     assert chart["summaries"]["nominal_try"].startswith("Net worth in TRY from ")
@@ -383,14 +386,17 @@ def test_upcoming_payments_in_the_interface_language():
     later = Upcoming(add_months(month, 1), "…", D(100), "TRY", -1, "installments", "due this month", account="Bonus")
     loan = Upcoming(TODAY, "Car: installment 3", D(5), "TRY", -1, "loan", "3 of 24", loan="Car", number=3, count=24)
     rent = Upcoming(TODAY, "Landlord", D(9), "TRY", -1, "recurring", "monthly, about", period="monthly", late=True)
+    waiting = replace(rent, late=False, waiting=True)
     en, tr = translator("en"), translator("tr")
     assert coming_text(card, en, month) == ("Card installments (Bonus)", "due this month")
     assert coming_text(later, en, month)[1] == f"due in {add_months(month, 1):%Y-%m}"
     assert coming_text(loan, en, month) == ("Car: installment 3", "3 of 24")
     assert coming_text(rent, en, month) == ("Landlord", "late; monthly, about")
+    assert coming_text(waiting, en, month) == ("Landlord", "not entered yet; monthly, about")
     assert coming_text(card, tr, month) == ("Kart taksitleri (Bonus)", "bu ay ödenecek")
     assert coming_text(loan, tr, month) == ("Car: 3. taksit", "3 / 24")
     assert coming_text(rent, tr, month) == ("Landlord", "gecikti; aylık, yaklaşık")
+    assert coming_text(waiting, tr, month) == ("Landlord", "henüz girilmedi; aylık, yaklaşık")
 
 
 # --------------------------------------------------------------------------- transactions
@@ -1368,7 +1374,7 @@ def test_the_forecast_pages(demo_web):
     assert "Cash forecast" in page and "Lowest on the way" in page and "Chance of going under zero" in page
     assert "Payments and receipts expected" in page and "How this is made" in page and "/reports/forecast/backtest" in page
     chart = json.loads(re.search(r'<script type="application/json" id="forecast-data">(.*?)</script>', page, re.DOTALL).group(1))
-    assert len(chart["dates"]) == 91 and chart["dates"][0] == TODAY.isoformat() and len(chart["median"]) == 91
+    assert len(chart["dates"]) == 91 and chart["dates"][0] in NOW and len(chart["median"]) == 91
     wide, middle, narrow = chart["bands"]
     assert [b["share"] for b in chart["bands"]] == ["95%", "80%", "50%"]
     for k in range(91):

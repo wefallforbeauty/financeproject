@@ -159,6 +159,24 @@ def test_settings_key_file_is_private(tmp_path):
     assert config.evds_api_key() == "abc123"
 
 
+def test_a_settings_file_is_never_left_half_written(tmp_path, monkeypatch):
+    kept = tmp_path / "kept elsewhere.toml"
+    kept.write_text('[display]\nlanguage = "tr"\n', encoding="utf-8")
+    config.config_dir().mkdir(parents=True)
+    config.settings_path().symlink_to(kept)
+    config.save_setting("display", "theme", "dark")
+    assert config.settings_path().is_symlink() and config.language() == "tr" and config.theme() == "dark"
+
+    def full(*args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(config.os, "replace", full)
+    with pytest.raises(OSError, match="No space"):
+        config.save_setting("display", "language", "en")
+    assert config.language() == "tr" and config.theme() == "dark"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == [kept.name]  # nor its leftovers
+
+
 def test_bank_text_with_brackets_is_not_markup(db, tmp_path):
     ok(db, "init")
     ok(db, "account", "add", "Assets:Bank:Checking", "--kind", "checking")

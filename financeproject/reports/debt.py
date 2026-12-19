@@ -5,7 +5,9 @@ report adds its rates, its annual cost rate, the installments left and their
 value in today's money: each installment discounted at the expected inflation
 π, Σ payment · (1 + π)^−t with t in years from the report date. The real
 interest rate is (1 + effective annual rate) / (1 + π) − 1 (Fisher). π
-defaults to the CPI's change over the last twelve published months.
+defaults to the CPI's change over the last twelve published months. It is the
+inflation of the lira: a loan in another currency has no such figures, and the
+totals leave it out.
 
 ``payoff_debts`` gathers the same debts for a repayment simulation
 (``core.loans.payoff``).
@@ -95,12 +97,16 @@ class DebtReport:
         return self._sum(line.owed for line in self.lines if line.commodity == "TRY")
 
     @property
+    def _loans(self) -> list[DebtLine]:
+        return [line for line in self.lines if line.state is not None and line.commodity == "TRY"]
+
+    @property
     def still_to_pay(self) -> Decimal:
-        return self._sum(line.state.still_to_pay for line in self.lines if line.state is not None)
+        return self._sum(line.state.still_to_pay for line in self._loans)
 
     @property
     def today_value(self) -> Decimal | None:
-        values = [line.today_value for line in self.lines if line.state is not None]
+        values = [line.today_value for line in self._loans]
         return None if any(v is None for v in values) else self._sum(values)
 
 
@@ -120,6 +126,7 @@ def debt_report(session: Session, on: date, inflation: float | None = None) -> D
             continue
         state = loan_state(session, loan, on)
         effective = effective_annual(float(terms_of(loan).gross_rate))
+        deflated = expected is not None and p.commodity == "TRY"
         lines.append(
             DebtLine(
                 p.account,
@@ -129,8 +136,8 @@ def debt_report(session: Session, on: date, inflation: float | None = None) -> D
                 state=state,
                 cost_rate=cost_rate(loan),
                 effective_rate=effective,
-                real_rate=fisher_real_rate(effective, expected.rate) if expected else None,
-                today_value=present_value_at(state, on, expected.rate) if expected else None,
+                real_rate=fisher_real_rate(effective, expected.rate) if deflated else None,
+                today_value=present_value_at(state, on, expected.rate) if deflated else None,
             )
         )
     return DebtReport(on, expected, tuple(lines))
@@ -139,7 +146,7 @@ def debt_report(session: Session, on: date, inflation: float | None = None) -> D
 def payoff_debts(
     session: Session, on: date, rates: dict[str, Decimal], minimums: dict[str, Decimal]
 ) -> list[Debt]:
-    """The loans defined in the ledger, plus the other debts named in ``rates`` or ``minimums``.
+    """The loans in TRY defined in the ledger, plus the other debts named in ``rates`` or ``minimums``.
 
     A loan's monthly rate includes its taxes and its least payment is its next
     installment. ``rates`` (fractions a month) and ``minimums`` are keyed by
@@ -150,6 +157,8 @@ def payoff_debts(
     loan_accounts = set()
     for loan in all_loans(session):
         loan_accounts.add(loan.account_id)
+        if (loan.account.commodity_code or "TRY") != "TRY":
+            continue
         state = loan_state(session, loan, on)
         if state.owed > 0:
             least = state.next.payment if state.next else state.owed

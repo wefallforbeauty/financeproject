@@ -18,7 +18,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import secrets
 import threading
 import time
@@ -173,14 +172,8 @@ class DeviceStore:
             self._load()
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {"password": self._password, "devices": [asdict(d) for d in self._devices]}
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=1)
-        os.replace(temporary, self.path)
-        os.chmod(self.path, 0o600)
+        config.write_private(self.path, json.dumps(data, indent=1))
         self._stamp = self._file_stamp()
 
     # ------------------------------------------------------------------ the password

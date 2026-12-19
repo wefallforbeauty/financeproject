@@ -9,21 +9,21 @@
 {{ subtabs(tabs, tab, _("Debts")) }}
 {{ error_box(error) }}
 <section class="grid four">
-  <article class="card stat"><h2 class="label">{{ _("Owed today") }}</h2><p class="stat-value">{{ money(state.owed, 0) }}<span class="unit">TRY</span></p><p class="delta">{{ _("{paid} of {count} installments paid", paid=state.paid, count=loan.count) }}</p></article>
-  <article class="card stat"><h2 class="label">{{ _("Next installment") }}</h2>{% if state.next %}<p class="stat-value">{{ money(state.next.payment, 0) }}<span class="unit">TRY</span></p><p class="delta">{{ state.next.due.isoformat() }}{% if state.next.due < today %} · <span class="badge warning">{{ _("overdue") }}</span>{% endif %}</p>{% else %}<p class="stat-value">—</p>{% endif %}</article>
-  <article class="card stat"><h2 class="label">{{ _("Left to pay") }}</h2><p class="stat-value">{{ money(state.still_to_pay, 0) }}<span class="unit">TRY</span></p><p class="delta">{% if state.last_due %}{{ _("last {on}", on=state.last_due.isoformat()) }}{% endif %}{% if state.replanned %} · {{ _("worked out from the balance") }}{% endif %}</p></article>
+  <article class="card stat"><h2 class="label">{{ _("Owed today") }}</h2><p class="stat-value">{{ money(state.owed, 0) }}<span class="unit">{{ unit }}</span></p><p class="delta">{{ _("{paid} of {count} installments paid", paid=state.paid, count=loan.count) }}</p></article>
+  <article class="card stat"><h2 class="label">{{ _("Next installment") }}</h2>{% if state.next %}<p class="stat-value">{{ money(state.next.payment, 0) }}<span class="unit">{{ unit }}</span></p><p class="delta">{{ state.next.due.isoformat() }}{% if state.next.due < today %} · <span class="badge warning">{{ _("overdue") }}</span>{% endif %}</p>{% else %}<p class="stat-value">—</p>{% endif %}</article>
+  <article class="card stat"><h2 class="label">{{ _("Left to pay") }}</h2><p class="stat-value">{{ money(state.still_to_pay, 0) }}<span class="unit">{{ unit }}</span></p><p class="delta">{% if state.last_due %}{{ _("last {on}", on=state.last_due.isoformat()) }}{% endif %}{% if state.replanned %} · {{ _("worked out from the balance") }}{% endif %}</p></article>
   <article class="card stat"><h2 class="label">{{ _("Annual cost rate") }}</h2><p class="stat-value">{{ percent(cost, 2) }}</p><p class="delta">{{ _("yıllık maliyet oranı") }}</p></article>
 </section>
 <div class="grid two">
   <article class="card">
     <h2>{{ _("Terms") }}</h2>
     <dl class="kv">
-      <dt>{{ _("Principal") }}</dt><dd>{{ money(loan.principal) }} TRY</dd>
+      <dt>{{ _("Principal") }}</dt><dd>{{ money(loan.principal) }} {{ unit }}</dd>
       <dt>{{ _("Rate a month") }}</dt><dd>{{ percent(loan.monthly_rate, 3) }}{% if loan.kkdf or loan.bsmv %} · {{ _("with KKDF {kkdf} and BSMV {bsmv}: {gross}", kkdf=percent(loan.kkdf), bsmv=percent(loan.bsmv), gross=percent(terms.gross_rate, 3)) }}{% endif %}</dd>
       <dt>{{ _("Installments") }}</dt><dd>{% if first and last %}{{ _("{n}, from {first} to {last}", n=loan.count, first=first.due.isoformat(), last=last.due.isoformat()) }}{% endif %}</dd>
-      <dt>{{ _("Paid back in all") }}</dt><dd>{{ money(totals.payment + loan.fees) }} TRY</dd>
-      <dt>{{ _("Interest and taxes") }}</dt><dd>{{ money(totals.interest + totals.kkdf + totals.bsmv) }} TRY</dd>
-      {% if loan.fees %}<dt>{{ _("Fees") }}</dt><dd>{{ money(loan.fees) }} TRY</dd>{% endif %}
+      <dt>{{ _("Paid back in all") }}</dt><dd>{{ money(totals.payment + loan.fees) }} {{ unit }}</dd>
+      <dt>{{ _("Interest and taxes") }}</dt><dd>{{ money(totals.interest + totals.kkdf + totals.bsmv) }} {{ unit }}</dd>
+      {% if loan.fees %}<dt>{{ _("Fees") }}</dt><dd>{{ money(loan.fees) }} {{ unit }}</dd>{% endif %}
       {% if loan.start_number > 1 %}<dt>{{ _("Before the ledger") }}</dt><dd>{{ _("installments 1–{n} count as paid", n=loan.start_number - 1) }}</dd>{% endif %}
     </dl>
     <div class="result mt">

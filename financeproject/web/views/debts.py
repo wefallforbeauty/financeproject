@@ -221,6 +221,7 @@ def _loan_context(s, loan: Loan, today: date) -> dict:
         "loan": loan, "terms": terms_of(loan), "rows": rows, "totals": totals, "cost": cost_rate(loan),
         "state": loan_state(s, loan, today), "first": items[0] if items else None, "last": items[-1] if items else None,
         "options": choices(s), "kind_label": KIND_LABELS.get(loan.account.kind, ""),
+        "unit": loan.account.commodity_code or "TRY",
     }
 
 
@@ -312,8 +313,9 @@ def payoff_page(request: Request):
     error = result = None
     with ledger_session(request) as s:
         report = debt_report(s, today)
-        others = [line for line in report.lines if line.state is None]
-        loans = [line for line in report.lines if line.state is not None]
+        lines = [line for line in report.lines if line.commodity == "TRY"]  # a plan needs one currency
+        others = [line for line in lines if line.state is None]
+        loans = [line for line in lines if line.state is not None]
         if optional(q.get("budget")):
             try:
                 budget = amount_value(q.get("budget"), "budget")
