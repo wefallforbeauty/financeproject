@@ -16,6 +16,7 @@ from financeproject.prices.http import make_client
 from financeproject.prices.store import (
     KEPT,
     MANUAL,
+    days_without_bulletin,
     index_sources,
     load_index,
     load_pricebook,
@@ -54,13 +55,17 @@ def tcmb_handler(fixtures, counter):
 def test_update_fx_from_tcmb_fetches_only_missing_days(session, fixtures):
     calls: list[str] = []
     with make_client(transport=httpx.MockTransport(tcmb_handler(fixtures, calls))) as client:
-        report = update.update_fx(session, client, date(2026, 10, 1), date(2026, 10, 9), ["USD", "EUR"], pause=0)
+        days, codes = (date(2026, 10, 1), date(2026, 10, 9)), ["USD", "EUR"]
+        report = update.update_fx(session, client, *days, codes, pause=0, today=date(2026, 10, 9))
         assert len(calls) == 7  # weekdays only
         assert report.added == 4  # 2 bulletins x 2 currencies
         assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1), date(2026, 10, 8)}
-        calls.clear()
-        update.update_fx(session, client, date(2026, 10, 1), date(2026, 10, 9), ["USD", "EUR"], pause=0)
-        assert len(calls) == 5  # the days that had no bulletin are tried again
+        for today, asked in ((date(2026, 10, 9), 5), (date(2026, 10, 20), 5), (date(2026, 10, 21), 0)):
+            calls.clear()
+            update.update_fx(session, client, *days, codes, pause=0, today=today)
+            # the days that had no bulletin are tried again, until they are a week old: then they were holidays
+            assert len(calls) == asked, today
+        assert days_without_bulletin(session) == {date(2026, 10, d) for d in (2, 5, 6, 7, 9)}
     book = load_pricebook(session)
     assert book.resolve("USD", date(2026, 10, 9)).value == Decimal("49.1267")
     assert book.resolve("EUR", date(2026, 10, 7)).value == Decimal("55.2967")
@@ -91,6 +96,57 @@ def test_update_fx_falls_back_to_tcmb_when_the_key_is_rejected(session, fixtures
     with make_client(transport=httpx.MockTransport(handler)) as client:
         report = update.update_fx(session, client, date(2026, 9, 28), date(2026, 10, 9), ["USD"], api_key="x", pause=0)
     assert report.warnings and "TCMB" in report.warnings[0]
+    assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1), date(2026, 10, 8)}
+
+
+def test_one_source_that_does_not_answer_does_not_stop_the_others(session, fixtures, monkeypatch):
+    monkeypatch.setattr(update.time, "sleep", lambda seconds: None)
+    gold = (fixtures / "frankfurter_xau_usd.json").read_text()
+    calls: list[str] = []
+    tcmb = tcmb_handler(fixtures, calls)
+    down = {"tcmb": True, "all": False}
+
+    def handler(request):
+        if down["all"]:
+            raise httpx.ConnectError("no network")
+        if "/kurlar/" in request.url.path:
+            if down["tcmb"] and len(calls) >= 1:
+                raise httpx.ReadTimeout("TCMB is slow today")
+            return tcmb(request)
+        if "frankfurter" in request.url.host:
+            return httpx.Response(200, text=gold)
+        return httpx.Response(200, text=tcmb_page_from_bundled_csv())
+
+    def run(client, **kwargs):
+        return update.update_all(session, client, date(2026, 10, 1), date(2026, 10, 9), today=date(2026, 10, 9), **kwargs)
+
+    with make_client(transport=httpx.MockTransport(handler)) as client:
+        report = run(client)
+        assert price_dates(session, "XAU_G", "USD") and index_sources(session) == {"tcmb-table": 261}  # they came after the failure
+        assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1)}  # and this day before it
+        assert any(w.startswith("Currencies (TCMB) did not answer (TCMB is slow today)") for w in report.warnings)
+        assert "Currencies (TCMB): 1 new, 0 updated before it stopped." in report.messages
+        with pytest.raises(httpx.ReadTimeout):
+            run(client, only="fx")  # asked for alone, the failure is the answer
+        down["tcmb"] = False
+        run(client)
+        assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1), date(2026, 10, 8)}
+        down["all"] = True
+        with pytest.raises(httpx.ConnectError):
+            run(client)
+
+
+def test_update_fx_falls_back_to_tcmb_when_evds_is_down(session, fixtures):
+    tcmb = tcmb_handler(fixtures, [])
+
+    def handler(request):
+        if request.url.host == "evds3.tcmb.gov.tr":
+            raise httpx.ConnectTimeout("nobody there")
+        return tcmb(request)
+
+    with make_client(transport=httpx.MockTransport(handler)) as client:
+        report = update.update_fx(session, client, date(2026, 9, 28), date(2026, 10, 9), ["USD"], api_key="x", pause=0)
+    assert report.warnings == ["Could not get the rates from EVDS (nobody there); using the TCMB bulletins."]
     assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1), date(2026, 10, 8)}
 
 

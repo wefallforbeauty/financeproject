@@ -7,6 +7,7 @@ the snapshot shipped with the package.
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -15,12 +16,14 @@ from sqlalchemy.orm import Session
 
 from financeproject.core.prices import PriceBook, Quote
 from financeproject.core.rates import RateSteps
-from financeproject.ledger.models import IndexValue, Price, StockSplit
+from financeproject.ledger.models import IndexValue, Meta, Price, StockSplit
 
 MANUAL = "manual"
 CPI = "CPI"
 POLICY_RATE = "POLICY_RATE"
 BUNDLED_RATES = "policy_rate_tcmb.csv"
+NO_BULLETIN = "tcmb_no_bulletin"
+"""The key of the ledger's notes (``meta``) that lists the weekdays TCMB published no bulletin on."""
 CPI_SOURCE_PRIORITY = {"evds": 3, "tcmb-table": 2, "tcmb-rates": 2, "bundled": 1}
 
 ADDED, UPDATED, SAME, KEPT = "added", "updated", "unchanged", "kept"
@@ -45,6 +48,22 @@ def price_dates(session: Session, commodity: str, quote: str) -> set[date]:
     return set(
         session.scalars(select(Price.date).where(Price.commodity_code == commodity, Price.quote_code == quote))
     )
+
+
+def days_without_bulletin(session: Session) -> set[date]:
+    """The weekdays known to have no TCMB bulletin: holidays, which need not be asked for again."""
+    note = session.get(Meta, NO_BULLETIN)
+    return {date.fromisoformat(d) for d in json.loads(note.value)} if note else set()
+
+
+def remember_days_without_bulletin(session: Session, days: set[date]) -> None:
+    value = json.dumps(sorted(d.isoformat() for d in days_without_bulletin(session) | days))
+    note = session.get(Meta, NO_BULLETIN)
+    if note is None:
+        session.add(Meta(key=NO_BULLETIN, value=value))
+    else:
+        note.value = value
+    session.flush()
 
 
 def price_range(session: Session, commodity: str, quote: str) -> tuple[date | None, date | None]:
