@@ -38,6 +38,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -53,8 +54,13 @@ _WORD = re.compile(r"\b(?=[a-z0-9]*[a-z])[a-z0-9]{2,}\b")
 UNCATEGORIZED = (UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME)
 
 
+@lru_cache(maxsize=8192)
+def _words(text: str) -> tuple[str, ...]:
+    return tuple(_WORD.findall(fold(text)))
+
+
 def words(text: str | None) -> list[str]:
-    return _WORD.findall(fold(text or ""))
+    return list(_words(text or ""))
 
 
 def size_bucket(amount: Decimal) -> str:

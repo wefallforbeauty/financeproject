@@ -67,6 +67,8 @@ class Occurrence:
     on: date
     amount: Decimal
     """Size of the payment (positive)."""
+    ref: int | None = None
+    """What the caller needs to find the payment again (the transaction's number)."""
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 """Reports: the balance sheet, income statement, cash flow, where the money went (Sankey), the change in
-net worth, household ratios, recurring payments and the cash forecast. Each page is the matching command of the
-command line."""
+net worth, household ratios, recurring payments, the cash forecast and unusual payments. Each page is the matching
+command of the command line."""
 
 from __future__ import annotations
 
@@ -11,11 +11,18 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
 from financeproject import config
+from financeproject.core.anomaly import MAX_PAYEE, NEW_LEAST, NEW_MIN_DAYS
+from financeproject.core.anomaly import SENSITIVITY as ANOMALY_SENSITIVITY
 from financeproject.core.dates import add_months, month_end, month_start
 from financeproject.core.kinds import TERMS, TIERS, debt_term
 from financeproject.core.recurring import ACTIVE, LATE, STOPPED
 from financeproject.errors import FinanceError
 from financeproject.ledger.models import Commodity, Person
+from financeproject.reports.anomalies import KIND_LABELS as ANOMALY_KINDS
+from financeproject.reports.anomalies import WHAT as ANOMALY_WHAT
+from financeproject.reports.anomalies import label_of as anomaly_label
+from financeproject.reports.anomalies import scan as scan_anomalies
+from financeproject.reports.anomalies import what as anomaly_what
 from financeproject.reports.balance_sheet import build_balance_sheet
 from financeproject.reports.cashflow import LINES, cash_flow
 from financeproject.reports.change import UNITS as CHANGE_UNITS
@@ -63,6 +70,7 @@ TABS = (
     ("ratios", "Ratios"),
     ("recurring", "Recurring payments"),
     ("forecast", "Forecast"),
+    ("anomalies", "Unusual"),
 )
 CHANGE_LABELS = {"try": "TRY", "real": "Real TRY", "usd": "USD", "gold": "Gold (g)"}
 CHANGE_LINES = (
@@ -92,6 +100,8 @@ STATUS = {OK: ("good", "ok"), BELOW: ("warning", "below"), DANGER: ("critical", 
 SERIES_STATUS = {ACTIVE: "active", LATE: "late", STOPPED: "stopped?"}
 BENCHMARK_FIELDS = {"emergency": {"n": Decimal("2.5")}}
 """Numbers in the benchmarks, written in the chosen number format."""
+ANOMALY_SENSITIVITY_LABELS = {"low": "Fewer", "normal": "Normal", "high": "More"}
+"""How many findings each sensitivity gives, as the form words it."""
 RATIO_INPUTS = (
     ("Income", "income"),
     ("Expenses", "expenses"),
@@ -109,7 +119,8 @@ TEXTS = (
     *(text for texts in RATIO_TEXTS.values() for text in texts if text), *INFLATION_REASONS.values(),
     *(label for _, label in STATUS.values()), *SERIES_STATUS.values(), *(label for label, _ in RATIO_INPUTS),
     *(label for _, label, _parts in LINES), *TIERS.values(), *TERMS.values(), "Income", "Expenses",
-    *FORECAST_NOTES.values(), *FORECAST_LABELS.values(), *PRICE_SOURCES.values(),
+    *FORECAST_NOTES.values(), *FORECAST_LABELS.values(), *PRICE_SOURCES.values(), *ANOMALY_WHAT.values(),
+    *ANOMALY_KINDS.values(), *ANOMALY_SENSITIVITY_LABELS.values(),
 )
 """Texts this module translates through a variable (the translation test reads them)."""
 
@@ -376,6 +387,35 @@ def recurring_page(request: Request, show_all: str = Query("", alias="all")):
         monthly=" + ".join(f"{money(v, 0)} {c}" for c, v in sorted(monthly.items())),
         coming=[(item, *coming_text(item, _, this_month)) for item in coming], today=today,
         hidden=sum(1 for x in series if x.status(today) == STOPPED) if not show_all else 0,
+    )
+
+
+# --------------------------------------------------------------------------- unusual payments
+
+
+@router.get("/reports/anomalies")
+def anomalies_page(
+    request: Request, days: int | None = None, sensitivity: str = "normal", on: str = Query("", alias="date")
+):
+    _ = translator(config.language())
+    form = {"days": bounded(days, 60, 7, 730), "sensitivity": sensitivity, "date": on}
+    more_active = int(optional(on) is not None) + int(sensitivity != "normal")
+    common = {"form": form, "more_active": more_active, "levels": ANOMALY_SENSITIVITY_LABELS}
+    try:
+        today = day_value(on) if optional(on) else date.today()
+        with ledger_session(request) as s:
+            report = scan_anomalies(s, today, form["days"], sensitivity)
+    except FinanceError as exc:
+        return _page(request, "reports_anomalies.html", "anomalies", report=None, error=str(exc), **common)
+    level = ANOMALY_SENSITIVITY[sensitivity]
+    rows = []
+    for f in report.findings:
+        code, parts = anomaly_what(f, money, percent)
+        rows.append({"f": f, "label": _(anomaly_label(f)), "text": _(ANOMALY_WHAT[code], **parts)})
+    lighter = any(f.severity != "warning" for f in report.findings)
+    return _page(
+        request, "reports_anomalies.html", "anomalies", report=report, error=None, rows=rows, lighter=lighter,
+        level=level, most=MAX_PAYEE, least=NEW_LEAST, new_days=NEW_MIN_DAYS, **common,
     )
 
 

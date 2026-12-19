@@ -22,6 +22,7 @@
       {% if a.code == "no_accounts" %}{{ _("Start by adding your accounts: bank accounts, cards, cash, savings.") }}
       {% elif a.code == "no_transactions" %}{{ _("No transactions yet. Import a bank statement, or add one by hand.") }}
       {% elif a.code == "uncategorized" %}{{ _.n("{n} transaction needs a category.", "{n} transactions need a category.", a.params.count) }}
+      {% elif a.code == "unusual" %}{{ _.n("{n} payment of the last 30 days stands out.", "{n} payments of the last 30 days stand out.", a.params.count) }}
       {% elif a.code == "bank_difference" %}{{ _("{account}: on {on} the ledger differs from the bank by {difference} (last imported: {file}).", account=a.params.account, on=a.params.on, difference=money(a.params.difference), file=a.params.file) }}
       {% elif a.code == "missing_price" %}{{ _("No price for {accounts}; left out of net worth.", accounts=", ".join(a.params.accounts)) }}
       {% elif a.code == "stale_price" %}{{ _("Prices older than a week: {accounts}.", accounts=", ".join(a.params.accounts)) }}
@@ -30,6 +31,7 @@
     {% if a.code == "no_accounts" %}<a href="/accounts">{{ _("Add accounts") }}</a>
     {% elif a.code == "no_transactions" %}<a href="/import">{{ _("Import a file") }}</a>
     {% elif a.code == "uncategorized" %}<a href="/categorize">{{ _("Review") }}</a>
+    {% elif a.code == "unusual" %}<a href="/reports/anomalies">{{ _("Look") }}</a>
     {% elif a.code == "bank_difference" %}<a href="/imports">{{ _("Imports") }}</a>
     {% else %}<a href="/settings#prices">{{ _("Update prices") }}</a>{% endif %}
   </div>

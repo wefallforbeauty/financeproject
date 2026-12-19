@@ -3164,6 +3164,56 @@ def forecast_backtest(
     )
 
 
+# --------------------------------------------------------------------------- 07: unusual payments
+
+
+@app.command("anomalies")
+@guarded
+def anomalies_cmd(
+    ctx: typer.Context,
+    days: Annotated[int, typer.Option(help="How many days back to look")] = 60,
+    on: Annotated[Optional[str], typer.Option("--date", help="Look back from the end of this day (default: today)")] = None,
+    sensitivity: Annotated[
+        str, typer.Option(help="low, normal or high: how many false alarms are put up with to find more")
+    ] = "normal",
+) -> None:
+    """Payments that stand out: far from what they usually are, charged twice, or large and to somebody new.
+
+    A payment of a recurring series is compared with the series' earlier amounts, any other payment with the last ones
+    at its payee; amounts of different days are put in the same prices first. Only what is worth a look is listed (a
+    share of a month's spending). A payment listed may well be fine: this is where to look first."""
+    from financeproject.core.anomaly import SENSITIVITY
+    from financeproject.reports.anomalies import WARNING, WHAT, label_of, scan, what
+
+    level = SENSITIVITY[_check_choice(sensitivity, tuple(SENSITIVITY), "--sensitivity")]
+    with ledger(ctx) as s:
+        report = scan(s, day(on), days, sensitivity)
+    title = f"Unusual payments, {report.today - timedelta(days=days - 1)} – {report.today}"
+    if report.findings:
+        t = table("Date", "#>", "Payee", "Amount>", "Why", title=title)
+        for f in report.findings:
+            code, parts = what(f, money, _pct)
+            color = "yellow" if f.severity == WARNING else "cyan"
+            t.add_row(
+                str(f.on), str(f.transaction_id), escape(f.label), f"{money(f.amount * f.direction)} {f.commodity}",
+                f"[{color}]{label_of(f)}[/]\n{escape(WHAT[code].format(**parts))}",
+            )
+        console.print(t)
+    else:
+        console.print(f"[bold]{title}[/]\nNothing stands out.")
+    console.print(
+        f"[dim]{report.checked} payments looked at, {report.compared} of them compared with earlier ones; differences under "
+        f"{money(report.matter, 0)} TRY are left out.[/]"
+    )
+    if "short" in report.notes:
+        console.print("[yellow]The ledger goes back less than three months: little can be judged yet.[/]")
+    elif report.findings:
+        console.print(
+            f"[dim]At this sensitivity about {level.budget:g} false alarms a year are accepted for recurring payments, and as many "
+            "for the others; amounts that vary wildly give more.[/]"
+        )
+
+
 def main() -> None:
     app()
 

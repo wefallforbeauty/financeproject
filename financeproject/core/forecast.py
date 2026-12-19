@@ -33,6 +33,7 @@ import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from statistics import median
 
 import numpy as np
 
@@ -147,6 +148,24 @@ def amount_ratios(amounts: Sequence[float], robust: bool = False, base: int = 3)
     return tuple(out)
 
 
+def level_base(amounts: Sequence[float]) -> int:
+    """How many of the last amounts make the usual one: 1 (the last) or 3 (their median).
+
+    A bill that moves in steps is better told by the last amount, which has caught up with the step when the
+    median of three has not: the last is taken when, over the amounts so far, it would have been nearer to the next
+    by a fifth than the median of three (:data:`LEVEL_GAIN`; it takes three comparisons to tell, until then 3)."""
+
+    def miss(base: int) -> float:
+        errors = []
+        for i in range(1, len(amounts)):
+            usual = median(amounts[max(0, i - base) : i])
+            if usual > 0 and amounts[i] > 0:
+                errors.append(abs(math.log(amounts[i] / usual)))
+        return math.fsum(errors) / len(errors) if len(errors) >= 3 else math.inf
+
+    return 1 if miss(1) < LEVEL_GAIN * miss(3) else 3
+
+
 def next_amount(amounts: Sequence[float]) -> tuple[float, tuple[float, ...]]:
     """The amount to expect next of a bill that varies, and the ratios to draw it from.
 
@@ -158,16 +177,7 @@ def next_amount(amounts: Sequence[float]) -> tuple[float, tuple[float, ...]]:
     amounts = [float(a) for a in amounts]
     if not amounts:
         return 0.0, (1.0,)
-
-    def miss(base: int) -> float:
-        errors = []
-        for i in range(1, len(amounts)):
-            usual = float(np.median(amounts[max(0, i - base) : i]))
-            if usual > 0 and amounts[i] > 0:
-                errors.append(abs(math.log(amounts[i] / usual)))
-        return float(np.mean(errors)) if len(errors) >= 3 else math.inf
-
-    base = 1 if miss(1) < LEVEL_GAIN * miss(3) else 3
+    base = level_base(amounts)
     return float(np.median(amounts[-base:])), amount_ratios(amounts, robust=True, base=base) or (1.0,)
 
 

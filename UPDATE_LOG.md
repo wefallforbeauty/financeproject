@@ -1,5 +1,99 @@
 # Update log
 
+## 07 (2026-12-19)
+
+Pull request #13. Version 07 points at the payments worth a second look: the
+ones far from what they usually are, the ones charged twice, the large ones to
+somebody new. Nothing is changed or blocked; the page is one more tab under
+Reports, and the overview says when something stands out.
+
+### The list (`finance anomalies`, Reports → Unusual)
+
+- **Each payment is compared only with the ones before it.** Looking back
+  later gives the same answer as looking on the day, except that a series is
+  recognized from all its payments and a month's CPI comes out after it.
+- **Recurring payments** (the series of 01: rent, salary, bills,
+  subscriptions) are compared with their own history. A fixed amount that
+  changed by 5 % or more is listed as news. A varying one is listed when it is
+  far from its level, by how much it has varied before: the usual amount is
+  the forecast's (the last one, or the median of the last three), and a bill
+  with a season is compared with the same month a year before.
+- **Other payments** are compared with the last ones at the same payee (6 to
+  16 of them), in the same prices, and only a larger one counts, from twice
+  the usual on.
+- **Charged twice:** the same amount from the same account to the same payee
+  within three days, unless that payee has done so twice before (a travel card
+  topped up, a canteen).
+- **Somebody new:** a first payment of at least a tenth of a month's spending
+  and three times the household's usual one-off payment. Somebody paid only a
+  few times counts as hardly known: the payment must also be three times the
+  largest one before it.
+- **Told once:** a subscription that went up is listed in the month it did and
+  not in every month after; a bill back at its old level is no news.
+- **Too small to matter** is left out: under a thousandth of a month's
+  spending, however far in proportion.
+- **How many false alarms** is the setting, not how rare a payment must be:
+  about 3 a year for the recurring payments and 3 for the others (`--sensitivity
+  low`: 1 and 1; `high`: 10 and 10), shared among the payments judged in the
+  year before.
+- Warnings (costs more, brings in less, charged twice, somebody new) come
+  before news (costs less, brings in more, a fixed amount that changed).
+
+### In the interface
+
+- **Reports → Unusual:** how many days to look back; under "More options" the
+  day to look back from and fewer or more findings; a table with the date, the
+  payee (a link to the payment), the reason in words with its numbers, and the
+  amount; under "More details" how it is made.
+- **Overview:** "2 payments of the last 30 days stand out", with a link, when
+  there are warnings.
+- Turkish translations for every new text (47).
+
+### How well it works (`tests/anomaly_bench.py`)
+
+- Forty made-up households of three years with planted anomalies, 110
+  purchases a month. At the normal setting a bill that tripled was found in
+  98 % of the cases, one that fell to a third in 100 %, a purchase charged
+  twice in 93 %, a purchase ten times too large in 86 %, five times in 45 %,
+  three times in 15 %.
+- On the same households with nothing unusual in them it gave 6.0 false alarms
+  a year, as many as it was allowed; with amounts that vary more wildly than
+  assumed, 17.
+- It has not been tried on a real ledger of years.
+
+### The mathematics (`core/anomaly.py`, `reports/anomalies.py`)
+
+- The prediction interval of one new observation from a log-normal sample,
+  turned round into a chance (Student's t, computed without scipy); the spread
+  after leaving out what lies beyond 3.5 robust standard deviations; a budget
+  of false alarms for the year divided by the payments judged (Tukey 1953,
+  Dunn 1961). METHOD §34 with eight new references, the tables of the
+  simulations and what the method cannot see.
+
+### Also
+
+- **The formulas of METHOD on GitHub:** its Markdown swallows some TeX
+  spacing, braces and per cent signs, and 39 formulas were shown with commas or
+  without their end; some that ran over two lines were not shown as formulas,
+  and one used `\operatorname`, which GitHub refuses with an error. They are
+  rewritten, and `tests/test_docs.py` keeps them so.
+- The payee's words are remembered within a run, and the forecast picks a
+  bill's usual amount without numpy: the overview of a three-year ledger takes
+  0.72 seconds (0.44 in 06, before it looked for unusual payments).
+- The usual amount of a varying bill is a function of its own
+  (`core.forecast.level_base`), shared by the forecast and the list.
+
+### Tests
+
+- 476 tests (423 before). New: Student's t against printed tables, closed
+  forms, the normal limit and 200,000 draws; the budget; each kind of finding
+  on a small household, with what must not be listed beside it; prices that
+  rose; dollars, which the CPI does not touch; a ledger looked at month by
+  month against one look at the end, and a past day with and without what came
+  after it; the planted anomalies and the false alarms of six households; the
+  command, the page and the overview in English and Turkish; the formulas of
+  the documents.
+
 ## 06 (2026-12-19)
 
 Pull request #12. Version 06 looks ahead: how much cash the household will

@@ -9,13 +9,14 @@ from fastapi import APIRouter, Request
 
 from financeproject import config
 from financeproject.core.dates import add_months, month_start
+from financeproject.ingest.learn import simple_transactions
 from financeproject.ledger.queries import find_transactions, transaction_date_range
 from financeproject.reports.alerts import alerts
 from financeproject.reports.balance_sheet import build_balance_sheet
 from financeproject.reports.context import load_market_data
 from financeproject.reports.income import income_statement
 from financeproject.reports.networth import networth_series
-from financeproject.reports.recurring import upcoming
+from financeproject.reports.recurring import recurring, upcoming
 from financeproject.web.app import ledger_session, money, render
 from financeproject.web.i18n import translator
 
@@ -46,9 +47,10 @@ def _number(value) -> float | None:
     return None if math.isnan(number) else round(number, 4)
 
 
-def overview(s, today: date) -> dict:
+def overview(s, today: date, simple: list | None = None) -> dict:
     """What the overview and the wall monitor show: net worth now and month by month (with the month before's
-    end), this and last month's income and spending, and the payments of the next 30 days."""
+    end), this and last month's income and spending, and the payments of the next 30 days. ``simple`` is the
+    ledger's simple transactions, when the caller has read them already."""
     this_month = month_start(today)
     last_month = add_months(this_month, -1)
     market = load_market_data(s)
@@ -77,7 +79,8 @@ def overview(s, today: date) -> dict:
         previous = series["units"]["nominal_try"][-2]
     return {
         "market": market, "sheet": sheet, "series": series, "flows": flows, "previous": previous,
-        "coming": upcoming(s, today, 30) if first is not None else [], "this_month": this_month, "last_month": last_month,
+        "coming": upcoming(s, today, 30, recurring(s, simple=simple)) if first is not None else [],
+        "this_month": this_month, "last_month": last_month,
     }
 
 
@@ -85,9 +88,10 @@ def overview(s, today: date) -> dict:
 def dashboard(request: Request):
     today = date.today()
     with ledger_session(request) as s:
-        data = overview(s, today)
+        simple = simple_transactions(s)
+        data = overview(s, today, simple)
         recent = find_transactions(s, limit=8)[0]
-        notes = alerts(s, data["sheet"].net_worth, today)
+        notes = alerts(s, data["sheet"].net_worth, today, simple)
     market, sheet, series, flows = data["market"], data["sheet"], data["series"], data["flows"]
     previous, this_month, last_month = data["previous"], data["this_month"], data["last_month"]
     _ = translator(config.language())

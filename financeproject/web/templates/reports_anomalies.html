@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box with context %}
+{% block title %}{{ _("Unusual payments") }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("Payments that stand out: far from what they usually are, charged twice, or large and to somebody not paid before.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+<form class="filters compact stack" method="get" action="/reports/anomalies">
+  <div class="filters compact">
+    <label class="field"><span>{{ _("Days back") }}</span><input type="number" min="7" max="730" name="days" value="{{ form.days }}"></label>
+    <button class="btn" type="submit">{{ _("Show") }}</button>
+  </div>
+  <details class="more" {% if more_active %}open{% endif %}>
+    <summary>{{ _("More options") }}{% if more_active %} ({{ more_active }}){% endif %}</summary>
+    <div class="filters compact">
+      <label class="field" title="{{ _('Look back from the end of this day. Empty: today.') }}"><span>{{ _("Up to the end of") }}</span><input type="date" name="date" value="{{ form.date }}"></label>
+      <label class="field" title="{{ _('Finding more also brings more that turn out to be fine.') }}"><span>{{ _("Findings") }}</span>
+        <select name="sensitivity">{% for key, label in levels.items() %}<option value="{{ key }}" {% if key == form.sensitivity %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select></label>
+    </div>
+  </details>
+</form>
+{{ error_box(error) }}
+{% if report %}
+{% if "short" in report.notes %}
+<section class="alerts" aria-label="{{ _('Notes') }}">
+  <div class="alert info"><span class="icon" aria-hidden="true">i</span><div class="text">{{ _("The ledger goes back less than three months: little can be judged yet.") }}</div></div>
+</section>
+{% endif %}
+
+<article class="card flush mb">
+  <div class="card-head"><h2>{{ _("Unusual payments") }}</h2>
+    <span class="sub">{{ report.today.isoformat() }} · {{ _.n("last {n} day", "last {n} days", report.days) }}</span></div>
+  {% if rows %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th class="wide-only">{{ _("Date") }}</th><th>{{ _("Payee") }}</th><th>{{ _("Why") }}</th><th class="num wide-only">{{ _("Amount") }}</th></tr></thead>
+    <tbody>
+    {% for row in rows %}{% set f = row.f %}
+      {% set amount = ("+" if f.direction > 0 else "−") ~ money(f.amount) ~ ("" if f.commodity == "TRY" else " " ~ f.commodity) %}
+      <tr>
+        <td class="nowrap wide-only">{{ f.on.isoformat() }}</td>
+        <td><a class="desc" href="/transactions/{{ f.transaction_id }}">{{ f.label }}</a><span class="sub wide-only">{{ f.category|short }}</span><span class="sub narrow-only">{{ f.on.isoformat() }}</span><span class="sub narrow-only">{{ amount }}</span></td>
+        <td><span class="badge {{ 'warning' if f.severity == 'warning' else '' }}">{{ row.label }}</span><span class="sub block">{{ row.text }}</span></td>
+        <td class="num wide-only {{ 'in' if f.direction > 0 else '' }}">{{ amount }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="pager">{{ _.n("{n} payment stands out.", "{n} payments stand out.", report.payments) }}{% if lighter %} {{ _("The ones without colour are news rather than a warning: a fixed amount that changed, a lower bill, a higher income.") }}{% endif %}</p>
+  {% else %}
+  <div class="empty"><p>{{ _("Nothing stands out in these days.") }}</p></div>
+  {% endif %}
+</article>
+<p class="small muted mt">{{ _.n("{n} payment was looked at; {compared} of them could be compared with earlier ones.", "{n} payments were looked at; {compared} of them could be compared with earlier ones.", report.checked, compared=report.compared) }}</p>
+
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card mb">
+    <h2>{{ _("How this is made") }}</h2>
+    <p class="small muted">{{ _("Every payment is compared only with the ones before it. Purchases of different days are put in the same prices first (with the CPI), so that a year of rising prices does not make the last purchase at a shop look large.") }}</p>
+    <p class="small muted">{{ _("A recurring payment (rent, a bill, a subscription, a salary) is compared with its own earlier amounts: a fixed amount that changed, a varying one far from its level, or, for a monthly bill with a season, far from the same month a year before. Any other payment is compared with the last {n} at the same payee, and only a larger one counts.", n=most) }}</p>
+    <p class="small muted">{{ _("Charged twice means the same amount to the same payee from the same account within three days, unless the payee has done so before (a card top-up, a canteen). A payment to somebody new is listed when it is at least {share} of a month's spending and {times} times the usual one-off payment; one to somebody paid only a few times before, when it is also {times} times the largest payment made there.", share=percent(level.new, 0), times='%g'|format(least)) }}</p>
+    <p class="small muted">{{ _("A difference must also be worth a look: under {share} of a month's spending (now {amount} TRY) it is left out, however far it is in proportion.", share=percent(level.share, 2), amount=money(report.matter, 0)) }}</p>
+    {% if report.chance %}<p class="small muted">{{ _("How far is far depends on how many payments are compared: about {budget} false alarms a year are accepted for the recurring payments and as many for the others, which now leaves each recurring payment a chance of {series} and each of the others {payee}. Amounts that vary more wildly than assumed give more false alarms.", budget=level.budget|round|int, series=percent(report.chance.get("series", 0), 2), payee=percent(report.chance.get("payee", 0), 2)) }}</p>{% endif %}
+    <p class="small muted">{{ _("A payment listed here may well be fine, and one that is not listed may not be: this is where to look first. In the first {days} days of a ledger nobody counts as new.", days=new_days) }}</p>
+  </article>
+</details>
+{% endif %}
+{% endblock %}
