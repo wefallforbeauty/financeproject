@@ -367,10 +367,11 @@ class Prices:
         else:
             self.rates, self.annual, self.basis = (0.0,), 0.0, ("none", {})
         self.monthly = float(np.exp(np.mean(np.log1p(self.rates))) - 1.0)
-        self.lead = 0.0
+        self.middle = float(origin.toordinal())
         if self.deflator is not None:
             last = self.deflator.last_month  # its index is the price level of its middle
-            self.lead = max(origin.toordinal() - (last.toordinal() + (days_in_month(last) - 1) / 2), 0.0)
+            self.middle = min(last.toordinal() + (days_in_month(last) - 1) / 2, self.middle)
+        self.lead = origin.toordinal() - self.middle
 
     @property
     def source(self) -> str:
@@ -378,8 +379,12 @@ class Prices:
         return PRICE_SOURCES[code].format(**args)
 
     def real(self, amount: float, on: date) -> float:
-        """An amount of day ``on`` in the prices of the last month the CPI is known for."""
-        return amount if self.deflator is None else amount * self.deflator.factor(on)
+        """An amount of day ``on`` in the prices of the last month the CPI is known for. Since then they are taken to
+        have risen as they are expected to go on: what was paid yesterday is not last month's money."""
+        if self.deflator is None:
+            return amount
+        since = on.toordinal() - self.middle
+        return amount / float(fc.growth(since, self.monthly)) if since > 0 else amount * self.deflator.factor(on)
 
     def level(self, on: date) -> float:
         """The price level of day ``on`` relative to that of the last month the CPI is known for."""

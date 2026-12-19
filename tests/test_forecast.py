@@ -381,6 +381,26 @@ def test_the_price_index_of_a_month_is_not_known_before_it_is_published(ledger):
     assert prices.level(date(2026, 2, 14)) == pytest.approx(1.0, abs=0.01) and prices.level(date(2025, 2, 14)) < 0.8
 
 
+def test_what_was_paid_after_the_last_index_is_not_put_up_for_prices_twice(ledger):
+    """The index of August is the last one known on 4 October. A bill paid on 1 October has the prices of 1 October in it
+    already: a month later it has risen by a month, not by the two and a half since the middle of August."""
+    s = ledger
+    index = load_index(s)
+    origin = date(2026, 10, 4)
+    prices = rf.Prices(index, origin)
+    assert prices.basis[1]["last"] == "2026-08"
+    paid = {}
+    for m in range(1, 11):  # a bill that follows prices to the kuruş, as far as they are known, and as expected after
+        on = date(2026, m, 1)
+        paid[on] = 1000 * prices.level(on)
+        record_expense(s, D(f"{paid[on]:.2f}"), "Expenses:Water", "Checking", on, "Water", payee="WATERWORKS")
+    built = rf.build_plan(s, rf.read_history(s), origin, 30)
+    [bill] = known_named(built, "WATERWORKS")
+    assert bill.on == date(2026, 11, 1) and not bill.exact
+    month = float(fc.growth((bill.on - date(2026, 10, 1)).days, prices.monthly))
+    assert -bill.amount == pytest.approx(paid[date(2026, 10, 1)] * month, rel=1e-4) and 1.01 < month < 1.04
+
+
 # --------------------------------------------------------------------------- nothing after the origin is looked at
 
 
