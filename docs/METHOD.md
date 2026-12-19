@@ -728,7 +728,7 @@ calendar days in between fold into the next market day. All in TRY.
 
   $$LR_{ind} = -2\ln\frac{(1-\pi)^{n_{00}+n_{10}}\pi^{n_{01}+n_{11}}}{(1-\pi_{01})^{n_{00}}\pi_{01}^{n_{01}}(1-\pi_{11})^{n_{10}}\pi_{11}^{n_{11}}} \sim \chi^2_1,\qquad LR_{cc} = LR_{POF} + LR_{ind} \sim \chi^2_2$$
 
-  The p-values are $\operatorname{erfc}(\sqrt{LR/2})$ for one degree of
+  The p-values are $\mathrm{erfc}(\sqrt{LR/2})$ for one degree of
   freedom and $e^{-LR/2}$ for two. A p-value under 5 % says the VaR had too
   many (or too few) exceptions, or that they came in clusters.
 - **Holdings:** each holding's volatility, largest fall and correlation with the

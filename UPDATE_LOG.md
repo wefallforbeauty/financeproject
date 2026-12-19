@@ -74,8 +74,9 @@ Reports, and the overview says when something stands out.
 
 - **The formulas of METHOD on GitHub:** its Markdown swallows some TeX
   spacing, braces and per cent signs, and 39 formulas were shown with commas or
-  without their end; some that ran over two lines were not shown as formulas.
-  They are rewritten, and `tests/test_docs.py` keeps them so.
+  without their end; some that ran over two lines were not shown as formulas,
+  and one used `\operatorname`, which GitHub refuses with an error. They are
+  rewritten, and `tests/test_docs.py` keeps them so.
 - The payee's words are remembered within a run, and the forecast picks a
   bill's usual amount without numpy: the overview of a three-year ledger takes
   0.72 seconds (0.44 in 06, before it looked for unusual payments).

@@ -1173,8 +1173,9 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
   below its usual". A return to what was usual before is no longer news.
 - **The formulas of METHOD were wrong on GitHub.** Its Markdown swallows some
   TeX spacing and braces, so 39 formulas showed commas where there were none,
-  lost a per cent sign or a brace, and others that ran over two lines were not
-  shown as formulas at all. They are rewritten, and a test keeps them so.
+  lost a per cent sign or a brace; others that ran over two lines were not
+  shown as formulas at all, and one used a command that GitHub refuses. They
+  are rewritten, and a test keeps them so.
 - **The overview is slower than it was.** On a ledger of three years and 4,300
   payments the first version took 0.92 seconds for the page instead of 0.44;
   it takes 0.72 now.
