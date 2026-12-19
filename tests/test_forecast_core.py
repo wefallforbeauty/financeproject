@@ -96,6 +96,34 @@ def test_the_ratios_of_amounts_to_the_usual_one():
     assert fc.amount_ratios([100, 0]) == ()  # a zero is no amount
     # the base is the median of the three before
     assert fc.amount_ratios([10, 20, 30, 45, 40])[2:] == pytest.approx((45 / 20, 40 / 30))
+    # robust: a climb is not drawn again, and a step is not noise
+    usual = (1.1 * 99 / 105) ** 0.5  # the middle of two ratios, on the logarithms
+    assert fc.amount_ratios([100, 110, 99], robust=True) == pytest.approx((1.1 / usual, 99 / 105 / usual))
+    assert fc.amount_ratios([100], robust=True) == () and fc.amount_ratios([100, 120], robust=True) == (1.0,)
+    heating = [440, 575, 3772, 3734, 3959, 3772]  # a bill that steps up when the heating starts
+    raw = fc.amount_ratios(heating)
+    assert raw == pytest.approx((575 / 440, 3772 / 507.5, 3734 / 575, 3959 / 3734, 1.0))  # two of 6.5 and 7.4
+    kept = fc.amount_ratios(heating, robust=True)
+    assert len(kept) == 3 and float(np.median(kept)) == pytest.approx(1.0) and 0.9 < min(kept) < 1.0 < max(kept) < 1.3
+    # calm ratios are all kept, however much they differ, if none is far from the rest
+    calm = fc.amount_ratios([100, 90, 120, 105, 80, 110, 95, 130], robust=True)
+    assert len(calm) == 7 and float(np.median(calm)) == pytest.approx(1.0)
+    assert fc.amount_ratios([100, 100, 100, 100, 160], robust=True) == pytest.approx((1.0, 1.0, 1.0, 1.6))  # not far enough
+
+
+def test_the_next_amount_of_a_bill_that_varies():
+    assert fc.next_amount([]) == (0.0, (1.0,))
+    assert fc.next_amount([100.0]) == (100.0, (1.0,))  # nothing to tell the ratios from
+    # noise around a level: the median of three is steadier than the last one
+    typical, ratios = fc.next_amount([100, 120, 90, 110, 95, 105, 100])
+    assert typical == 100 and len(ratios) == 6
+    # a step: the last amount has caught up with it, and the step is not drawn again
+    typical, ratios = fc.next_amount([100, 100, 100, 100, 100, 400, 400, 400, 400])
+    assert typical == 400 and ratios == (1.0,) * 7
+    # the same step seen too early to tell (three amounts or fewer) is read as the median of three
+    assert fc.next_amount([100, 100, 400])[0] == 100
+    # a ratio is always something to draw, even if every amount is the same
+    assert fc.next_amount([50, 50, 50, 50]) == (50.0, (1.0, 1.0, 1.0))
 
 
 def monthly_amounts(pattern, years, noise, seed, first_year=2024):

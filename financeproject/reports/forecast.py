@@ -577,8 +577,10 @@ def build_plan(
         real = [prices.real(float(o.amount), o.on) for o in s.occurrences]
         dates = [o.on for o in s.occurrences]
         fixed = s.fixed
-        typical = float(s.typical) if fixed else float(np.median(real[-3:]))
-        ratios = (1.0,) if fixed else (fc.amount_ratios(real[-13:]) or (1.0,))
+        if fixed:
+            typical, ratios = float(s.typical), (1.0,)
+        else:
+            typical, ratios = fc.next_amount(real[-13:])
         by_month = {(d.year, d.month): r for d, r in zip(dates, real)}
         season = fc.seasonal_ratios(by_month) if s.period.months == 1 and not fixed else None
         if s.period.months == 1:

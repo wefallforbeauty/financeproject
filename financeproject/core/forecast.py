@@ -52,6 +52,10 @@ SEASON_MONTHS = 12
 """How many past months a bill's seasonality is judged on."""
 SEASON_MIN = 6
 """The fewest past months that have the same month a year before them."""
+RATIO_SCALE = 0.2
+"""The least robust standard deviation, of the logarithms of a bill's ratios, from which a ratio counts as far."""
+LEVEL_GAIN = 0.8
+"""How much smaller than the median of three's the error of "the last amount" must be for it to be the usual one."""
 SEASON_GAIN = 0.7
 """How much smaller than the other's the error of "the same as a year before" must be to be believed."""
 
@@ -119,14 +123,52 @@ def block_indices(n: int, length: int, block: int, draws: int, rng: np.random.Ge
     return index.reshape(draws, blocks * block)[:, :length]
 
 
-def amount_ratios(amounts: Sequence[float]) -> tuple[float, ...]:
-    """How each amount compared with the median of the up to three before it (the first has none)."""
+def amount_ratios(amounts: Sequence[float], robust: bool = False, base: int = 3) -> tuple[float, ...]:
+    """How each amount compared with the median of the up to ``base`` before it (the first has none).
+
+    With ``robust`` the ratios are made fit to be drawn from again. A bill that steps up when the heating starts
+    has two ratios of five or more (the median of three takes two months to catch up) and the rest near one:
+    drawing from those would send one future bill in three up by the whole step once more. The ratios that lie
+    further than three robust standard deviations from their median (:data:`RATIO_SCALE`, at least) are a level
+    shift or a one-off, not noise, and are left out; what is left is divided by its median, so that a climb
+    through the autumn is not drawn as a ratio either, and what is drawn is how far the amounts lie from their
+    usual."""
     out = []
     for i in range(1, len(amounts)):
-        base = float(np.median(amounts[max(0, i - 3) : i]))
-        if base > 0 and amounts[i] > 0:
-            out.append(float(amounts[i]) / base)
+        usual = float(np.median(amounts[max(0, i - base) : i]))
+        if usual > 0 and amounts[i] > 0:
+            out.append(float(amounts[i]) / usual)
+    if robust and out:
+        logs = np.log(out)
+        middle = float(np.median(logs))
+        scale = max(1.4826 * float(np.median(np.abs(logs - middle))), RATIO_SCALE)
+        kept = logs[np.abs(logs - middle) <= 3 * scale]
+        out = [float(r) for r in np.exp(kept - np.median(kept))]
     return tuple(out)
+
+
+def next_amount(amounts: Sequence[float]) -> tuple[float, tuple[float, ...]]:
+    """The amount to expect next of a bill that varies, and the ratios to draw it from.
+
+    The usual amount is the median of the last three: steady against the noise of one month. A bill that moves in
+    steps (the heating starts, a raise) is better told by the last one, which has caught up with the step when
+    the median of three has not: the last one is taken when, over the amounts so far, it would have been nearer
+    to the next by a fifth than the median of three (:data:`LEVEL_GAIN`; it takes three amounts to tell). The
+    ratios are those of the amount to that usual, :func:`amount_ratios` made robust."""
+    amounts = [float(a) for a in amounts]
+    if not amounts:
+        return 0.0, (1.0,)
+
+    def miss(base: int) -> float:
+        errors = []
+        for i in range(1, len(amounts)):
+            usual = float(np.median(amounts[max(0, i - base) : i]))
+            if usual > 0 and amounts[i] > 0:
+                errors.append(abs(math.log(amounts[i] / usual)))
+        return float(np.mean(errors)) if len(errors) >= 3 else math.inf
+
+    base = 1 if miss(1) < LEVEL_GAIN * miss(3) else 3
+    return float(np.median(amounts[-base:])), amount_ratios(amounts, robust=True, base=base) or (1.0,)
 
 
 def seasonal_ratios(by_month: Mapping[tuple[int, int], float]) -> tuple[float, ...] | None:
