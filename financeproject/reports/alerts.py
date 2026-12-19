@@ -4,6 +4,8 @@ Each alert has a code, a severity and its numbers; the interface words it.
 
 - ``no_accounts``, ``no_transactions``: the ledger is new.
 - ``uncategorized``: transactions waiting for a category.
+- ``unusual``: payments of the last 30 days that cost more than expected, were charged twice or went to a payee
+  not seen before (``reports.anomalies``; the lighter findings are left to the page of unusual payments).
 - ``missing_price``: holdings without any price, left out of net worth.
 - ``stale_price``: holdings valued with a price older than a week.
 - ``bank_difference``: the ledger's balance at the end of the last imported
@@ -24,6 +26,8 @@ from financeproject.core.kinds import BALANCE_SHEET_TYPES
 from financeproject.core.valuation import NetWorth
 from financeproject.ledger.models import Account, ImportBatch, Transaction
 from financeproject.ledger.queries import account_balance, uncategorized_count
+from financeproject.reports.anomalies import WARNING as UNUSUAL
+from financeproject.reports.anomalies import scan as scan_unusual
 
 INFO, WARNING, CRITICAL = "info", "warning", "critical"
 
@@ -54,7 +58,12 @@ def bank_differences(session: Session) -> list[tuple[ImportBatch, Decimal]]:
     return out
 
 
-def alerts(session: Session, net_worth: NetWorth, today: date) -> list[Alert]:
+UNUSUAL_DAYS = 30
+"""How far back the start page looks for unusual payments."""
+
+
+def alerts(session: Session, net_worth: NetWorth, today: date, simple: list | None = None) -> list[Alert]:
+    """The alerts of the ledger; ``simple`` is ``ingest.learn.simple_transactions(session)`` when the caller has it."""
     out: list[Alert] = []
     accounts = session.scalar(select(func.count()).select_from(Account).where(Account.type.in_(BALANCE_SHEET_TYPES)))
     if not accounts:
@@ -71,6 +80,9 @@ def alerts(session: Session, net_worth: NetWorth, today: date) -> list[Alert]:
         )
     if count := uncategorized_count(session):
         out.append(Alert("uncategorized", WARNING, {"count": count}))
+    unusual = {f.transaction_id for f in scan_unusual(session, today, UNUSUAL_DAYS, simple=simple).findings if f.severity == UNUSUAL}
+    if unusual:
+        out.append(Alert("unusual", WARNING, {"count": len(unusual)}))
     if net_worth.missing:
         out.append(Alert("missing_price", WARNING, {"accounts": list(net_worth.missing)}))
     if net_worth.stale:

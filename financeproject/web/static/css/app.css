@@ -222,7 +222,7 @@ table.data { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .data .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .narrow-only, .data .desc + .sub.narrow-only { display: none; }
 @media (max-width: 720px) {
-  .data .wide-only { display: none; }
+  .data .wide-only, .data .desc + .sub.wide-only { display: none; }
   .data .narrow-only, .data .desc + .sub.narrow-only { display: block; }
   .data th, .data td { padding: 0.5rem 0.5rem; }
 }

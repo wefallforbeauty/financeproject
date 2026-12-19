@@ -908,7 +908,8 @@ REPORT_PAGES = [
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
     "/reports/ratios", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
     "/reports/forecast?days=30&buffer=100000", "/reports/forecast?days=366&inflation=45&date=" + (TODAY - timedelta(days=40)).isoformat(),
-    "/reports/forecast/backtest", "/reports/forecast/backtest?days=30&step=30", "/debts", "/debts/loans/new", "/debts/installments",
+    "/reports/forecast/backtest", "/reports/forecast/backtest?days=30&step=30", "/reports/anomalies",
+    "/reports/anomalies?days=365&sensitivity=high", "/debts", "/debts/loans/new", "/debts/installments",
     "/debts/payoff", "/debts/calculators", "/investments", "/investments/risk?window=60", "/investments/concentration",
     "/investments/frontier", "/investments/frontier?frequency=daily&covariance=sample&risk_free=40",
     "/investments/backtest", "/investments/backtest?window=20&step=2", "/rules",
@@ -1206,6 +1207,51 @@ def test_the_forecast_page_of_a_small_ledger(web):
     assert page.count('<div class="alert warning">') == 3 and "days before " in page and "Only 9 weeks of transactions: the ranges are rough." in page
     assert "Bonus: fewer than four payments, so its statement day could not be found" in page
     assert "60,200<span" in page  # 20,000 + 500 + 40,000 − 300: the cash held (the card's 1,250.40 is not paid yet)
+
+
+def test_the_page_of_unusual_payments(ledger):
+    with opened(ledger) as s:
+        create_account(s, "Expenses:Home")
+        for k in range(90):  # a shop every fourth day for a year, from 400 to 500
+            on = TODAY - timedelta(days=365 - 4 * k)
+            record_expense(s, D(400 + 10 * (7 * k % 11)), "Groceries", "Bonus", on, f"SHOP {k}", "Corner shop")
+        dear = record_expense(s, D(4100), "Groceries", "Bonus", TODAY - timedelta(days=4), "SHOP 91", "Corner shop").id
+        first = record_expense(s, D("349.90"), "Home", "Checking", TODAY - timedelta(days=3), "HOSTING", "Web host").id
+        twin = record_expense(s, D("349.90"), "Home", "Checking", TODAY - timedelta(days=2), "HOSTING", "Web host").id
+        new = record_expense(s, D(30000), "Home", "Checking", TODAY - timedelta(days=45), "ROOF", "Roof <repair>").id
+    web = make_client(ledger)
+    assert first < twin
+    page = web.get("/").text
+    assert "2 payments of the last 30 days stand out." in page and '<a href="/reports/anomalies">Look</a>' in page  # the roof is older
+    page = web.get("/reports/anomalies").text
+    rows = re.findall(r"<tr>\s*(<td.*?)</tr>", page, re.DOTALL)
+    assert [re.search(r"/transactions/(\d+)", row).group(1) for row in rows] == [str(twin), str(dear), str(new)]
+    assert f"The same amount was charged to this payee on {(TODAY - timedelta(days=3)).isoformat()} too." in rows[0]
+    assert "Large for this payee" in rows[1] and re.search(r"× the usual payment here \(4\d\d\.\d\d\)", rows[1]) and "−4,100.00" in rows[1]
+    assert "Roof &lt;repair&gt;" in rows[2] and "New payee, large" in rows[2] and "% of a month&#39;s spending" in rows[2]
+    assert all('<span class="badge warning">' in row for row in rows) and "The ones without colour" not in page
+    assert "3 payments stand out." in page and "could be compared with earlier ones." in page
+    assert '<details class="more" open>' not in page and "How this is made" in page and "about 3 false alarms a year" in page
+    assert f'href="/transactions/{twin}"' in page and web.get(f"/transactions/{twin}").status_code == 200
+    # fewer days, another day, other sensitivities; the options open when they are used
+    page = web.get("/reports/anomalies", params={"days": "30", "sensitivity": "high"}).text
+    assert "Roof" not in page and "<summary>More options (1)</summary>" in page and '<option value="high" selected>' in page
+    page = web.get("/reports/anomalies", params={"date": (TODAY - timedelta(days=10)).isoformat(), "days": "20"}).text
+    assert "Nothing stands out in these days." in page and "stand out." not in page
+    assert 'name="days" value="730"' in web.get("/reports/anomalies", params={"days": "9999"}).text
+    for params, text in (({"sensitivity": "max"}, "The sensitivity is one of low, normal, high."), ({"date": "soon"}, "Cannot read the date")):
+        answer = web.get("/reports/anomalies", params=params)
+        assert answer.status_code == 200 and text in answer.text and "Nothing stands out" not in answer.text, params
+    config.save_setting("display", "language", "tr")
+    assert "Son 30 günde 2 ödeme dikkat çekiyor." in web.get("/").text
+    page = web.get("/reports/anomalies").text
+    assert "Olağandışı ödemeler" in page and "İki kez çekildi" in page and "Yeni karşı taraf, büyük tutar" in page and "Unusual" not in page
+
+
+def test_unusual_payments_of_a_new_ledger(web):
+    page = web.get("/reports/anomalies").text
+    assert "The ledger goes back less than three months" in page and "Nothing stands out in these days." in page
+    assert "stands out" not in web.get("/").text and "stand out" not in web.get("/").text
 
 
 def test_plural_forms():
