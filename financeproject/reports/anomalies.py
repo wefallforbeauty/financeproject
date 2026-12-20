@@ -11,8 +11,9 @@ the month. The mathematics is in ``core.anomaly``; this module reads the ledger 
   the yardstick is the series' own history: a fixed amount that changed (``fixed``), a varying one far from its level
   (``level``), a monthly bill with a season far from the same month a year before (``season``: the forecast's test,
   in real terms; it needs a year and a half). For any other payment out it is the last payments at the payee, above
-  only (``payee``); with fewer than six of them, the largest payment made to that payee, or to one of nearly the same
-  name, before (``few``: a small first charge does not make the large one after it known).
+  only (``payee``), and only an amount well above the most paid there in the year before (a shop with small baskets and
+  a big one every month is no news); with fewer than six of them, the largest payment made to that payee, or to one of
+  nearly the same name, before (``few``: a small first charge does not make the large one after it known).
 - ``duplicate``: the same amount out again to the same payee from the same account within three days, unless the
   payee has done so before (a card top-up of the same sum, a canteen).
 - ``new_payee``: a payment to a payee unlike any paid before that is large for the household: a share of a month's
@@ -55,7 +56,11 @@ LOOKBACK = 60
 """The days the findings of ``scan`` go back by default."""
 SAME = 0.25
 """Two amounts of a varying series within this share of each other are about the same: a payment about the same as the
-one before it, which was far the same way, is no news, and neither is one back at the amount usual before that."""
+one before it, which was far the same way, is no news, and neither is one back at the amount usual before that. Nor is a
+purchase at a shop that is not more than this share above the most paid there in the last :data:`AGAIN` days."""
+AGAIN = 400
+"""How many days back a purchase as large makes one at a shop no news: a year and a month, so that what is paid once a
+year, not to the day, is remembered the next time."""
 BACK = 12
 """How many payments after a change an amount back at the old level is taken as such."""
 
@@ -327,6 +332,7 @@ def scan(
         if group[-1].on < start:
             continue
         real = [prices.real(item.size, item.on, item.commodity) for item in group]
+        days_paid = [item.on for item in group]
         for k, item in enumerate(group):
             if item.on < start:
                 continue
@@ -337,7 +343,9 @@ def scan(
             known.add(item.id)
             verdict = _nominal(verdict, prices, item.on, item.commodity)
             if verdict.far(chances.on(item.on)) and matters(item, item.size - verdict.usual):
-                findings.append(_amount(item, verdict, WARNING))
+                most = max(real[bisect_left(days_paid, item.on - timedelta(days=AGAIN)) : k], default=0.0)
+                if real[k] > (1 + SAME) * most:
+                    findings.append(_amount(item, verdict, WARNING))
 
     findings += _twins(items, start, matters)
     findings += _without_history(items, known, in_series, start, prices, matter, level.new)

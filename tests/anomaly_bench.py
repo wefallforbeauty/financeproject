@@ -12,7 +12,8 @@ payee, so that none spoils the history another is judged on:
 How many of them are found is measured on households with anomalies; how often the scan is wrong, on households
 without any (no step in the rent or a subscription either), where everything it finds is a false alarm. The noise of
 the amounts is log-normal, as the scan assumes, or with the heavy tails of Student's t with four degrees of freedom
-(scaled to the same standard deviation), which it does not.
+(scaled to the same standard deviation), which it does not; or the baskets of the busiest shops are small with a big
+one once a month, which it does not assume either.
 
 The tests use small households; the tables of the README and docs/METHOD.md come from
 
@@ -54,6 +55,8 @@ SHOP_CATEGORIES = ("Food:Groceries", "Food:Restaurants", "Clothing", "Transport"
 BILL_FACTORS = (2.0, 3.0, 5.0, 1 / 3)
 SHOP_FACTORS = (3.0, 5.0, 10.0)
 TWICE = "charged twice"
+BIG = 8.0
+"""How many times the usual one the big basket of the month is."""
 LEVELS = ("low", "normal", "high")
 
 
@@ -103,12 +106,13 @@ class Household:
 
 def household(
     seed: int, deflator: Deflator, *, months: int = 36, purchases: int = 110, shops: int = 40, spread: float = 0.5,
-    heavy: bool = False, steps: bool = True,
+    heavy: bool = False, steps: bool = True, big: bool = False,
 ) -> Household:
     """A household of ``months`` months with ``purchases`` purchases a month.
 
     ``steps`` raises the rent and the salary by 30 % every year and two subscriptions once; ``heavy`` draws the noise
-    of bills and purchases from Student's t with four degrees of freedom instead of the normal distribution."""
+    of bills and purchases from Student's t with four degrees of freedom instead of the normal distribution; ``big`` adds
+    a purchase :data:`BIG` times the usual one, once a month, at the five shops visited most."""
     rng = np.random.default_rng(seed)
     first = month_start(START)
     out = Household(first, month_end(add_months(first, months - 1)))
@@ -144,6 +148,10 @@ def household(
             out.payments.append(Payment(day(on), amount, payee, f"Expenses:Bills:{name}", CHECKING))
         for shop in rng.choice(shops, size=rng.poisson(purchases), p=visits):
             amount = max(usual[shop] * prices * noise(spread), 5.0)
+            category = SHOP_CATEGORIES[shop % len(SHOP_CATEGORIES)]
+            out.payments.append(Payment(day(int(rng.integers(1, 29))), amount, names[shop], f"Expenses:{category}"))
+        for shop in range(5 if big else 0):
+            amount = BIG * usual[shop] * prices * noise(0.25)
             category = SHOP_CATEGORIES[shop % len(SHOP_CATEGORIES)]
             out.payments.append(Payment(day(int(rng.integers(1, 29))), amount, names[shop], f"Expenses:{category}"))
     return out.number()
@@ -212,8 +220,9 @@ def main() -> None:
         deflator = Deflator(load_index(s))
         print(f"{args.seeds} households, {years:g} years, {args.purchases} purchases a month\n")
         print("False alarms a year (no anomalies)        " + "".join(f"{level:>9}" for level in LEVELS))
-        for label, heavy in (("log-normal amounts", False), ("heavy tails (Student t, 4)", True)):
-            homes = [household(k, deflator, purchases=args.purchases, heavy=heavy, steps=False) for k in range(args.seeds)]
+        worlds = {"log-normal amounts": {}, "heavy tails (Student t, 4)": {"heavy": True}, "a big basket once a month": {"big": True}}
+        for label, world in worlds.items():
+            homes = [household(k, deflator, purchases=args.purchases, steps=False, **world) for k in range(args.seeds)]
             rates = [sum(len(check(s, h, level).findings) for h in homes) / years / len(homes) for level in LEVELS]
             print(f"  {label:40}" + "".join(f"{rate:9.1f}" for rate in rates))
         planted: Counter[str] = Counter()

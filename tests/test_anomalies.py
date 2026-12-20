@@ -166,6 +166,23 @@ def test_a_large_purchase_at_a_known_shop(home):
     assert 0 < finding.chance < 1e-6
 
 
+def test_a_big_basket_every_month_is_told_once(home):
+    """Small baskets and a big one each month at the same shop: the first is news, the ones about as large are not."""
+    months = ((6, 4100), (7, 3900), (8, 4700), (9, 4250), (10, 4400))
+    first, *_ = [spend(home, amount, "Groceries", date(2025, month, 20), "CORNER MARKET 5") for month, amount in months]
+    larger = spend(home, 6500, "Groceries", date(2025, 11, 20), "CORNER MARKET 5")  # well above the largest before it
+    spend(home, 5900, "Groceries", date(2025, 12, 20), "CORNER MARKET 5")
+    for sensitivity in SENSITIVITY:
+        assert [f.transaction_id for f in all_of(home, sensitivity).findings] == [larger, first], sensitivity
+
+
+@pytest.mark.parametrize("again, told", [(date(2026, 3, 10), 1), (date(2026, 4, 20), 2)])
+def test_what_is_bought_once_a_year_is_remembered_for_a_year_and_a_month(home, again, told):
+    spend(home, 5200, "Groceries", date(2025, 3, 1), "CORNER MARKET 5")  # the shopping before a holiday
+    spend(home, 5600, "Groceries", again, "CORNER MARKET 5")  # 374 days later, or 415
+    assert len(all_of(home).findings) == told
+
+
 def test_prices_that_rose_do_not_make_a_purchase_large():
     """The same basket now and then in 2021 and again in the middle of 2023, when prices had more than doubled."""
     days = [date(2021, 1, 5) + timedelta(days=k) for k in (0, 9, 50, 61, 95, 140, 149, 190, 222, 268)] + [date(2023, 6, 5)]
@@ -337,6 +354,13 @@ def test_false_alarms_stay_near_the_budget(made_up):
         rates[sensitivity] = sum(len(check(s, home, sensitivity).findings) for home in homes) / (3 * len(homes))
         assert rates[sensitivity] <= 1.5 * 2 * level.budget, sensitivity
     assert rates["low"] < rates["normal"] < rates["high"]
+
+
+def test_a_big_basket_every_month_does_not_fill_the_list(made_up):
+    """Before the most paid at a shop in the past year counted, most of them were listed: 25 a year."""
+    s, deflator, _ = made_up
+    homes = [household(k, deflator, purchases=45, steps=False, big=True) for k in range(4)]
+    assert sum(len(check(s, home, "normal").findings) for home in homes) / (3 * len(homes)) <= 6
 
 
 def test_a_higher_sensitivity_keeps_what_a_lower_one_found(made_up):
