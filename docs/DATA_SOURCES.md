@@ -24,13 +24,21 @@ TCMB is the Central Bank of the Republic of Türkiye (CBRT); EVDS is its
 electronic data delivery system. The CPI (TÜFE in Turkish) is published by
 TurkStat (TÜİK).
 
+`finance price update` asks each source on its own. One that does not answer, or
+answers with an error, does not stop the others: what came from it before is
+kept, a warning names it, and the next update gets the rest. The update fails
+only when the one source asked for with `--only` does, or the exchange rates,
+gold and the CPI all do.
+
 ### TCMB exchange rate bulletin
 
 - **Addresses:**
   - Today: `https://www.tcmb.gov.tr/kurlar/today.xml`
   - A past day: `https://www.tcmb.gov.tr/kurlar/YYYYMM/DDMMYYYY.xml`
-  - Weekends and holidays return 404. The program skips them and tries again at
-    the next update.
+  - Weekends and holidays return 404. The program does not ask for weekends. A
+    weekday without a bulletin is asked for again at the next updates; once it is
+    a week old, and the days around it have bulletins, it is taken for a holiday
+    and remembered as one.
 - **Contents:** for each currency a `Unit` (100 for JPY) and four rates: forex
   buying and selling, banknote buying and selling. The program stores **forex
   buying / Unit**.
@@ -58,6 +66,8 @@ TurkStat (TÜİK).
   - `TP.MK.KUL.YTL`: Grand Bazaar gold bullion, monthly average.
 - **Getting a key:** sign up at evds3.tcmb.gov.tr; the key is on the profile
   page. Save it with `finance config evds-key KEY`.
+- **When it does not answer,** or refuses the key, the exchange rates come from
+  the bulletins above, and the CPI from the TCMB page below.
 - **Not tried live yet:** the client has not been tried with a key; it follows
   the documentation, the error a request without a key returns, and real
   answers others have published.

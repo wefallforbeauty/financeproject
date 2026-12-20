@@ -1,4 +1,4 @@
-# financeproject 07
+# financeproject 07b
 
 A personal finance program for a household in Türkiye. The goal covers the
 personal balance sheet and net worth, transactions and cash flow, cash-flow
@@ -55,8 +55,13 @@ at the payments worth a second look: `finance anomalies` lists a subscription
 that went up, a bill or a purchase far from what it usually is, an amount
 charged twice, a large first payment to somebody new. Each payment is compared
 only with the ones before it, and the list is kept short by a number of false
-alarms a year that is put up with. All of it describes the past, or what the
-past suggests; none of it is advice. What changed in this version:
+alarms a year that is put up with. **07b** is a second look at all of it before
+the scenario engine comes: a transfer that two statements show is booked once
+whichever comes first, an amount that can be read two ways is refused, a rent or
+a salary keeps its amount until a raise is due, the ranges of the forecast hold
+about as often as they say, and the list of unusual payments is about half as
+long with nearly the same finds. All of it describes the past, or what the past
+suggests; none of it is advice. What changed in this version:
 [UPDATE_LOG.md](UPDATE_LOG.md).
 Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -80,8 +85,8 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   HTML, checked line by line against the bank's running balance and totals,
   and its credit card lists in PDF. Card purchases, transfers, fees, cash
   withdrawals, bills, loan installments and card installments are recognized;
-  a transfer seen on both accounts' statements is booked once. CSV files with
-  any column layout still work.
+  a transfer seen on both accounts' statements is booked once, whichever comes
+  first. CSV files with any column layout still work.
 - **Categories:** rules first, then a naive Bayes model learned from the
   ledger's own categorized transactions. `finance categorize --evaluate`
   measures how often its confident guesses are right.
@@ -114,26 +119,30 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   days (90 by default, up to 366), with 50, 80, 90 and 95 % ranges, the
   lowest point, and the chance of going under an amount you want to keep.
   Loan installments are known to the day. The salary, rent and bills found in
-  the ledger (the recurring payments of 01) fall on their usual days, with the
-  amounts and the days they have varied by; a bill that follows the season
-  is told from one that does not. A credit card is paid what was bought in
-  its statement period, plus the installments billed with it: the statement
-  day is found from the card's own payments. Everything else is drawn again,
-  in blocks of consecutive weeks, from the past year. Prices rise as they did
-  in the last twelve months, or at a rate you give. `finance forecast-backtest`
-  makes the forecast again from earlier dates and counts how often the real
-  balance was inside the ranges and how far off the middle was, next to a
-  forecast that knows no calendar and next to "the balance stays".
+  the ledger (the recurring payments of 01) fall on their usual days, give or
+  take the days they have varied by: an amount that stays the same keeps until
+  a raise is due, a bill varies as it has, and one that follows the season is
+  told from one that does not. A credit card is paid what was bought in its
+  statement period, plus the installments billed with it, also those of
+  purchases still to come: the statement day is found from the card's own
+  payments. Everything else is drawn again, in blocks of consecutive weeks,
+  from the past year. Prices rise as they did in the last twelve months, or at
+  a rate you give. `finance forecast-backtest` makes the forecast again from
+  earlier dates and counts how often the real balance was inside the ranges and
+  how far off the middle was, next to a forecast that knows no calendar and next
+  to "the balance stays". On 200 made-up households with habits of their own the
+  80 % range held the balance in 78 to 83 % of the cases, up to 90 days ahead.
 - **Unusual payments:** a fixed amount that changed (a subscription, the rent),
   a bill, a salary or a purchase far from what it usually is, the same amount
   charged twice, a large payment to somebody not paid before or only a few
   times. What is usual is learned from the ledger: for a recurring payment from
   its own series (for a bill with a season, from the same month a year before),
-  for a purchase from the last ones at the same shop, in the same prices. How
-  far is far follows from a number of false alarms a year (about 3 for the
-  recurring payments and 3 for the others; fewer or more if you like). What is
-  too small to matter is left out, and a change is told once. The overview says
-  when something in the last 30 days stands out.
+  for a purchase from the last ones at the same shop, in the same prices; it is
+  no news when nearly as much was paid there in the past year. How far is far
+  follows from a number of false alarms a year (about 3 for the recurring
+  payments and 3 for the others; fewer or more if you like). What is too small
+  to matter is left out, and a change is told once. The overview says when
+  something in the last 30 days stands out.
 - **Reports:** balance sheet, net worth over time, income statement, cash flow
   statement, Sankey diagram, change in net worth split into saving, exchange
   results and revaluation, household ratios against published benchmarks,
@@ -145,7 +154,7 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   from EVDS3 (with a key) or the TCMB inflation table, the TCMB's policy rate,
   TEFAS for funds, Yahoo Finance for Borsa İstanbul shares, and copies of the
   CPI and the policy rate shipped with the package.
-- **Tests:** 476 pytest tests, among them property tests on random ledgers
+- **Tests:** 549 pytest tests, among them property tests on random ledgers
   (Hypothesis), a check of the CPI against TurkStat's real series, a bank's
   published example of the annual cost rate, the spreadsheet function XIRR's
   example, Kupiec's acceptance regions as tabulated by Jorion, made-up bank
@@ -161,11 +170,12 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   day found from its payments (with noise and with installments), statements
   and payment days that follow each other for any day of the month
   (Hypothesis), the scores worked by hand, a plan that is the same when
-  everything after its origin is deleted from the ledger, and the forecast of
-  the demo household against what then happened; and the unusual payments:
-  Student's t against its tables, closed forms and draws, households with
-  planted anomalies and households with none, and a ledger looked at month by
-  month against a single look at the end.
+  everything after its origin is deleted from the ledger, the forecast of the
+  demo household against what then happened, and its ranges on made-up
+  households with habits of their own; the two sides of a transfer in either
+  order; and the unusual payments: Student's t against its tables, closed forms
+  and draws, households with planted anomalies and households with none, and a
+  ledger looked at month by month against a single look at the end.
 
 ![The interface: the overview of the demo household (made-up household, real exchange rates and gold prices)](docs/interface_overview.png)
 
@@ -234,10 +244,10 @@ instead of starting another one.
 |---|---|
 | Overview | Net worth in four units and its change since the end of last month; net worth month by month in TRY, real TRY, dollars or grams of gold, also as a table; this and last month's income, spending and savings rate; the payments of the next 30 days; the latest transactions; what needs attention (transactions without a category, payments that stand out, a ledger that differs from the bank, missing or old prices) |
 | Transactions | Search by text or amount while typing, filters by account, category and dates. One transaction shows its legs, its installment plan and its history, and can be edited (the date, description, payee and note; for a simple one also the amount, category and account) or deleted. New ones: an expense (also in installments), income, a transfer, buying or selling currency, gold or funds |
-| Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories can be changed right there. Every import is recorded and can be undone, all its transactions at once |
-| Categorize | The transactions without a category, each with a suggestion from a rule or the learned model (with its probability): save them one by one, accept all confident ones, or make a rule from a line. The rules in the order they are tried: add, delete, apply them to the transactions without a category |
+| Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories, or the account at the other end of a transfer, can be chosen right there. Every import is recorded and can be undone, all its transactions at once |
+| Categorize | The transactions without a category, each with a suggestion from a rule or the learned model (with its probability): save them one by one, accept all confident ones, or make a rule from a line. A transfer between your own accounts is chosen the same way, and joined with the other account's line when the ledger has it. The rules in the order they are tried: add, delete, apply them to the transactions without a category |
 | Accounts | Balances by kind, in their own unit and in TRY; a new account or category with its balance today; closing an account |
-| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments and what falls due in the next 60 days; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it |
+| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it |
 | Debts | Every debt with its monthly rate, annual cost rate, real rate and what is left to pay in today's money. A loan added from its papers (the rate or the installment; new, taken before the ledger, or already in the ledger), with its payment plan, its payments (also early repayments) and deleting its terms. Card installments by month and each card's balance split; paying several debts off (avalanche or snowball); the annual cost rate of a credit offer; cash or installments |
 | Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. Both pages fold the rest away: "More options" (unit, a cap per holding, other estimates of the means, holdings not held, trading costs) and "More details" (equal risk contribution, where each portfolio's risk comes from, the robust test). For every investment account or the ones chosen |
 | History | What was edited, recategorized, deleted, imported or undone, newest first |
@@ -321,7 +331,7 @@ finance account add "Income:Salary"
 finance opening "Ziraat Checking" 25000 --date 2026-10-01
 finance opening "Family Card" 3500 --date 2026-10-01
 
-# Daily transactions (amounts may be written 1,234.56 or 1.234,56)
+# Daily transactions (amounts may be written 1,234.56 or 1.234,56; 10.000, which can be read two ways, is refused)
 finance income 65000 Salary --to "Ziraat Checking"
 finance expense 450.75 Groceries --from "Family Card" --payee "Mahalle Marketi"
 finance expense 36000 Electronics --from "Family Card" --installments 6   # 6 monthly installments from next month
@@ -343,7 +353,11 @@ finance config show                     # where the files are
 ```
 
 Numbers are shown as `1,234.56`. `finance config number-format "1.234,56"`
-switches to the Turkish style (in the interface: Settings → Numbers).
+switches to the Turkish style (in the interface: Settings → Numbers); `1.250`
+is then read as 1,250.
+
+`price update` asks each source on its own: one that does not answer is named,
+the others are updated, and the next update gets the rest.
 
 ### Importing bank statements
 
@@ -405,11 +419,15 @@ Ziraat Bankası card list, 2026-07-01 – 2026-07-28, 11 lines
   shows installment 2: the plan is found (same total, same count, bought
   within a week) and the line is skipped. Installments of purchases made before
   the ledger are booked one by one as they come.
-- **Payments.** With `--payments-from` a payment of the card becomes a
-  transfer from that account. If the bank account's statement shows the same
-  payment and a rule sends it to the card, whichever is imported second finds
-  the transfer already there (the same two accounts and amount, within three
-  days) and skips it.
+- **Payments.** The bank account's statement shows a payment of the card too;
+  the two lines become one transfer, whichever is imported first. What says that
+  a line is a transfer is `--payments-from`, or a rule that points to the other
+  account. The line imported second then finds the transfer in the ledger (the
+  same amount between the same accounts, within three days) and adds nothing, or
+  finds the first line there without a category and completes it. Without
+  either, the line waits without a category until the account at its other end
+  is chosen in the interface, or a rule added and `finance categorize` run; that
+  joins it with the other line.
 - The list has no balances or totals to check against. The payee is the shop
   without the place; bills paid by the card get the company. The account
   holder's name above the list is not read. Lines in other currencies than TL
@@ -456,8 +474,8 @@ finance txn recategorize 251 "Expenses:Gifts"      # fix one; the model learns f
 ```
 
 On the demo household, guessing each transaction from the earlier ones only,
-the model was right 90.7 % of the time; the guesses that reached 80 %
-probability, four in five, were right 98.8 % of the time.
+the model was right 90.8 % of the time; the guesses that reached 80 %
+probability, four in five, were right 98.7 % of the time.
 
 ### Loans and debts
 
@@ -589,7 +607,7 @@ finance income-statement --months 6     # income and expenses by category and mo
 finance cash-flow --months 6            # where the money in the cash accounts came from and went
 finance sankey --month 2026-09          # Sankey diagram (PNG)
 finance change --month 2026-09          # why net worth changed; --unit real, usd or gold
-finance ratios                          # household ratios against benchmarks
+finance ratios                          # household ratios against benchmarks, over the last twelve whole months
 finance recurring                       # subscriptions, bills, rent, salary found in the ledger
 finance upcoming --days 30              # payments expected next: recurring, card installments, loan installments
 finance forecast                        # the cash on each of the next 90 days, with ranges; --days, --date, --buffer, --inflation
@@ -803,46 +821,47 @@ amount to keep:
 
 ```
 Cash forecast · 2026-09-30 – 2026-12-29 · cash, checking and foreign currency accounts · TRY at the prices of 2026-09-30
-Cash on 2026-09-30: 203,993. In 90 days: 224,534 (80 % range 217,170 – 233,377).
+Cash on 2026-09-30: 203,993. In 90 days: 222,628 (80 % range 213,657 – 230,761).
 ┏━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
 ┃      In ┃ Date       ┃ Expected ┃        80 % range ┃        95 % range ┃
 ┡━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
-│  7 days │ 2026-10-07 │  251,716 │ 250,984 – 252,750 │ 250,784 – 253,224 │
-│ 14 days │ 2026-10-14 │  232,419 │ 231,929 – 233,136 │ 231,688 – 233,476 │
-│ 30 days │ 2026-10-30 │  198,650 │ 198,187 – 199,321 │ 197,954 – 199,681 │
-│ 60 days │ 2026-11-29 │  216,561 │ 211,454 – 221,851 │ 209,190 – 226,235 │
-│ 90 days │ 2026-12-29 │  224,534 │ 217,170 – 233,377 │ 213,409 – 237,821 │
+│  7 days │ 2026-10-07 │  252,054 │ 251,384 – 253,099 │ 251,186 – 253,535 │
+│ 14 days │ 2026-10-14 │  232,631 │ 232,149 – 233,269 │ 231,936 – 233,581 │
+│ 30 days │ 2026-10-30 │  198,860 │ 198,396 – 199,444 │ 198,188 – 199,732 │
+│ 60 days │ 2026-11-29 │  216,184 │ 210,415 – 221,162 │ 207,995 – 222,962 │
+│ 90 days │ 2026-12-29 │  222,628 │ 213,657 – 230,761 │ 208,412 – 234,674 │
 └─────────┴────────────┴──────────┴───────────────────┴───────────────────┘
 ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┓
 ┃                            ┃         ┃         ┃  Dec 26 ┃          ┃
 ┃                            ┃  Oct 26 ┃  Nov 26 ┃    1–29 ┃    Total ┃
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━┩
-│   Income received          │  90,404 │  92,541 │  94,651 │  277,596 │
-│   Expenses paid            │ -35,621 │ -36,457 │ -37,276 │ -109,355 │
-│   Investing (other assets) │ -29,555 │  -7,960 │ -18,945 │  -56,460 │
-│   Card payments            │ -24,398 │ -24,087 │ -23,973 │  -72,458 │
+│   Income received          │  91,116 │  93,245 │  95,349 │  279,709 │
+│   Expenses paid            │ -35,912 │ -36,684 │ -37,552 │ -110,149 │
+│   Investing (other assets) │ -29,796 │  -8,000 │ -19,079 │  -56,875 │
+│   Card payments            │ -24,398 │ -25,414 │ -26,118 │  -75,931 │
 │   Loans                    │  -6,112 │  -6,112 │  -6,112 │  -18,337 │
 ├────────────────────────────┼─────────┼─────────┼─────────┼──────────┤
-│ Net change                 │  -5,282 │  17,924 │   8,345 │   20,986 │
-│ Cash at the end            │ 198,650 │ 216,561 │ 224,534 │          │
-│   80 % range, low          │ 198,187 │ 211,454 │ 217,170 │          │
-│   80 % range, high         │ 199,321 │ 221,851 │ 233,377 │          │
+│ Net change                 │  -5,103 │  17,034 │   6,487 │   18,418 │
+│ Cash at the end            │ 198,860 │ 216,184 │ 222,628 │          │
+│   80 % range, low          │ 198,396 │ 210,415 │ 213,657 │          │
+│   80 % range, high         │ 199,444 │ 221,162 │ 230,761 │          │
 └────────────────────────────┴─────────┴─────────┴─────────┴──────────┘
-Lowest the cash gets on the way: about 198,650 (80 % range 198,187 – 199,321), most likely around 2026-10-25.
+Lowest the cash gets on the way: about 198,859 (80 % range 198,396 – 199,444), most likely around 2026-10-25.
 Chance of the cash going under zero at some point: none of the 2,000 futures.
-Chance of the cash going under 200,000 at some point: 99.2 %.
+Chance of the cash going under 200,000 at some point: 99.7 %.
 Note: USD is held at today's rate.
 2,000 futures. What is known falls on its day; the rest is drawn from the past 51 weeks. Prices rise 31.5 % a year (CPI,
-12 months to 2026-08). The ranges are rough, a little narrow when the history is short: see 'finance forecast-backtest'.
-This describes what the past suggests; it is not advice.
+12 months to 2026-08). On made-up households of many kinds the ranges held about as often as they say; try them on your
+own past with 'finance forecast-backtest'. This describes what the past suggests; it is not advice.
 ```
 
 The salary, the rent, the loan installment and the card's statement are known
 to the day, so for the first month the range is about a thousand lira wide; by
-90 days it is 16,000 wide, because what is bought with the card and in other
-ways is drawn from the past 51 weeks. The cash goes under 200,000 on the way
-in nearly every future (its lowest point, in the last week of October, is
-just under), and under zero in none. `--payments` lists what it expects day by
+90 days it is 17,000 wide, because what is bought with the card and in other
+ways is drawn from the past 51 weeks, and how much a week costs on average is
+not known exactly either. The cash goes under 200,000 on the way in nearly every
+future (its lowest point, in the last week of October, is just under), and under
+zero in none. `--payments` lists what it expects day by
 day and what it found of each card: here the statement closes on the last day
 of the month and is paid on the 15th, which 11 payments explain exactly.
 `finance forecast-backtest` asks how far to trust it, by making the forecast
@@ -853,25 +872,25 @@ Forecast backtest · 14 forecasts, 14 days apart, from 2026-01-29 to 2026-07-30,
 of each forecast's day
 
 How often the real balance was inside the range  should be near the heading
-┏━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━━┓
-┃ Days ahead ┃ Compared ┃ 50 % ┃ 80 % ┃ 90 % ┃  95 % ┃
-┡━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━╇━━━━━━╇━━━━━━╇━━━━━━━┩
-│          7 │       14 │ 50 % │ 71 % │ 93 % │ 100 % │
-│         14 │       14 │ 64 % │ 93 % │ 93 % │  93 % │
-│         30 │       14 │ 57 % │ 79 % │ 93 % │ 100 % │
-│         60 │       14 │ 36 % │ 71 % │ 86 % │  93 % │
-│   all days │      840 │ 58 % │ 79 % │ 94 % │  98 % │
-└────────────┴──────────┴──────┴──────┴──────┴───────┘
+┏━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━┓
+┃ Days ahead ┃ Compared ┃ 50 % ┃  80 % ┃  90 % ┃  95 % ┃
+┡━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━┩
+│          7 │       14 │ 71 % │  93 % │ 100 % │ 100 % │
+│         14 │       14 │ 57 % │  93 % │ 100 % │ 100 % │
+│         30 │       14 │ 71 % │ 100 % │ 100 % │ 100 % │
+│         60 │       14 │ 29 % │  64 % │  93 % │  93 % │
+│   all days │      840 │ 61 % │  87 % │  96 % │  96 % │
+└────────────┴──────────┴──────┴───────┴───────┴───────┘
 
 How far off  TRY; lower is better
 ┏━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
 ┃ Days ahead ┃ Forecast error ┃ No calendar ┃ Balance stays ┃ Forecast score ┃ No calendar score ┃
 ┡━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
-│          7 │          1,277 │      26,028 │        27,554 │          6,096 │           114,295 │
-│         14 │          1,387 │      49,557 │        44,026 │          5,716 │           141,223 │
-│         30 │          1,622 │       4,507 │         4,643 │          8,895 │            25,154 │
-│         60 │          5,294 │      17,622 │        16,436 │         22,165 │           116,631 │
-│   all days │          2,331 │      28,987 │        29,733 │         10,768 │           123,316 │
+│          7 │          1,165 │      26,028 │        27,554 │          6,291 │           114,295 │
+│         14 │          1,286 │      49,557 │        44,026 │          6,196 │           141,223 │
+│         30 │          1,745 │       4,507 │         4,643 │         10,174 │            25,154 │
+│         60 │          6,059 │      17,622 │        16,436 │         23,669 │           116,631 │
+│   all days │          2,513 │      28,987 │        29,733 │         11,971 │           123,316 │
 └────────────┴────────────────┴─────────────┴───────────────┴────────────────┴───────────────────┘
 Error: the average distance of the median from the real balance. Score: the interval score of the four-in-five range
 (Gneiting and Raftery 2007), which charges for width and for misses; lower is better. No calendar: the same ranges from
@@ -880,15 +899,29 @@ then, and nothing after. Intervals that hold less often than their heading are t
 uncertainty.
 ```
 
-Over all 840 days the real balance was inside the four ranges 58, 79, 94 and
-98 % of the time (the headings say 50, 80, 90 and 95), and the middle of the
-forecast was off by 2,331 on average, against 28,987 for a forecast that
-knows no payment day and 29,733 for "the balance stays". The last row says less than it
-seems: the made-up household is regular, and 14 forecasts 14 days apart
-overlap. At 60 days the ranges held less often than their headings (36 and
-71 % for 50 and 80 %): beyond a month they are too narrow, and the page says
-to take them as a floor on the uncertainty. On a ledger of your own the same
-command gives the same table.
+Over all 840 days the real balance was inside the four ranges 61, 87, 96 and
+96 % of the time (the headings say 50, 80, 90 and 95), and the middle of the
+forecast was off by 2,513 on average, against 28,987 for a forecast that knows
+no payment day and 29,733 for "the balance stays". A row of the table says less
+than it seems: 14 forecasts 14 days apart overlap, and this is one household.
+So `tests/forecast_bench.py` stands in 200 made-up households on six days each:
+every one has habits of its own (when the salary rises, a rent or none, the
+card, installments, bills with a season, savings, what nobody planned), all
+of them follow the published prices for three years, and what came after is
+known (METHOD §33.8):
+
+| Days ahead | 50 % | 80 % | 90 % | 95 % |
+|---|---|---|---|---|
+| 7 | 54 % | 83 % | 90 % | 92 % |
+| 14 | 53 % | 82 % | 89 % | 93 % |
+| 30 | 53 % | 78 % | 87 % | 92 % |
+| 60 | 55 % | 80 % | 87 % | 91 % |
+| 90 | 51 % | 79 % | 88 % | 92 % |
+
+The ranges hold about as often as they say, the widest ones a little less often:
+what comes once a year has often not been seen yet. (In 07 the 80 % range held
+in 74 % of the cases a week ahead and in 60 % at 90 days.) On a ledger of your
+own `finance forecast-backtest` gives the table above it.
 
 ### Unusual payments
 
@@ -924,13 +957,14 @@ years (110 purchases a month at forty shops; METHOD §34.10):
 
 | | `low` | `normal` | `high` |
 |---|---|---|---|
-| **False alarms a year** in households with nothing unusual | 2.5 | 6.0 | 17.8 |
-| … when the amounts vary more wildly than assumed | 10.4 | 17.2 | 32.6 |
+| **False alarms a year** in households with nothing unusual | 1.5 | 3.2 | 8.2 |
+| … when the amounts vary more wildly than assumed | 6.2 | 8.8 | 14.2 |
+| … when five shops see a big basket once a month | 2.6 | 4.0 | 8.5 |
 | **Found:** a bill twice what it would have been | 67 % | 74 % | 88 % |
 | … three times | 96 % | 98 % | 98 % |
 | … a third | 83 % | 100 % | 100 % |
-| a purchase three times what it would have been | 9 % | 15 % | 29 % |
-| … five times | 31 % | 45 % | 67 % |
+| a purchase three times what it would have been | 7 % | 12 % | 24 % |
+| … five times | 28 % | 41 % | 61 % |
 | … ten times | 75 % | 86 % | 96 % |
 | a purchase charged twice | 80 % | 93 % | 98 % |
 
@@ -945,13 +979,13 @@ remember on a real ledger, where it has not been tried yet.
 | `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), HTML tables (`htmltable`) |
 | `financeproject/ledger/` | SQLAlchemy models, database and backups, accounts, transaction rules, splits and edits (`transactions`), the change history (`history`), installments, loans and their payments (`loans`), balance queries and the transaction search (`queries`) |
 | `financeproject/prices/` | Clients for the TCMB XML, Frankfurter, EVDS3, the TCMB CPI table, the TCMB policy rate page (`tcmb_rates`), TEFAS and Yahoo Finance; storing and updating, also the splits a price source reports |
-| `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), rules, the learned categorizer (`learn`), the category review (`review`) |
+| `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), the two sides of a transfer (`transfers`), rules, the learned categorizer (`learn`), the category review (`review`) |
 | `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), what needs attention (`alerts`) |
 | `financeproject/web/` | The interface: the application (`app`), its security checks (`security`), the pages (`views/`, `templates/`), styles, scripts, icons and the bundled HTMX and ECharts (`static/`), the Turkish texts (`locales/`), the server (`server`), the home network (`lan`), paired devices and pairing codes (`devices`), the certificates (`tls`), background tasks (`jobs`), the desktop shortcut (`shortcut`) |
 | `financeproject/cli.py` | Command line (`finance`) |
 | `financeproject/demo.py` | The made-up demo household |
 | `financeproject/data/` | Public data shipped with the package: the copies of the CPI and of the policy rate ([description](financeproject/data/README.md)) |
-| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found |
+| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold |
 | `docs/` | Method, data sources, example figures, pictures of the interface |
 
 ## Data and privacy
@@ -1037,6 +1071,9 @@ them:
    - **04a:** every import is seen line by line in the browser before it is
      written, its categories can be chosen there, and it can be undone
      afterwards; a history keeps what every edit changed.
+   - **07b:** a transfer is booked once whichever of its statements comes first;
+     an amount that can be read two ways is refused instead of guessed; a form
+     saves only what was changed in it.
 2. **The efficient frontier is fragile at household scale** (Michaud 1989;
    DeMiguel et al. 2009). 05 shows it that way: the correlations are shrunk
    (Ledoit-Wolf), every mean comes with the range it can lie in and every
@@ -1056,8 +1093,9 @@ them:
    own backtest, and the normal estimate is shown next to the historical one
    so that fat tails show. The cash forecast is a range, not a line; it says
    what it could not use (a card whose statement day the payments do not
-   show, dollars held at today's rate, prices it had to leave out) and a
-   backtest on the ledger's own past shows how often its ranges held. A
+   show, dollars held at today's rate, prices it had to leave out), a backtest
+   on the ledger's own past shows how often its ranges held, and so do the 200
+   made-up households they are measured on. A
    payment that is listed as unusual comes with the reason and the numbers
    behind it, and the page says how many false alarms to expect.
 4. **Inflation makes everything look "abnormal".** Real TRY is everywhere: the
@@ -1080,7 +1118,8 @@ them:
 | **05** | Portfolio theory on the holdings, above cash at the TCMB policy rate: the efficient frontier, least risk (GMV), the best ratio (tangency), HRP and 1/N; Ledoit-Wolf shrinkage, ranges of means and of resampled weights, an out-of-sample test against 1/N | ✅ |
 | **05b** | The rest of it, folded under "More": other units (dollars, gold, real lira), holdings not held, a cap per holding, Bayes-Stein and Black-Litterman means, equal risk contribution and shares of risk, trading costs, a robust test of the Sharpe ratios | ✅ |
 | **06** | Cash-flow forecasting: the known flows on their days (loan installments, recurring payments, card statements and their installments), the rest drawn again from the past weeks, prediction intervals, a backtest against a forecast with no calendar and against "the balance stays" | ✅ |
-| **07** | Anomaly detection: a fixed amount that changed, a bill, a salary or a purchase far from its usual (or from its season), an amount charged twice, a large first payment to somebody new; a budget of false alarms, measured on made-up households with planted anomalies | ✅ this version |
+| **07** | Anomaly detection: a fixed amount that changed, a bill, a salary or a purchase far from its usual (or from its season), an amount charged twice, a large first payment to somebody new; a budget of false alarms, measured on made-up households with planted anomalies | ✅ |
+| **07b** | A second look at all of the above: transfers booked once whichever statement comes first, amounts that can be read two ways, raises in the expected payments and the forecast, forecast ranges that hold about as often as they say, half as many false alarms, ratios over whole months, price sources that fail one by one, faster pages | ✅ this version |
 | **08** | Scenario engine: scenarios, sensitivity (Sobol), Monte Carlo, historical stress tests | |
 | **09** | Personal inflation, goals, budgets | |
 | **10** | AI: MCP server, weekly summary, reading PDF statements | ⏸ deferred for now (card lists in PDF came in 03) |
@@ -1133,11 +1172,46 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 
 ## Not done in this version
 
+### Not done in 07b
+
+- **The widest ranges of the forecast are still a little narrow.** The 95 %
+  range held in 91 to 93 % of the cases. Of the lines, what is invested is
+  forecast worst: its 80 % range held in 63 to 70 %.
+- **Raises follow prices, not promises.** The forecast expects a raise in the
+  month that brought one a year before; there is no way to tell it of one that
+  has been agreed on.
+- **Amounts that vary wildly still give more false alarms than asked for:** 8.8
+  a year instead of 6 in the benchmark (METHOD §34.10).
+- **The two sides of a transfer must be equal.** One that lost a fee on the
+  way, was split in two or went into another currency is not recognized as one.
+- **Not tried on a real ledger of years,** as 05, 06 and 07.
+
+### Found while building 07b
+
+- **One household says little about a range.** On the demo household the ranges
+  of 07 held about as often as they said. On 200 households with habits of
+  their own the 80 % range held in 74 % of the cases a week ahead and in 60 %
+  at 90 days: the demo is more regular than a household is.
+- **What is not known is more than what varies.** The past weeks were drawn
+  again as if their average were known exactly, and every bill around the same
+  amount as if the bill before it said nothing about the next. Either makes a
+  forecast too sure of itself, the more the further it looks.
+- **The budget of false alarms was met by luck.** 07's benchmark gave 6.0 a
+  year, as many as accepted; but the recurring payments stayed far under their
+  half, and the purchases gave 5.5 instead of 3.
+- **What is left out never becomes usual.** An outlier is kept out of the spread
+  so that it does not hide the next one. The big basket of a shop with small
+  ones was kept out every month, and so it stood out every month.
+- **A form changes what it cannot show.** A list of accounts without the closed
+  one shows the first of the list as if it had been chosen, and saving a note
+  booked the transaction there.
+
 ### Not done in 07
 
 - **What did not happen is not seen.** A salary that is late, a bill nobody
   sent, a subscription nobody uses (its amount is as usual): the list is of
-  payments that were made.
+  payments that were made. (Reports → Recurring payments says what is late or
+  not entered yet.)
 - **A first winter stands out,** and so does its end: a bill is compared with
   the same month a year before only after about a year and a half.
 - **There is no "this one is fine".** A listed payment leaves the list when it
@@ -1191,9 +1265,10 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
   With one year of history a heating bill is the usual amount of the autumn,
   and the forecast does not know the winter; the same goes for school fees,
   holidays and any payment that comes once a year and has been seen once.
-- **Nothing planned is known.** A raise, a new rent, a loan not yet taken, a
-  purchase in installments not yet made: the forecast sees only what the
-  ledger has. The one lever is `--inflation`, for what prices do.
+- **Nothing planned is known.** A new rent, a loan not yet taken, a large
+  purchase: the forecast sees only what the ledger has. (Since 07b it expects a
+  raise when one is due, and purchases in installments like the past ones.) The
+  one lever is `--inflation`, for what prices do.
 - **Dollars and gold are held at today's rate.** The forecast says so in a
   note whenever foreign currency is part of the cash; the rate is not drawn.
 - **A card's statement day is found, not asked.** It needs at least four
@@ -1201,10 +1276,9 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
   the card is treated like any other flow, and a note says which card. There
   is no way to give a day by hand, and a card in a foreign currency is not
   modeled.
-- **The ranges are narrow beyond a month.** In the backtest on the demo they
-  held less often than their headings at 60 days (METHOD §33.7). They draw
-  from at most 52 weeks and cannot know a change that the weeks do not show.
-  Widening them by what the backtest says they missed is a proposal, not done.
+- **The ranges were narrow beyond a month;** 07b counts what made them so
+  (METHOD §33.8). They still draw from at most 52 weeks and cannot know a change
+  that the weeks do not show.
 - **Not tried on a real ledger of years.** Like 05, the forecast ran on the
   demo household and on small made-up ledgers.
 
@@ -1316,11 +1390,9 @@ test (see the next part). What is left:
 
 1. **What using the interface shows,** on the computer and on the phones:
    pages, words or steps that are missing, slow or unclear in daily use.
-2. **The forecast, if using it shows the need:** ranges widened by what the
-   backtest says they missed; a forecast per owner or per account; a
-   statement day given by hand for a card the payments do not explain; a
-   warning, on the phone too, when the cash is forecast to fall under the
-   amount you keep.
+2. **The forecast, if using it shows the need:** a forecast per owner or per
+   account; a raise or a statement day given by hand; a warning, on the phone
+   too, when the cash is forecast to fall under the amount you keep.
 3. **The unusual payments, if using them shows the need:** "this one is
    fine"; a badge in the list of transactions; payees with few payments judged
    with the help of the others; money that comes in from somebody new.
@@ -1332,3 +1404,5 @@ test (see the next part). What is left:
    since 07).
 6. **More in portfolio theory, only if it proves useful:** limits per kind,
    views of your own in Black-Litterman, tax on gains in the costs.
+7. **Turkish for the messages of the program's core** (an import's errors, an
+   amount that is refused), which the Turkish interface shows in English.

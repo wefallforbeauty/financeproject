@@ -1,5 +1,121 @@
 # Update log
 
+## 07b (2026-12-20)
+
+Pull request #14. No new features: the whole program read again from the start
+before the scenario engine (08) builds on it, and what was found put right.
+Every fix has a test. Most of it was in what the last versions brought (the
+expected payments, the forecast, the unusual payments), some of it had been
+there since 00.
+
+### Entering and importing
+
+- **A transfer is booked once, whichever of its statements comes first.** The
+  bank's statement imported first left a card payment without a category, and
+  the card's list then booked the same payment again: the bank's balance was
+  short by it. The line without a category is now completed by the other
+  account's line, a line nothing is known about finds the whole transfer (also
+  one entered by hand, and the payout of a loan), and a rule or a choice made
+  later joins the two lines (the second is deleted, with a copy in the history).
+- **Two equal payments of one account within three days** were taken for one
+  when they came in two statements, and the second was lost.
+- **An amount that can be read two ways is refused.** `1,250` at the command
+  line was read as 1.25, and `10.000` in the interface as 10. One separator
+  with three digits after it is now read as the number format in use writes it;
+  where that would make ten of "10,000", both meanings are named and nothing is
+  saved. `12.50` with a decimal comma is no longer 1250, nor `12.10.2026` a
+  number.
+- **A form saves only what was changed in it.** A transaction on a closed
+  account moved to another account when its note was saved, and 12.3456 g of
+  gold became 12.35.
+- **Transfers without a rule:** the category review and the import's preview
+  offer your own accounts too. A choice that cannot be saved says why under its
+  button.
+- Rules: one that points to the statement's own account, or to an account of
+  another unit, is passed over instead of making a transfer to itself or
+  stopping the import. Regular expressions keep their escapes (`\S` had become
+  `\s`).
+- The search finds amounts as they are shown, in either number format, and
+  looks for `%` and `_` instead of reading them as wildcards.
+
+### Expected payments and the forecast
+
+- **The right month.** A rent due on the 1st and paid on the 31st was taken for
+  a payment of the 31st: the next one was expected late, then taken for
+  stopped, and the forecast added it once more.
+- **Raises.** One raise made a rent or a salary "varying" for good. An amount
+  that stays the same between its steps is now fixed, and the forecast raises
+  it when a raise is due: most likely in the month that brought one a year
+  before, by what prices have risen since.
+- **Not entered yet:** a payment whose day has passed, by too little to be
+  late, was on no list. It is now listed with its day.
+- **Ranges that hold about as often as they say.** On 200 made-up households
+  (`tests/forecast_bench.py`, new) the 80 % range held the real balance in 74 %
+  of the cases a week ahead and in 60 % at 90 days; it now does in 83 and 79 %,
+  and the interval score is 39 to 45 % lower. Besides the raises: what is further
+  away is less certain for a bill, too; how far off the average week of the
+  past may be is counted; and so are the installments of purchases still to be
+  made.
+- What was paid after the last price index was put up twice: the bills to come
+  were 2 to 4 % too high.
+- The chart draws the ranges where they are under zero as well: they began at
+  zero there.
+- On the demo household of one year the ranges held on 61, 87, 96 and 96 % of
+  the days (58, 79, 94 and 98 in 07), against 50, 80, 90 and 95, and the error
+  is 2,513 (2,331): on one regular household the differences are chance. On two
+  years the error is 3,232 (3,301) and the interval score 5 % lower.
+
+### Unusual payments
+
+- **As much as was paid there before is no news.** A shop with small baskets
+  and a big one once a month had the big one listed every month. A purchase is
+  now listed only when it is also a quarter above the most paid at the payee in
+  the last 400 days.
+- On the benchmark's forty households the false alarms at the normal setting
+  fell from 6.0 to 3.2 a year (6 are accepted), from 17.2 to 8.8 when the
+  amounts vary more wildly than assumed, and from 40 to 4.0 with a big basket
+  every month at five shops, a case the benchmark did not have. A purchase ten
+  times too large is found as often as before (86 %), one five times too large
+  in 41 % of the cases instead of 45; bills and charges made twice as before.
+
+### Reports, debts and prices
+
+- **Ratios cover whole months, as many as there are.** The income and expenses
+  of "twelve months" were divided by twelve even when the ledger was two months
+  old: an emergency fund six times its size. The month that is not over is left
+  out, because its salary may have come and most of its expenses not. Inflation
+  protection no longer takes what an account held when it was added for growth.
+- **A loan in another currency** was added to the totals in lira and deflated
+  with the lira's inflation. The totals and the repayment plan leave it out,
+  and its own page names its currency.
+- **One price source that does not answer no longer stops the others.** It is
+  named in a warning, and the next update gets the rest. When EVDS is down the
+  TCMB bulletins serve. Holidays are remembered instead of asked for at every
+  update: a weekday without a bulletin that lies between two days with one.
+- The bank's balance of a period that is not over yet is compared with today's.
+
+### Faster and safer
+
+- The frontier page takes 0.35 seconds instead of 1.8 on the two-year demo
+  household (equal risk contribution takes Newton's full step near its end; the
+  same weights to 3e-9 in 3,000 random problems). The forecast and its backtest
+  take about as long as before.
+- Ledgers and backups are readable only by you from the first byte on, not once
+  they are written; the settings file is replaced in one step.
+- An account typed in another case is the same account instead of "already
+  exists". Cash or installments: amounts too far apart say so.
+
+### Tests and documents
+
+- 549 tests (476 before). Run on the code of 07, 53 of them fail, and four
+  files do not start, because they ask for functions 07 did not have. New files:
+  `tests/test_transfers.py` and the benchmark of the forecast,
+  `tests/forecast_bench.py`, which makes households with habits of their own and
+  counts how often each range held.
+- METHOD: §33 (the forecast) written again, §34 (unusual payments), and what
+  changed in §5.5, §7, §8, §12–14, §21 and §22, with one new reference on how
+  rarely wages are changed.
+
 ## 07 (2026-12-19)
 
 Pull request #13. Version 07 points at the payments worth a second look: the
