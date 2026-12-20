@@ -9,7 +9,8 @@ household is stood in on several past days; the forecast knows what its ledger h
 is known too.
 
 The share of the real balances inside the 50, 80, 90 and 95 % ranges should be 50, 80, 90 and 95 %. The table also
-says how often the balance ended under and over the 80 % range (10 % each if the forecast leans to neither side).
+says how often the balance ended under and over the 80 % range (10 % each if the forecast leans to neither side), and
+a second one how often each line (the income, the card payments …) ended inside its own.
 
 The tests use a few households; the table of docs/METHOD.md comes from
 
@@ -211,6 +212,8 @@ class Tally:
     over: dict[int, list[bool]] = field(default_factory=lambda: defaultdict(list))
     score: dict[int, list[float]] = field(default_factory=lambda: defaultdict(list))
     """The interval score of the 80 % range, in months of the household's income."""
+    lines: dict[tuple[str, int], list[bool]] = field(default_factory=lambda: defaultdict(list))
+    """Whether what flowed in a line by a horizon was inside the line's 80 % range."""
 
     def coverage(self, horizon: int, share: float) -> float:
         return float(np.mean(self.inside[horizon][share]))
@@ -229,7 +232,8 @@ def run(
         for k in range(origins):
             origin = first + timedelta(days=after + int(span * (k + 0.5) / origins))
             built = rf.build_plan(None, hist, origin, days)  # type: ignore[arg-type]
-            balance = fc.simulate(built.plan, draws, seed=1000 * number + k).balance(built.start)
+            sim = fc.simulate(built.plan, draws, seed=1000 * number + k)
+            balance = sim.balance(built.start)
             paths = fc.quantile_paths(balance)
             actual = hist.cash_path(origin, days).path
             for h in HORIZONS:
@@ -241,6 +245,10 @@ def run(
                 tally.under[h].append(bool(real < paths[0.1][h - 1]))
                 tally.over[h].append(bool(real > paths[0.9][h - 1]))
                 tally.score[h].append(fc.interval_score(paths[0.1][h - 1], paths[0.9][h - 1], real, 0.2) / income)
+                for line in sim.flows:
+                    low, high = np.quantile(sim.line_total(line, 1, h), rf.INTERVALS[0.8])
+                    flowed = sum(f.value for f in home.flows if f.line == line and 0 < (f.on - origin).days <= h)
+                    tally.lines[(line, h)].append(bool(low - 0.01 <= flowed <= high + 0.01))
     return tally
 
 
@@ -273,6 +281,9 @@ def main() -> None:
     for h in HORIZONS:
         row = "".join(f"{tally.coverage(h, share):8.0%}" for share in rf.INTERVALS)
         print(f"{h:10}{row}{np.mean(tally.under[h]):8.0%}{np.mean(tally.over[h]):8.0%}{np.mean(tally.score[h]):8.3f}")
+    print("\n80 % range of each line, days ahead" + "".join(f"{h:6}" for h in HORIZONS))
+    for line in sorted({line for line, _ in tally.lines}):
+        print(f"  {line:32}" + "".join(f"{np.mean(tally.lines[(line, h)]):6.0%}" for h in HORIZONS))
 
 
 if __name__ == "__main__":

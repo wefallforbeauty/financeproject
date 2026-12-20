@@ -6,7 +6,7 @@ import calendar
 import re
 from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
-from functools import lru_cache
+from functools import cache, lru_cache
 
 from financeproject.core.text import fold
 from financeproject.errors import DateError
@@ -50,7 +50,7 @@ def month_start(d: date) -> date:
     return d.replace(day=1)
 
 
-@lru_cache(maxsize=None)
+@cache
 def _month_length(year: int, month: int) -> int:
     return calendar.monthrange(year, month)[1]
 
