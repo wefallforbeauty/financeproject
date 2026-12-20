@@ -20,7 +20,7 @@ from financeproject.ingest import learn
 from financeproject.ingest.rules import rule_matches
 from financeproject.ingest.transfers import Placed, movement_of, pair, place, place_all
 from financeproject.ledger.accounts import find_account
-from financeproject.ledger.models import Account, Posting, Transaction
+from financeproject.ledger.models import Account, ImportLink, Posting, Transaction
 from financeproject.ledger.queries import UNCATEGORIZED
 
 
@@ -57,7 +57,12 @@ def review(session: Session) -> list[ReviewItem]:
         select(Posting)
         .join(Account, Posting.account_id == Account.id)
         .where(Account.path.in_(UNCATEGORIZED))
-        .options(selectinload(Posting.transaction).selectinload(Transaction.postings).selectinload(Posting.account))
+        .options(
+            selectinload(Posting.transaction).options(
+                selectinload(Transaction.postings).selectinload(Posting.account),
+                selectinload(Transaction.import_link).selectinload(ImportLink.batch),
+            )
+        )
     )
     out = []
     for posting in postings:

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import Integer, cast, select
 from sqlalchemy.orm import Session, selectinload
 
 from financeproject.core.kinds import BALANCE_SHEET_TYPES
@@ -73,6 +73,9 @@ def pair(session: Session, movements: list[Movement]) -> dict[int, OtherSide]:
     if not movements:
         return {}
     margin = timedelta(days=TRANSFER_DAYS)
+    # either side of a transfer has a leg of the movement's amount; amounts are stored as text ("700", "700.00"), of which
+    # SQLite's cast takes the whole part, as int() does
+    whole_parts = {int(m.amount) for m in movements}
     whole: dict[tuple, list[tuple[Transaction, int]]] = defaultdict(list)
     waiting: dict[tuple, list[tuple[Transaction, Posting]]] = defaultdict(list)
     for tx in session.scalars(
@@ -80,10 +83,12 @@ def pair(session: Session, movements: list[Movement]) -> dict[int, OtherSide]:
         .where(
             Transaction.date >= min(m.on for m in movements) - margin,
             Transaction.date <= max(m.on for m in movements) + margin,
+            Transaction.postings.any(cast(Posting.amount, Integer).in_(whole_parts)),
         )
         .options(
             selectinload(Transaction.postings).selectinload(Posting.account),
             selectinload(Transaction.import_link).selectinload(ImportLink.batch),
+            selectinload(Transaction.installment_plan),
         )
     ):
         if len(tx.postings) != 2 or tx.postings[0].commodity_code != tx.postings[1].commodity_code:

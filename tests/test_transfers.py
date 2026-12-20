@@ -8,7 +8,7 @@ from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from financeproject.errors import FinanceError
 from financeproject.ingest.importer import Row, import_rows, undo_import
@@ -111,6 +111,29 @@ def test_transfers_entered_by_hand_are_found_on_the_statement(book):
                 monthly_rate=D("0.03"), kind="consumer_loan", disbursed=date(2026, 7, 20), disburse_to="Checking")
     paid_out = lines(s, BANK, (date(2026, 7, 20), "KREDI KULLANDIRIM", 100000))
     assert paid_out.matched_transfers == 1 and balances(s)[0] == D(115000)
+
+
+@pytest.mark.parametrize("by_hand, listed", [("700", "700.00"), ("1250.50", "1250.5"), ("0.75", "0.75"), ("999.99", "999.990")])
+def test_an_amount_is_the_same_however_it_is_written(book, by_hand, listed):
+    """Amounts are stored as they were written, and the ledger is asked only for those that can be the other side."""
+    s = book
+    record_transfer(s, D(by_hand), "Checking", "Bonus", DAY, "Paying the card")
+    for account, sign in ((BANK, "-"), (CARD, "")):
+        assert lines(s, account, (DAY, "ODEME", sign + listed), (DAY, "MARKET", "-3")).matched_transfers == 1
+
+
+def test_the_ledger_is_not_asked_once_for_every_line(book):
+    asked = []
+    event.listen(book.get_bind(), "before_cursor_execute", lambda *args: asked.append(args[2]))
+
+    def statements(rows: int) -> int:
+        lines(book, BANK, *((DAY + timedelta(days=i), f"SHOP {rows} {i}", -(i + 10)) for i in range(rows)))
+        book.expunge_all()
+        asked.clear()
+        assert len(review(book)) == uncategorized_count(book) >= rows
+        return len(asked)
+
+    assert statements(5) == statements(60)
 
 
 def test_a_rule_joins_the_two_lines(book):
