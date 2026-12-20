@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import csv
 import time
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -72,6 +73,8 @@ NO_ANSWER = (SourceError, httpx.HTTPError)
 """What a source raises when it cannot be reached or sends something else than expected."""
 REFRESH_DAYS = 7
 """The last days are asked for again: they can still change, or come late."""
+HOLIDAY_DAYS = timedelta(days=14)
+"""A holiday has a bulletin no further away than this on either side (in July 2021 nine days passed without one)."""
 
 
 @dataclass
@@ -104,6 +107,18 @@ def tcmb_currencies(session: Session) -> list[str]:
     return sorted({"USD"} | (used & tcmb_codes))
 
 
+def _holidays(absent: list[date], published: set[date]) -> set[date]:
+    """The days without a bulletin that were holidays: those between two days that have one. When the days around it have
+    none either, the source may be answering "not found" to everything."""
+    days = sorted(published)
+
+    def between(day: date) -> bool:
+        i = bisect_left(days, day)
+        return 0 < i < len(days) and day - days[i - 1] <= HOLIDAY_DAYS and days[i] - day <= HOLIDAY_DAYS
+
+    return {day for day in absent if between(day)}
+
+
 def update_fx(
     session: Session,
     client: httpx.Client,
@@ -132,20 +147,19 @@ def update_fx(
             return report
 
     have = {c: price_dates(session, c, "TRY") for c in codes}
-    holidays = days_without_bulletin(session)
+    known = days_without_bulletin(session)
     settled = (today or date.today()) - timedelta(days=REFRESH_DAYS)
-    days = [d for d in business_days(start, end) if d not in holidays and any(d not in have[c] for c in codes)]
-    fetched = missing = 0
+    days = [d for d in business_days(start, end) if d not in known and any(d not in have[c] for c in codes)]
+    fetched, absent, published = 0, [], set().union(*have.values())
     for i, day in enumerate(days):
         if progress and (i % 20 == 0 or i == len(days) - 1):
             progress(f"TCMB {day} ({i + 1}/{len(days)})")
         bulletin = tcmb.fetch_bulletin(client, day)
         if bulletin is None:
-            missing += 1
-            if day < settled:
-                remember_days_without_bulletin(session, {day})
+            absent.append(day)
         else:
             fetched += 1
+            published.add(day)
             for code in codes:
                 price = bulletin.price(code)
                 if price is None:
@@ -154,9 +168,11 @@ def update_fx(
                 report.count(upsert_price(session, code, "TRY", bulletin.date, price, "tcmb"))
         if pause and i < len(days) - 1:
             time.sleep(pause)
+    if holidays := _holidays([d for d in absent if d < settled], published):
+        remember_days_without_bulletin(session, holidays)
     report.messages.append(
         f"Currencies (TCMB): {', '.join(codes)}; {fetched} bulletins fetched, "
-        f"{missing} days without a bulletin (holiday or not published yet)."
+        f"{len(absent)} days without a bulletin (holiday or not published yet)."
     )
     return report
 

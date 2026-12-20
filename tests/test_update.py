@@ -60,15 +60,32 @@ def test_update_fx_from_tcmb_fetches_only_missing_days(session, fixtures):
         assert len(calls) == 7  # weekdays only
         assert report.added == 4  # 2 bulletins x 2 currencies
         assert price_dates(session, "USD", "TRY") == {date(2026, 10, 1), date(2026, 10, 8)}
-        for today, asked in ((date(2026, 10, 9), 5), (date(2026, 10, 20), 5), (date(2026, 10, 21), 0)):
+        for today, asked in ((date(2026, 10, 9), 5), (date(2026, 10, 20), 5), (date(2026, 10, 21), 1)):
             calls.clear()
             update.update_fx(session, client, *days, codes, pause=0, today=today)
-            # the days that had no bulletin are tried again, until they are a week old: then they were holidays
+            # the days that had no bulletin are tried again, until they are a week old: then they were holidays,
             assert len(calls) == asked, today
-        assert days_without_bulletin(session) == {date(2026, 10, d) for d in (2, 5, 6, 7, 9)}
+        # but for the last one, as long as nothing came after it
+        assert days_without_bulletin(session) == {date(2026, 10, d) for d in (2, 5, 6, 7)}
+        upsert_price(session, "USD", "TRY", date(2026, 10, 12), Decimal("49.2"), "tcmb")
+        for asked in (1, 0):
+            calls.clear()
+            update.update_fx(session, client, *days, codes, pause=0, today=date(2026, 10, 21))
+            assert len(calls) == asked
     book = load_pricebook(session)
     assert book.resolve("USD", date(2026, 10, 9)).value == Decimal("49.1267")
     assert book.resolve("EUR", date(2026, 10, 7)).value == Decimal("55.2967")
+
+
+def test_a_source_that_finds_nothing_makes_no_holidays(session):
+    """A bulletin server that answers "not found" to every day, for a while, must not close those days for good."""
+    down = httpx.MockTransport(lambda request: httpx.Response(404))
+    for day in (date(2026, 7, 1), date(2026, 9, 10)):  # two days that have a price, ten weeks apart
+        upsert_price(session, "USD", "TRY", day, Decimal("45"), "tcmb")
+    with make_client(transport=down) as client:
+        report = update.update_fx(session, client, date(2026, 6, 1), date(2026, 9, 30), ["USD"], pause=0, today=date(2026, 10, 30))
+    assert report.added == 0 and "86 days without a bulletin" in report.messages[0]
+    assert days_without_bulletin(session) == set()
 
 
 def test_update_fx_uses_evds_with_a_key(session):
