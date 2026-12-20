@@ -1,1 +1,2 @@
-<tr class="done"><td colspan="5">✓ {{ label }} → {{ category|short }}</td></tr>
+<tr class="done"><td colspan="5">✓ {{ label }} → {{ category|short }}{% if joined %} · {{ _("joined with its line from the other account") }}{% endif %}</td></tr>
+{% if joined %}<tr id="line-{{ joined }}" hx-swap-oob="delete"></tr>{% endif %}

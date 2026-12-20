@@ -55,6 +55,7 @@ from financeproject.web.forms import (
     month_range,
     month_value,
     optional,
+    percent_value,
 )
 from financeproject.web.i18n import translator
 from financeproject.web.views.dashboard import coming_text
@@ -332,6 +333,8 @@ def ratio_texts(ratio, _) -> dict:
                 "net worth {growth}, CPI {inflation} ({start} – {end})", growth=percent(detail["growth"] / 100, 1, sign=True),
                 inflation=percent(detail["inflation"] / 100, 1, sign=True), start=detail["start"], end=detail["end"],
             )
+            if detail["added"]:
+                extra += ", " + _("without the {added} TRY of accounts added to the ledger since", added=money(detail["added"], 0))
         note = f"{_(note)}; {extra}"
     else:
         note = _(note) if note else ""
@@ -359,7 +362,7 @@ def ratios_page(request: Request, on: str = Query("", alias="date"), months: int
     inputs = [(label, getattr(report, attr)) for label, attr in RATIO_INPUTS]
     return _page(
         request, "reports_ratios.html", "ratios", report=report, ratios=[ratio_texts(r, _) for r in report.ratios],
-        inputs=inputs, at=at, months=months_, first=report.start + timedelta(days=1),
+        inputs=inputs, at=at, months=months_, covered=money(report.months, 0 if report.months % 1 == 0 else 1),
     )
 
 
@@ -436,7 +439,7 @@ def _forecast_inputs(days: int | None, buffer: str, on: str, inflation: str) -> 
         if keep < 0:
             raise FinanceError("The amount to keep cannot be negative.")
         out["buffer"] = float(keep)
-    out["inflation"] = float(amount_value(inflation, "inflation", positive=False) / 100) if optional(inflation) else None
+    out["inflation"] = float(percent_value(inflation, "inflation", negative=True)) if optional(inflation) else None
     return out
 
 
@@ -478,6 +481,8 @@ def _expected_payments(f, _) -> list[dict]:
                 notes.append(_("{parts} of it installments", parts=money(k.parts, 0)))
         elif k.kind == "loan":
             notes.append(_("loan installment"))
+        elif k.raised:
+            notes.append(_("with the raise expected by then"))
         rows.append({"known": k, "notes": "; ".join(notes)})
     return rows
 

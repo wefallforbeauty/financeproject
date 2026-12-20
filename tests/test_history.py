@@ -1,7 +1,10 @@
 """Editing transactions, the change history, searching, import records and undo, category review."""
 
+import os
+import sqlite3
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
@@ -15,7 +18,14 @@ from financeproject.ingest.importer import import_statement, import_views, undo_
 from financeproject.ingest.review import accept_confident, categorize, review
 from financeproject.ingest.rules import add_rule
 from financeproject.ledger.accounts import close_account, create_account, find_account
-from financeproject.ledger.db import auto_backup, init_db, make_engine, session_scope
+from financeproject.ledger.db import (
+    auto_backup,
+    backup,
+    create_ledger,
+    init_db,
+    make_engine,
+    session_scope,
+)
 from financeproject.ledger.history import (
     DELETE,
     EDIT,
@@ -136,6 +146,11 @@ def test_search(book):
     assert [r.description for r in find_transactions(s, text="iyi bakkal")[0]] == ["ŞEKER"]
     assert [r.description for r in find_transactions(s, text="450")[0]] == ["ŞEKER"]
     assert [r.description for r in find_transactions(s, text="12,5")[0]] == ["Simit"]
+    # an amount as either number format shows it
+    for shown in ("30.000,00", "30,000.00", "30.000", "30,000", "30000", "₺30.000"):
+        assert [r.description for r in find_transactions(s, text=shown)[0]] == ["Salary"], shown
+    # a sign in the text is looked for, not a wildcard
+    assert find_transactions(s, text="100%")[1] == find_transactions(s, text="S_mit")[1] == find_transactions(s, text="%")[1] == 0
     rows, total = find_transactions(s, limit=2)
     assert total == 5 and [r.date for r in rows] == [date(2026, 5, 10), date(2026, 5, 9)]
     assert find_transactions(s, start=date(2026, 5, 2), end=date(2026, 5, 9))[1] == 2
@@ -204,7 +219,7 @@ def test_review_suggests_and_categorizes(bank, fixtures):
     with pytest.raises(FinanceError, match="no uncategorized leg"):
         categorize(s, target.transaction.id, "Groceries")
     before = uncategorized_count(s)
-    assert accept_confident(s) == 1 and uncategorized_count(s) == before - 1
+    assert len(accept_confident(s)) == 1 and uncategorized_count(s) == before - 1
 
 
 def test_a_refund_goes_back_to_its_expense_category(bank):
@@ -213,8 +228,10 @@ def test_a_refund_goes_back_to_its_expense_category(bank):
     categorize(s, refund.id, "Groceries")  # money back from a shop: less spent on groceries
     assert {p.account.path: p.amount for p in refund.postings}["Expenses:Food:Groceries"] == Decimal(-120)
     other = record_expense(s, Decimal(10), "Expenses:Uncategorized", "Ziraat Checking", date(2026, 9, 29), "X")
-    with pytest.raises(FinanceError, match="income or expense"):
-        categorize(s, other.id, "Ziraat Checking")
+    with pytest.raises(FinanceError, match="the account at the other end"):
+        categorize(s, other.id, "Ziraat Checking")  # a transfer, but not to itself
+    with pytest.raises(FinanceError, match="or one of your accounts, not Equity:Opening Balances"):
+        categorize(s, other.id, "Equity:Opening Balances")
 
 
 def test_automatic_backups_keep_the_newest(tmp_path):
@@ -226,6 +243,26 @@ def test_automatic_backups_keep_the_newest(tmp_path):
     made = [auto_backup(db, target, keep=3) for _ in range(5)]
     left = sorted(target.glob("ledger-auto-*.sqlite"))
     assert left == made[-3:] and all(p.stat().st_mode & 0o777 == 0o600 for p in left)
+
+
+def test_ledgers_and_their_copies_are_private_before_anything_is_in_them(tmp_path, monkeypatch):
+    modes = {}
+    connect = sqlite3.dbapi2.connect
+
+    def spy(path, *args, **kwargs):
+        modes.setdefault(Path(path).name.split("-")[0], Path(path).stat().st_mode & 0o777)
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3.dbapi2, "connect", spy)  # what SQLAlchemy opens a ledger with
+    monkeypatch.setattr(sqlite3, "connect", spy)
+    old = os.umask(0)
+    try:
+        create_ledger(tmp_path / "ledger.sqlite")
+        assert modes.pop("ledger.sqlite") == 0o600
+        backup(tmp_path / "ledger.sqlite", tmp_path / "backups", "copy")
+        assert modes["ledger"] == 0o600
+    finally:
+        os.umask(old)
 
 
 def test_closing_an_account(book):

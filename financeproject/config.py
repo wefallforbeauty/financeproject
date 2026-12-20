@@ -20,6 +20,7 @@ variable. ``FINANCEPROJECT_DATA_DIR``, ``FINANCEPROJECT_CONFIG_DIR`` and
 from __future__ import annotations
 
 import os
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -111,10 +112,22 @@ def theme() -> str:
     return get_setting("display", "theme", "auto")
 
 
+def write_private(path: Path, text: str) -> None:
+    """Write a file that only the user can read, in one step: a write cut short leaves the file that was there."""
+    path = path.resolve()  # a link to a file kept elsewhere stays a link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, new = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")  # readable only by the user
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(new, path)
+    finally:
+        Path(new).unlink(missing_ok=True)
+
+
 def save_setting(section: str, key: str, value: str) -> Path:
     """Write one string setting, keeping the others. The file is readable only by the user."""
     path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     settings = load_settings()
     settings.setdefault(section, {})[key] = value.strip()
     lines: list[str] = []
@@ -126,10 +139,7 @@ def save_setting(section: str, key: str, value: str) -> Path:
             escaped = str(v).replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'{k} = "{escaped}"')
         lines.append("")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(lines))
-    os.chmod(path, 0o600)
+    write_private(path, "\n".join(lines))
     return path
 
 

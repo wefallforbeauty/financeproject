@@ -119,7 +119,10 @@ def create_account(
 
 
 def get_account(session: Session, path: str) -> Account | None:
-    return session.scalar(select(Account).where(Account.path == normalize_path(path)))
+    """The account with this path; as in ``create_account``, case, accents and Turkish letters do not tell two apart."""
+    p = normalize_path(path)
+    exact = session.scalar(select(Account).where(Account.path == p))
+    return exact or session.scalar(select(Account).where(func.fold(Account.path) == fold(p)))
 
 
 def get_or_create_account(session: Session, path: str, **kwargs) -> Account:

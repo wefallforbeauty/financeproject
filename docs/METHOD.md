@@ -1,4 +1,4 @@
-# Method (version 06)
+# Method (version 07b)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -146,9 +146,9 @@ The second method can be chosen with `--cpi-method monthly`.
 
 ### 5.5 The Fisher equation
 
-The real interest rate or real return is $(1+i)/(1+\pi) - 1$ (Fisher 1930). In
-this version it exists only as a function; the debt (02) and investment (03)
-modules will use it.
+The real interest rate or real return is $(1+i)/(1+\pi) - 1$ (Fisher 1930). The
+real cost of a loan uses it (§21). The returns in real TRY (§24) are taken from
+values at constant prices, which comes to the same.
 
 ## 6. Liquidity
 
@@ -199,8 +199,23 @@ repeated separator, or one separator not followed by exactly three digits
 decides it. A file whose amounts are all like `1.234` (1,234 or 1.234?) has to
 be given the separator explicitly; values that disagree are an error.
 
+An amount typed by hand has no column to be compared with
+(`core.money.typed_amount`). One separator with three digits after it is read
+as the number format in use writes it: where thousands are written with a dot,
+`1.250` is 1,250. Where the dot is the decimal point, `12.345` is 12.345 (grams
+of gold), but `10.000` and `1.250` are refused, and both meanings are named:
+nobody types the last zero of 10 or 1.25, so it is more likely thousands in the
+other format, and a guess would be wrong by a factor of a thousand. A thousands
+separator always has to separate thousands (with a decimal comma `12.50` is an
+error, not 1250), and percentages are read without thousands (`3.495` is three
+and a half per cent).
+
 Categorization rules ignore case and Turkish letters. Rules are tried by
-priority and the first match wins.
+priority and the first match wins. A rule that points to the account the
+statement is of, or to an account in another unit, is passed over.
+
+The two statements of a transfer between one's own accounts are one
+transaction in the ledger: §22.
 
 ## 8. Bank statements
 
@@ -220,10 +235,11 @@ Before anything is imported:
    the sums of the lines read.
 
 The balance before the first line, $B_1 - x_1$, can start a new account
-(`--opening`). After the import the ledger's balance of the account at the end
-of the statement's period is compared with the bank's closing balance; on a
-dry run the comparison uses the balance the import would produce. This is the
-bank reconciliation of bookkeeping, done for every statement.
+(`--opening`). After the import the ledger's balance of the account on the last
+day of the statement's period, or today if the period is not over yet, is
+compared with the bank's closing balance; on a dry run the comparison uses the
+balance the import would produce. This is the bank reconciliation of
+bookkeeping, done for every statement.
 
 **Ziraat Bankası** (`banks/ziraat.py`). The table has the columns Tarih,
 Fiş No, Açıklama, İşlem Tutarı (Tutar in HTML) and Bakiye, newest line first,
@@ -349,12 +365,23 @@ principal plus the interest and fees paid with it. Debt over assets is shown
 as well: a household with negative net worth is insolvent (DeVaney & Lytton
 1995).
 
+**Which months.** Income, expenses and debt payments are those of the last
+twelve whole months (or the number asked for) before the day of the balances,
+or of as many whole months as the ledger has, and the report says which. A
+month that is not over is left out: its salary may have come and most of its
+expenses not, which would move the ratios from one week to the next. A ledger
+whose income and expenses begin in the first seven days of a month has the
+whole of that month. Before its first whole month is over, the days since the
+first entry are taken for the part of a month they are, and with less than half
+a month nothing is said about the expenses of a month.
+
 **Limits.** The benchmarks come from US planners in 1996, so they are signals
 for a closer look, not rules. Salaries are recorded after tax, which matches
 the paper's debt ratios (after-tax income) but not its savings ratio (gross
 income; the paper found the same 10 % median for both). Inflation protection
 compares the twelve months up to the latest published CPI month and needs net
-worth a year earlier.
+worth a year earlier; what an account held when it was added to the ledger
+since then is not counted as growth.
 
 ## 13. Recurring payments
 
@@ -379,14 +406,31 @@ dates:
 3. A series of two occurrences also needs amounts within 10 % of each other,
    so that two visits to a shop half a year apart do not count.
 
-The median is robust to a single late, early or doubled payment. The amount is
-"fixed" if all amounts lie within 2 % of their median, otherwise "variable";
-the next amount expected is the median of the last three. The next date is one
-period after the last payment; for calendar periods on the median day of the
-month of the last three payments, clamped to the month's length. A series is
-late once that date has passed by more than the tolerance, and stopped once a
-whole period has passed. `finance upcoming` lists the expected payments of the
-next days and the card installments falling due.
+The median is robust to a single late, early or doubled payment.
+
+**The amount** is "fixed" when it stays the same (within 2 %) from one payment
+to the next, apart from at most one change in three payments: a subscription,
+a rent or a salary between two raises. A change holds if the payment after it
+is not back at the amount before (a bonus is); one that came with the last
+payment is taken to hold, unless more of the earlier changes did not than did.
+The amount expected next is the one that holds now. An amount that is not fixed
+is "variable", and the median of the last three is expected.
+
+**The next date** is one period after the last one. For calendar periods the
+payments have a day of the month: the one the last three are nearest to,
+counted across the end of the month, where the last day of a month stands for
+the days it does not have. A rent paid on 1 February, 1 March and 31 March is
+due on the 1st, one paid on 31 January, 28 February and 1 April on the last
+day. A payment made up to ten days before that day is that day's, paid early; one
+made before that is the month before's, paid late. The later dates are counted
+from there and not from each other, so that the 31st does not become the 28th
+after a February.
+
+A series is late once its date has passed by more than the tolerance, and
+stopped once a whole period has passed; until it is late, a payment whose day
+has passed is listed as not entered yet. `finance upcoming` lists the expected
+payments of the next days, those whose day has passed and the card installments
+falling due.
 
 ## 14. Learned categories
 
@@ -414,14 +458,14 @@ applied when its posterior probability reaches 80 %.
 (Zadrozny & Elkan 2001), so the threshold is checked empirically, with
 prequential ("test then train") evaluation (Dawid 1984): the ledger is walked
 in date order, each transaction is guessed from the earlier ones only, and
-then learned. On the demo household (216 categorized transactions, shops
-with generic names):
+then learned. On the demo household (the year of the README, 207 categorized
+transactions, shops with generic names):
 
 | Measure | Value |
 |---|---|
-| Right, among all guesses | 90.7 % |
-| Guesses reaching 80 % | 79.6 % of the transactions |
-| Right, among those | 98.8 % |
+| Right, among all guesses | 90.8 % |
+| Guesses reaching 80 % | 78.7 % of the transactions |
+| Right, among those | 98.7 % |
 
 Beancount's smart_importer uses a linear support vector machine on similar
 features. Naive Bayes was chosen because it needs no extra dependency, learns
@@ -581,7 +625,9 @@ over the last twelve months; `--inflation` sets another expectation. These are
 statements about purchasing power under that assumption, not forecasts: at
 30 % inflation the 3.49 % loan above still costs 31 % a year in real terms.
 `finance debt` lists every debt this way; a card's balance also shows how much
-of it is installments billed in later months (§11).
+of it is installments billed in later months (§11). A loan in another currency
+is listed in that currency and left out of the totals, the real rate and the
+plans of §20: $\pi$ is the lira's inflation, not that currency's.
 
 ## 22. Credit card lists
 
@@ -618,13 +664,30 @@ its day (§11), so:
   an expense of $a_i$, with a note; the following months are booked the same
   way when their lists are imported.
 
-**Payments and transfers.** With `--payments-from` the card's payments become
-transfers from that account. A row whose counter account is another asset or
-liability account is a transfer; if the ledger already has a transaction of
-exactly two legs moving the same amount between the same two accounts within
-3 days (say, from the bank account's statement, where a rule sent the card
-payment to the card), the row is skipped. Each such transaction is matched at
-most once per import.
+**Payments and transfers.** Money paid from the bank to the card stands on both
+statements and is one transaction in the ledger, whichever statement comes
+first (`ingest/transfers.py`). What says that a line is a transfer, and to
+where, is a rule that points to an account of one's own, or `--payments-from`
+for a card's payments; a line about which nothing is known may be one, too.
+Before it is booked, its other side is looked for among the transactions of
+exactly two legs with the opposite amount, at most 3 days away. It is
+
+- *whole*, with both legs on accounts of one's own, entered by hand or booked
+  from the other account's statement: the line adds nothing; or
+- *waiting*: the other account's line alone, its second leg without a category.
+  The line is what it waited for, and that leg goes to the line's account. The
+  other end has to be known for this: a lone amount somewhere else could be
+  anything.
+
+Two lines of the same account's statements are never the two sides of one
+transfer, however alike: an account shows each movement once, so a second
+payment of the same sum two days later is a second payment. Lines whose other
+end is known choose first, then those nearest in days, and no transaction is
+the other side of two lines. The same is done later, when a line without a
+category is given an account of one's own by a rule or by hand: if the other
+side waits in the ledger, the two become one transaction (the history keeps a
+copy of the one deleted); if the ledger has the whole transfer, nothing is
+changed and the program says which transaction holds it.
 
 ## 23. Fund and share prices
 
@@ -1319,37 +1382,53 @@ A flow is of one of three kinds, and a plan has some of each.
 
 **Recurring payments.** The series of §13 (a salary, a rent, a bill, a fund bought every month), with the same period rules. A series that has stopped, or whose next date has passed by more than $\max(\text{tolerance}, \text{period}/3)$, is left out as more likely ended than late; a payment that is late by less is expected on the first day. A repayment of a debt cannot be more than what is still owed, so it ends when the debt does.
 
-*The amount.* A fixed series (all amounts within 2 % of their median) is that amount, on its day, whatever prices do. For a variable series the amounts $x_1, \dots, x_n$ (the last 13) are first put into the prices of the last month the CPI is known for (§5.4), so that inflation is not taken for noise. The usual amount $\bar x$ and the ratios to draw from are then found:
+The payments to come are drawn one after another in every future, because what one of them is says something about the next: a rent that goes up in October is the new rent in November, and a bill that has crept up does not start from the old level again.
 
-- With $m_b(k)$ the median of the $b$ amounts before $x_k$, the error of "the next is the median of the last $b$" is $e_b = \overline{|\ln (x_k / m_b(k))|}$ over $k = 2, \dots, n$. The usual amount is the median of the last three ($b = 3$), which is steady against the noise of one month, unless there are at least three comparisons and $e_1 < 0.8 e_3$, in which case it is the last amount ($b = 1$): a bill that moves in steps (the heating starts) is better told by the last one, when the median of three takes two months to catch up.
-- The ratios are $\rho_k = x_k / m_b(k)$. A bill that steps up has two or three ratios far above one and the rest near it, and drawing from them would send one future bill in three up by the whole step once more. With $\ell_k = \ln \rho_k$, $\tilde\ell$ their median and $s = \max(1.4826 \mathrm{MAD}(\ell), 0.2)$ (the robust standard deviation, Rousseeuw & Croux 1993, with a least value), the ratios with $\lvert \ell_k - \tilde\ell \rvert > 3s$ are left out as a level shift or a one-off (the rule of Hampel's identifier, Davies & Gather 1993); the others are divided by their median, so that a climb is not drawn as a ratio either: $r_k = \exp(\ell_k - \mathrm{median}(\ell_{\text{kept}}))$.
-- The amount drawn on a due date is $\bar x \cdot r \cdot P(t)$, with $r$ one of the $r_k$ drawn at random and $P(t)$ the price level of §33.5.
+*An amount that stays the same* (a fixed series of §13: a rent, a subscription, a salary) is the amount that holds now until a raise, whatever prices do. When the raises come is told best by the payment of the year before, as contracts are renewed and salaries reviewed in a month of their own. Of the past payments that came a year after a raise let $n_1$ be the number and $r_1$ those that came with a raise again, and of all the others $n_0$ and $r_0$. The chance that a payment comes with a raise is
 
-On a ledger of one year the first version, which drew from the raw ratios, expected 30 to 40 % more expenses than were paid in the next 30 days, because of a gas bill that went from hundreds to thousands; with this rule the forecast error of the 30 and 60 day backtest fell from 5,780 and 16,976 to 1,622 and 5,294 (the balance staying put: 4,643 and 16,436).
+$$q_1 = \frac{3 + r_1}{4 + n_1} \quad \text{a year after a raise}, \qquad q_0 = \frac{\frac12 + r_0}{\frac12 Y / g + n_0} \quad \text{otherwise},$$
 
-*Seasons.* A monthly bill that follows the season is better forecast as what it was a year before. For the last up to twelve months that have the same month a year before them, $\varepsilon_{\text{level}} = \overline{|\ln (x_k / m_3(k))|}$ is compared with $\varepsilon_{\text{season}} = \overline{|\ln (x_k / x_{k-12})|}$. If at least six months can be compared and $\varepsilon_{\text{season}} < 0.7 \varepsilon_{\text{level}}$, the amount expected for a month is that of the month a year before, times a ratio drawn from the $x_k / x_{k-12}$; a bill with no season never passes the test. It takes two years of ledger to show a season: with one year a heating bill is the usual amount of the autumn.
+with $g$ the days from one payment to the next and $Y = 365.25$. The numbers added are a guess to start from, worth four payments and half a year of them: three raises in four a year after one, and one a year among the others. They are the program's own choice, and a few payments outweigh them. A raise at $t$ makes the amount $\max \bigl( 1, \rho P(t) / P(t_0) \bigr)$ times as large, with $P(t) / P(t_0)$ the rise of prices since the last one (or since the series began) and $\rho$ drawn from what the past raises were over the rise of prices before them, and from 0.85, 1 and 1.15. It never makes it smaller: cuts in nominal terms are rare, of wages at least (Dickens et al. 2007). Without a CPI a raise is one of the past ones. A past payment that was out of line, with the next one back at the old amount (a bonus), is no raise: as often as that happened a payment to come is out of line too, by one of the same ratios. A debt paid back in equal parts is not raised. The list of payments shows the amount with a raise when the chance of one is a half or more.
 
-*The day.* A monthly payment falls on its usual day (the median day of the last three), moved by an offset drawn from the last twelve deviations from it; a payment of any other period is on its date exactly.
+*An amount that differs every time* (a bill). The amounts $x_1, \dots, x_n$ (the last 13) are first put into the prices of the last month the CPI is known for (§33.5), so that inflation is not taken for noise. The usual amount and the ratios to draw from are then found:
+
+- With $m_b(k)$ the median of the $b$ amounts before $x_k$, the error of "the next is the median of the last $b$" is $e_b = \frac{1}{n-1} \sum_{k=2}^{n} \lvert \ln (x_k / m_b(k)) \rvert$. The usual amount is the median of the last three ($b = 3$), which is steady against the noise of one month, unless there are at least three comparisons and $e_1 < 0.8 e_3$, in which case it is the last amount ($b = 1$): a bill that moves in steps (the heating starts) is better told by the last one, when the median of three takes two months to catch up.
+- The ratios are $\rho_k = x_k / m_b(k)$. A bill that steps up has two or three ratios far above one and the rest near it, and drawing from them would send one future bill in three up by the whole step once more. With $\ell_k = \ln \rho_k$, $\tilde\ell$ their median and $s = \max(1.4826 \mathrm{MAD}(\ell), 0.2)$ (the robust standard deviation, Rousseeuw & Croux 1993, with a least value), the ratios with $\lvert \ell_k - \tilde\ell \rvert > 3s$ are left out as a level shift or a one-off (the rule of Hampel's identifier, Davies & Gather 1993). Of the $m$ that are kept the median is taken off, so that a climb is not drawn as a ratio either. Measured from their own middle they look closer together than they are, so they are spread out again: $r_k = \exp \bigl( (\ell_k - \mathrm{median}(\ell)) \sqrt{m / (m-1)} \bigr)$.
+- The next amount is the usual one times a ratio drawn at random, and it then counts as a past amount itself: $x_{n+1} = m_b(n+1) r$, $x_{n+2} = m_b(n+2) r'$ with $x_{n+1}$ among the $b$ before it, and so on. The level of a bill can so wander as it has before, and what is further away is less certain. What is paid on day $t$ is $x_{n+j} P(t)$, with $P(t)$ the price level of §33.5.
+
+On a ledger of one year the first version, which drew from the raw ratios, expected 30 to 40 % more expenses than were paid in the next 30 days, because of a gas bill that went from hundreds to thousands; leaving the steps out brought the error of the 30 and 60 day backtest down to a third of what it was.
+
+*Seasons.* A monthly bill that follows the season is better forecast as what it was a year before. For the last up to twelve months that have the same month a year before them, the mean of $\lvert \ln (x_k / m_3(k)) \rvert$, $\varepsilon_{\text{level}}$, is compared with that of $\lvert \ln (x_k / x_{k-12}) \rvert$, $\varepsilon_{\text{season}}$ (two payments of one month are added up first). If at least six months can be compared and $\varepsilon_{\text{season}} < 0.7 \varepsilon_{\text{level}}$, the amount expected for a month is that of the month a year before, times a ratio from the $x_k / x_{k-12}$; a bill with no season never passes the test. The ratios are drawn as they followed each other, from one drawn at random on: a winter that is colder than the last is so for more than a month. It takes two years of ledger to show a season: with one year a heating bill is the usual amount of the autumn.
+
+*The day.* A monthly payment falls on its usual day (§13), moved by an offset drawn from its last twelve deviations from it, of those that leave it after the origin: what has not come by then is not early any more. A payment due shortly after the last day of the forecast is in the plan too, as it may come early. A payment of any other period is on its date exactly.
 
 ### 33.3 Credit cards
 
-Spending on a card leaves cash when the card is paid. For a card with a statement closing on day $c$ and usually paid on day $p$ of the month, one payment is what was bought in the statement period (between the closing before and this one), plus the installments billed in the month of payment (the whole of an installment purchase is not a purchase here, only its parts are billed, §11); the part of the period after the origin is drawn from the card's own spending (§33.4). A payment falls on the first day after the closing that is day $p$ of a month; in a month too short to have that day it falls on the month's last day, or on the day after the closing when the closing was on that last day.
+Spending on a card leaves cash when the card is paid. For a card with a statement closing on day $c$ and usually paid on day $p$ of the month, one payment is what was bought in the statement period (between the closing before and this one), plus the installments billed in the month of payment (the whole of an installment purchase is not a purchase here, only its parts are billed, §11). The part of the period after the origin is drawn from the card's own spending (§33.4). Installment purchases still to be made will be billed too: for every number $k$ of months that a part was billed after its purchase, the parts billed with a delay of $k$ are a pool of their own by the week of the purchase, and the weeks of the month that is $k$ months before the payment's and not over yet are drawn from it. Left out, as they were at first, the bills were too small and the cash looked better the further away. A payment falls on the first day after the closing that is day $p$ of a month; in a month too short to have that day it falls on the month's last day, or on the day after the closing when the closing was on that last day.
 
 The closing day is found from the card's past payments $P_j$ (the last 12 besides the first, which may include a balance carried over and only opens the first window). For every candidate day $c = 1, \dots, 31$ (the last day of a month that is shorter) the purchases of each window are added up, $S_c(j)$, and
 
 $$E(c) = \sum_j \bigl| P_j - S_c(j) - I_j \bigr| ,$$
 
-with $I_j$ the installments billed that month; the day with the smallest error is taken (the latest when several tie). At least four payments are needed: with three, several days of the month tie too easily. The fit counts as found when $E(c) / \sum_j P_j \le 0.3$, and the page then tells the share left unexplained. A card that fails either test, or is not in lira, is treated like the other flows, and a note names it. This rule is the program's own; no reference was found for it.
+with $I_j$ the installments billed that month; the day with the smallest error is taken (the latest when several tie). At least four payments are needed: with three, several days of the month tie too easily. The fit counts as found when $E(c) / \sum_j P_j \le 0.3$, and the page then tells the share left unexplained. A card that fails either test, or is not in lira, is treated like the other flows, and a note names it. What each past payment was over its purchases and installments, $P_j - S_c(j) - I_j$ (a fee, a part carried over), is drawn with every bill to come; it is zero when the payments follow the purchases. This rule is the program's own; no reference was found for it.
 
 ### 33.4 Everything else: weeks drawn again in blocks
 
-What has no schedule (groceries paid in cash, irregular transfers, purchases of funds and shares, windfalls) is kept as a pool for each line: the totals of each of the last $n \le 52$ weeks, in the prices of the origin, with the weeks that end at the ledger's last transaction. A series of §13 is never in a pool, nor is a loan payment or the payment of a modeled card; a card's purchases make a pool of their own.
+What has no schedule (groceries paid in cash, irregular transfers, purchases of funds and shares, windfalls) is kept as a pool for each line: the totals $w_1, \dots, w_n$ of the last $n \le 52$ weeks, in the prices of §33.5, the last week ending at the ledger's last transaction. A series of §13 is never in a pool, nor is a loan payment or the payment of a modeled card; a card's purchases make pools of their own.
 
-The future weeks are drawn from the past ones with the circular block bootstrap (Künsch 1989 for the blocks; Politis & Romano 1992 for the wrap-around): blocks of $\ell = \min(4, \max(1, \lfloor n/3 \rfloor))$ consecutive weeks, each starting at any week, so that what follows what is kept. All the pools and the cards' purchases use the same drawn weeks, so that a week of heavy spending is heavy in all of them. A week's total is spread evenly over its seven days. Efron's bootstrap (1979) without blocks would draw weeks as if independent, which understates the spread of a month when heavy weeks come together.
+The future weeks are drawn from the past ones with the circular block bootstrap (Künsch 1989 for the blocks; Politis & Romano 1992 for the wrap-around): blocks of $b = \min(4, \max(1, \lfloor n/3 \rfloor))$ consecutive weeks, each starting at any week, so that what follows what is kept. All the pools and the cards' purchases use the same drawn weeks, so that a week of heavy spending is heavy in all of them. A week's total is spread evenly over its seven days. Efron's bootstrap (1979) without blocks would draw weeks as if independent, which understates the spread of a month when heavy weeks come together.
+
+Weeks drawn from the past have the past's mean. A household spends more or less than it did, and over a quarter that is the larger part of what is not known. So in every future the whole past is drawn once more in the same way, and the weeks are moved by what that does to the mean. With $\bar w$ the mean of the past, $i_t$ the weeks drawn for the future and $\bar w^{\ast}$ the mean of the past drawn once more,
+
+$$w_{n+t} = \bar w + \sqrt{\frac{n}{n-b}} \bigl( (w_{i_t} - \bar w) + (\bar w^{\ast} - \bar w) \bigr) .$$
+
+The root makes up for a sample lying nearer to its own mean than to the true one: for independent weeks the mean of a block has $1 - b/n$ times the variance about $\bar w$ that it has about the true mean.
 
 ### 33.5 Prices
 
-Amounts that are not fixed (variable bills, the pools, the card purchases) follow prices; fixed ones do not. Amounts are held in the prices of the last month the CPI is known for. From there to the horizon every month's inflation is one of the monthly rates of the last twelve months of the CPI, drawn independently month by month, and prices move at a constant rate within a month; so what prices will do is as uncertain as it was lately. With fewer than six monthly changes of the CPI the prices are held constant, and the forecast says "no CPI" (and, with no CPI at all, notes it). With a rate given (`--inflation`) it is the same every month, and the draw is a smooth path. The yearly rate shown is the twelve monthly changes compounded.
+Variable bills, the pools and the card purchases follow prices; fixed amounts follow them only with a raise. All are held in the prices of the last month the CPI is known for at the origin. The index of a month comes out on the third of the next month or the first working day after it, and is taken as known from the fifth on, in a backtest too. An amount paid in a month with an index is converted with the daily price level of §5.4. For one paid later prices are taken to have risen since the middle of that last month at the rate expected from there on, the geometric mean of the rates below: last week's bill is not in the prices of six weeks ago.
+
+From there to the horizon every month's inflation is one of the monthly rates of the last twelve months of the CPI, drawn independently month by month, and prices move at a constant rate within a month; so what prices will do is as uncertain as it was lately. With fewer than six monthly changes of the CPI the prices are held constant, and the forecast says "no CPI" (and, with no CPI at all, notes it). With a rate given (`--inflation`) it is the same every month, and the draw is a smooth path. The yearly rate shown is the twelve monthly changes compounded.
 
 ### 33.6 The ranges
 
@@ -1365,15 +1444,27 @@ A forecast is only worth the ranges' having held when it was tried. The backtest
 
 Two forecasts with no structure are scored beside it. *No calendar:* the net flow over any $h$ days is whatever it was over any $h$ consecutive days of the last 180 (all the runs of $h$ days, as changes from the balance at the origin; no payment day is known). *The balance stays:* the median error of "no change". The first has ranges that hold nearly as often as their headings, and they are far too wide to use; what the forecast has to show is that it is much narrower and still holds.
 
-The forecasts of a backtest overlap (60 days each, 14 days apart), so a coverage of 14 forecasts is not the coverage of 14 independent ones; with so few the figures are a guide, not a test. Intervals that hold less often than their heading are too narrow, as empirical intervals usually are, because they leave out that the model itself may be wrong (Chatfield 1993); the page says to take the ranges as a floor on the uncertainty.
+The forecasts of a backtest overlap (60 days each, 14 days apart), so a coverage of 14 forecasts is not the coverage of 14 independent ones; with so few the figures are a guide, not a test. Intervals that hold less often than their heading are too narrow, as empirical intervals usually are, because they leave out that the model itself may be wrong (Chatfield 1993); the backtest says to take such ranges as a floor on the uncertainty.
 
 ### 33.8 What the checks showed
 
 The plan was built by a function that sees only the ledger up to the origin, and a test deletes everything after an origin and checks that the plan is the same. The scores are worked by hand in the tests (coverage, interval score, pinball loss); the statement day is found in seven cases, with noise and with installments, and the statements and payment days that follow each other are checked for every day of the month in a property test (it found a payment day, the 29th, that a short February does not have).
 
-On the demo household of one year (14 forecasts of 60 days, 1,000 draws) the ranges of 50, 80, 90 and 95 % held on 58, 79, 94 and 98 % of the 840 days, and on 36, 71, 86 and 93 % of the days 60 days ahead; the error was 2,331 against 28,987 without a calendar and 29,733 for "the balance stays", the interval score 10,768 against 123,316. On two years (34 forecasts of 60 days, 71 of 30) they held on 35, 61, 73 and 80 % (60 days) and on 45, 69, 80 and 87 % (30 days), with an error of 3,628 and 1,440 against 30,303 and 30,081 without a calendar and 32,495 and 32,265 for "the balance stays". So the forecast is far nearer than a forecast without a calendar and its ranges are far narrower, but beyond a month they hold less often than their headings: they are narrow. The demo household is regular, which is why the errors are small; a real ledger is messier, and the same command gives the same table on it.
+*Many households.* One ledger says little about ranges: its forecasts overlap, and one household is one household. `tests/forecast_bench.py` draws as many as asked for, each with habits of its own: a salary with a raise once or twice a year or whenever, a rent that goes up with the contract, subscriptions, two to four bills of which one or two have a season, purchases paid at once, for most a card with a statement day and perhaps installment purchases, in some a surplus moved to savings, and now and then something large that nobody planned. All of it follows the published CPI for three years. Each household is stood in on six past days, from half a year of ledger on, and the ranges are compared with the cash that followed. For 200 households (1,200 forecasts; `python tests/forecast_bench.py --households 200`), with what the forecast of version 07 gave for the same ones at the right:
 
-What the forecast does not know: a raise, a new rent, a loan not yet taken, a purchase in installments not yet made, a payment that comes once a year and has been seen once, a bill's season in a ledger of under two years, and how the exchange rate will move. Widening the ranges by what the backtest says they missed (conformal prediction, Vovk et al. 2005; Romano et al. 2019 for the quantiles) would repair their width without knowing why they are narrow, and is left as a proposal.
+| Days ahead | 50 % | 80 % | 90 % | 95 % | Under, over the 80 % range | Score | 80 % in 07 | Score in 07 |
+|---|---|---|---|---|---|---|---|---|
+| 7 | 54 % | 83 % | 90 % | 92 % | 8 %, 9 % | 0.60 | 74 % | 1.10 |
+| 14 | 53 % | 82 % | 89 % | 93 % | 9 %, 9 % | 0.80 | 74 % | 1.34 |
+| 30 | 53 % | 78 % | 87 % | 92 % | 11 %, 11 % | 1.38 | 66 % | 2.28 |
+| 60 | 55 % | 80 % | 87 % | 91 % | 9 %, 12 % | 2.14 | 64 % | 3.50 |
+| 90 | 51 % | 79 % | 88 % | 92 % | 9 %, 12 % | 2.86 | 60 % | 4.74 |
+
+The score is the interval score of the 80 % range in months of the household's income. The 50 and 80 % ranges hold about as often as they say however far ahead, and lean to neither side; those of 90 and 95 % hold one to four points less often, as what happens once a year has often not been seen yet when it is asked for. In 07 the ranges held less often the further ahead, and a wrong amount cost more: a rent raised once counted as varying and crept up every month, every bill was drawn around the same old level, the mean of the past weeks was taken for the true one, and installment purchases to come were left out (§33.2–33.4). Line by line, what flows in or out within 30, 60 and 90 days is inside its own 80 % range in 87, 85 and 84 % of the cases for the income, 79, 78 and 76 % for the expenses, 82, 78 and 77 % for the card payments, and 70, 66 and 63 % for the investing. The last is the weakest because what goes to savings in these households is what is left over, and the weeks of the past do not know how much that will be.
+
+*The demo household.* On one year (14 forecasts of 60 days, 1,000 draws) the ranges of 50, 80, 90 and 95 % held on 61, 87, 96 and 96 % of the 840 days, and on 29, 64, 93 and 93 % of the days 60 days ahead; the error was 2,513 against 28,987 without a calendar and 29,733 for "the balance stays", the interval score 11,971 against 123,316. On two years (34 forecasts of 60 days, 71 of 30) they held on 48, 71, 83 and 85 % and on 52, 77, 82 and 89 % of all days, with an error of 3,232 and 1,391 against 30,467 and 29,602 without a calendar and 33,085 and 31,683 for "the balance stays". These are the figures of one household that is very regular, whose rent and salary follow prices every month, and they differ little from 07's (on two years 42, 66, 80 and 85 % and an error of 3,301); what they show is that the forecast is far nearer than one without a calendar and its ranges far narrower. A real ledger is messier, and the same command gives the same table on it.
+
+What the forecast does not know: a new job or a new rent, a loan not yet taken, a payment that comes once a year and has been seen once, a bill's season in a ledger of under two years, and how the exchange rate will move. Widening the ranges by what the backtest says they missed (conformal prediction, Vovk et al. 2005; Romano et al. 2019 for the quantiles) was the other way to make them hold. It would have hidden what was wrong with them, and is not used.
 
 ## 34. Unusual payments
 
@@ -1410,6 +1501,8 @@ with $T_{m-1}$ Student's $t$ with $m-1$ degrees of freedom. This is the predicti
 ### 34.4 A large payment at a payee
 
 A shop has no rhythm, and its purchases differ because other things are bought. The last payments there (at least 6, at most 16) are put in the same prices, so that a year of inflation does not make the newest the largest, and $\ell_k = \ln x_k$ are compared as above, with two differences. Only more can be far: $p = P(T_{m-1} > z / \sqrt{1 + 1/m})$. And a payment must be at least twice the usual one, however small its $p$; the spread is never taken under 0.25. A payee is its words (§14), so a receipt number or the case of the letters does not matter.
+
+A payment that passes is still no news if about as much has been paid there before: it must be more than a quarter above the most paid at the payee in the last 400 days, in the same prices. At many shops the baskets are small with a big one now and then, and as what lies far from the rest is left out of the spread (§34.5), the big one would stand out again every month. The 400 days are a year and a month, so that what is paid once a year, not to the day, is remembered the next time.
 
 ### 34.5 What is left out of the spread
 
@@ -1454,7 +1547,7 @@ This is a rule and not a statistic, because the statistic failed. Comparing a fi
 
 ### 34.9 Told once
 
-A subscription that costs more from March on is one piece of news, not one a month. A payment that is far the same way as the one before it, and within 25 % of it, is not listed again; nor is a varying amount that returns, within twelve payments, to within 25 % of what was expected before the change that was told. Without the second rule every high bill would be followed by an ordinary one "far below its usual".
+A subscription that costs more from March on is one piece of news, not one a month. A payment that is far the same way as the one before it, and within 25 % of it, is not listed again; nor is a varying amount that returns, within twelve payments, to within 25 % of what was expected before the change that was told. Without the second rule every high bill would be followed by an ordinary one "far below its usual". At a shop the comparison with the most paid there (§34.4) does the same.
 
 A payment that costs more than expected, or brings in less, is a warning; so are a charge made twice and a large payment without a history. What costs less or brings in more, and a fixed amount that changed, is news. The overview counts the warnings of the last 30 days.
 
@@ -1462,28 +1555,31 @@ A payment that costs more than expected, or brings in less, is a warning; so are
 
 The tail of Student's $t$ agrees with the printed tables, with the closed forms for one and two degrees of freedom, and with 200,000 draws of a new observation. One test looks at a ledger month by month and finds exactly what a single look at the end finds; another gets the same findings for a past day with and without the payments made after it.
 
-How many unusual payments are found can only be measured where they are known, on made-up households. `tests/anomaly_bench.py` draws forty of three years each, with the rent, the salary, subscriptions, five bills that vary (two with a season) and purchases at forty shops, the bills and the purchases rising with the published CPI. Then it plants at most one anomaly per payee: a bill 2, 3 or 5 times or a third of what it would have been, a purchase 3, 5 or 10 times, a purchase charged twice. False alarms are counted on the same households with nothing planted and no step in the rent or a subscription.
+How many unusual payments are found can only be measured where they are known, on made-up households. `tests/anomaly_bench.py` draws forty of three years each, with the rent, the salary, subscriptions, five bills that vary (two with a season) and purchases at forty shops, the bills and the purchases rising with the published CPI. Then it plants at most one anomaly per payee: a bill 2, 3 or 5 times or a third of what it would have been, a purchase 3, 5 or 10 times, a purchase charged twice. False alarms are counted on the same households with nothing planted and no step in the rent or a subscription, also with amounts that vary otherwise than the method assumes: with heavier tails, or with a basket eight times the usual one once a month at the five shops visited most.
 
 | 110 purchases a month | Planted | `low` | `normal` | `high` |
 |---|---|---|---|---|
 | **False alarms a year** (accepted: 2, 6, 20) | | | | |
-| Amounts vary as assumed (log-normal) | | 2.5 | 6.0 | 17.8 |
-| Heavier tails than assumed (Student's $t$, 4 degrees of freedom) | | 10.4 | 17.2 | 32.6 |
+| Amounts vary as assumed (log-normal) | | 1.5 | 3.2 | 8.2 |
+| Heavier tails than assumed (Student's $t$, 4 degrees of freedom) | | 6.2 | 8.8 | 14.2 |
+| A big basket once a month | | 2.6 | 4.0 | 8.5 |
 | **Found** | | | | |
 | A bill twice what it would have been | 43 | 67 % | 74 % | 88 % |
 | … three times | 46 | 96 % | 98 % | 98 % |
 | … five times | 42 | 100 % | 100 % | 100 % |
 | … a third | 29 | 83 % | 100 % | 100 % |
-| A purchase three times what it would have been | 120 | 9 % | 15 % | 29 % |
-| … five times | 120 | 31 % | 45 % | 67 % |
+| A purchase three times what it would have been | 120 | 7 % | 12 % | 24 % |
+| … five times | 120 | 28 % | 41 % | 61 % |
 | … ten times | 120 | 75 % | 86 % | 96 % |
 | A purchase charged twice | 240 | 80 % | 93 % | 98 % |
 
-So a bill that triples is found and a purchase that triples mostly is not: the purchases at one shop themselves differ by that much. With 45 purchases a month each is given more of the budget, and the purchases found rise to 31, 61 and 96 % at `normal` (three, five and ten times), with 5.8 false alarms a year, or 10.8 with heavy tails. The 17 charges made twice that `normal` missed were all too small to matter. The row of heavier tails is the one to remember: real amounts may well be wilder than a log-normal, and the list is then two to three times as long as the budget says at `normal`, up to five times at `low`. These households are made up by the same hands as the method; a real ledger of several years has not been tried.
+So a bill that triples is found and a purchase that triples mostly is not: the purchases at one shop themselves differ by that much. With 45 purchases a month each is given more of the budget, and the purchases found rise to 28, 60 and 96 % at `normal` (three, five and ten times), with 3.3 false alarms a year, or 6.5 with heavy tails. The 17 charges made twice that `normal` missed were all too small to matter. The row of heavier tails is the one to remember: real amounts may well be wilder than a log-normal, and the list is then half as long again as the budget says at `normal`, three times as long at `low`. These households are made up by the same hands as the method; a real ledger of several years has not been tried.
+
+In version 07 the most paid at a shop did not count. On the same households that gave 6.0, 17.2 and 40 false alarms a year at `normal` in the three rows, for a purchase three times too large found in 15 % of the cases instead of 12, one five times in 45 % instead of 41, and one ten times in the same 86 %. Learning the limit from the household's own past chances instead, so that the budget holds whatever the amounts are like, was tried in a simulation of shops and not taken: of a hundred purchases five times too large it missed ten more where the amounts vary as assumed, and up to 46 more where they do not.
 
 On the demo household's year three payments of 211 are listed: the first payment to an appliance store (51 % of a month's spending), and, as news, a subscription that went from 229.99 to 279.99 and the first gas bill after the heating season, 16 % of what the winter's bills led to expect. The last is a false alarm of a kind that a second year cures, when the bill has a season to be compared with.
 
-What this cannot see: a payment that did not come (a salary that is late, a bill nobody sent); a subscription nobody uses, whose amount is as usual; a transaction split over several categories; a charge made twice in two different amounts or from two accounts.
+What this cannot see: a payment that did not come (a salary that is late, a bill nobody sent); a subscription nobody uses, whose amount is as usual; an amount too large at a shop where as much was paid within the year; a transaction split over several categories; a charge made twice in two different amounts or from two accounts.
 
 ## References
 
@@ -1509,6 +1605,7 @@ What this cannot see: a payment that did not come (a salary that is late, a bill
 - DeMiguel, V., Garlappi, L., & Uppal, R. (2009). Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy? *Review of Financial Studies*, 22(5), 1915–1953.
 - DeVaney, S. A. (1994). The usefulness of financial ratios as predictors of household insolvency: Two perspectives. *Financial Counseling and Planning*, 5, 5–24.
 - DeVaney, S. A., & Lytton, R. H. (1995). Household insolvency: A review of household debt repayment, delinquency, and bankruptcy. *Financial Services Review*, 4(2), 137–156.
+- Dickens, W. T., Goette, L., Groshen, E. L., Holden, S., Messina, J., Schweitzer, M. E., Turunen, J., & Ward, M. E. (2007). How wages change: Micro evidence from the International Wage Flexibility Project. *Journal of Economic Perspectives*, 21(2), 195–214.
 - Dunn, O. J. (1961). Multiple comparisons among means. *Journal of the American Statistical Association*, 56(293), 52–64.
 - Efron, B. (1979). Bootstrap methods: Another look at the jackknife. *Annals of Statistics*, 7(1), 1–26.
 - Ellerman, D. P. (1985). The mathematics of double entry bookkeeping. *Mathematics Magazine*, 58(4), 226–233.

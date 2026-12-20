@@ -52,9 +52,11 @@ class PriceBook:
         for q in quotes:
             self._series.setdefault((q.commodity, q.quote), []).append(q)
         self._dates: dict[tuple[str, str], list[date]] = {}
+        self._quoted_in: dict[str, list[str]] = {}
         for key, items in self._series.items():
             items.sort(key=lambda q: q.on)
             self._dates[key] = [q.on for q in items]
+            self._quoted_in.setdefault(key[0], []).append(key[1])
 
     def __len__(self) -> int:
         return sum(len(v) for v in self._series.values())
@@ -84,8 +86,8 @@ class PriceBook:
         direct = self.latest(commodity, target, at)
         if direct is not None:
             routes.append(ResolvedPrice(direct.value, direct.on, (direct,)))
-        for c, middle in self._series:
-            if c != commodity or middle == target:
+        for middle in self._quoted_in.get(commodity, ()):
+            if middle == target:
                 continue
             leg1 = self.latest(commodity, middle, at)
             leg2 = self.latest(middle, target, at)

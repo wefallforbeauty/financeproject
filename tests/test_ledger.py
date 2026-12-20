@@ -21,7 +21,13 @@ from financeproject.errors import (
     LedgerError,
     UnbalancedTransaction,
 )
-from financeproject.ledger.accounts import create_account, find_account, normalize_path
+from financeproject.ledger.accounts import (
+    create_account,
+    find_account,
+    get_account,
+    get_or_create_account,
+    normalize_path,
+)
 from financeproject.ledger.db import init_db, make_engine, open_ledger, session_scope
 from financeproject.ledger.models import Account, Commodity, Meta, Transaction
 from financeproject.ledger.queries import (
@@ -99,6 +105,12 @@ def test_create_account_rules(session):
         create_account(session, "Expenses:Rent", kind="checking")
     e = create_account(session, "Expenses:Rent")
     assert e.type == EXPENSE and e.commodity_code is None
+
+
+def test_an_account_is_the_same_in_any_case(session):
+    account = create_account(session, "Expenses:Kuaför")
+    assert get_account(session, "expenses:KUAFOR") is account and get_account(session, "Expenses:Kuaf") is None
+    assert get_or_create_account(session, "expenses: kuaför") is account
 
 
 def test_find_account(household):

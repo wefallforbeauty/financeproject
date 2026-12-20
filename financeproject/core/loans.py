@@ -23,7 +23,6 @@ same present value, with time measured in years as the regulation prescribes
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -334,7 +333,10 @@ def cash_or_installments(
     flows = [float(cash_price)] + [0.0] * max(first_in - 1, 0) + [-float(installment)] * count
     if first_in == 0:
         flows = [float(cash_price) - float(installment)] + [-float(installment)] * (count - 1)
-    implied = irr(flows, -0.99, 10.0) if any(v < 0 for v in flows) else 0.0
+    try:
+        implied = irr(flows, -0.99, 10.0) if any(v < 0 for v in flows) else 0.0
+    except ValueError as exc:
+        raise ValueError("The installments and the cash price are too far apart to compare: check the amounts.") from exc
     return CashOrInstallments(cash_price, installment, count, first_in, discount_rate, pv, implied)
 
 
@@ -418,15 +420,3 @@ def payoff(debts: Sequence[Debt], budget: Decimal, strategy: str, max_months: in
     if balances:
         result.feasible = False
     return result
-
-
-def months_to_clear(balance: Decimal, monthly_rate: Decimal, payment: Decimal) -> int | None:
-    """Months to repay ``balance`` with level ``payment`` (``None`` if it never ends)."""
-    if payment <= 0:
-        return None
-    if monthly_rate == 0:
-        return math.ceil(balance / payment)
-    r = float(monthly_rate)
-    if float(payment) <= float(balance) * r:
-        return None
-    return math.ceil(-math.log(1 - float(balance) * r / float(payment)) / math.log(1 + r))

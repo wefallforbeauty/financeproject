@@ -66,6 +66,21 @@ def test_full_flow(db, tmp_path):
     assert "Backup" in ok(db, "backup", "--target", str(tmp_path / "backups"))
 
 
+def test_an_amount_with_thousands_is_not_a_thousandth_of_itself(db):
+    """"1,250", as the program itself writes it, was recorded as 1.25."""
+    ok(db, "init")
+    ok(db, "account", "add", "Assets:Bank:Checking", "--kind", "checking")
+    ok(db, "account", "add", "Expenses:Rent")
+    assert "1,250.00" in ok(db, "expense", "1,250", "Rent", "--from", "Checking", "--date", "2026-10-01")
+    assert "3,400.00" in ok(db, "txn", "add", "--description", "By hand", "-p", "Rent=3,400", "-p", "Checking", "--date", "2026-10-02")
+    refused = run(db, "expense", "10.000", "Rent", "--from", "Checking", "--date", "2026-10-03")
+    assert refused.exit_code == 1 and "'10.000' can mean 10 or 10000: write one of them" in refused.output
+    ok(db, "config", "number-format", "1.234,56")
+    assert "10.000,00" in ok(db, "expense", "10.000", "Rent", "--from", "Checking", "--date", "2026-10-03")
+    # a rate has no thousands: 3.495 % a month, whatever the format
+    assert "installments at 3.495 % a month" in ok(db, "apr", "--amount", "100.000", "--count", "24", "--rate", "3.495")
+
+
 def test_number_format_setting(db):
     ok(db, "init")
     ok(db, "account", "add", "Assets:Bank:Checking", "--kind", "checking")
@@ -142,6 +157,24 @@ def test_settings_key_file_is_private(tmp_path):
     path = config.settings_path()
     assert path.stat().st_mode & 0o777 == 0o600
     assert config.evds_api_key() == "abc123"
+
+
+def test_a_settings_file_is_never_left_half_written(tmp_path, monkeypatch):
+    kept = tmp_path / "kept elsewhere.toml"
+    kept.write_text('[display]\nlanguage = "tr"\n', encoding="utf-8")
+    config.config_dir().mkdir(parents=True)
+    config.settings_path().symlink_to(kept)
+    config.save_setting("display", "theme", "dark")
+    assert config.settings_path().is_symlink() and config.language() == "tr" and config.theme() == "dark"
+
+    def full(*args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(config.os, "replace", full)
+    with pytest.raises(OSError, match="No space"):
+        config.save_setting("display", "language", "en")
+    assert config.language() == "tr" and config.theme() == "dark"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == [kept.name]  # nor its leftovers
 
 
 def test_bank_text_with_brackets_is_not_markup(db, tmp_path):

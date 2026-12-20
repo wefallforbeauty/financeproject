@@ -59,6 +59,22 @@ def test_debt_report(household):
     assert report.inflation.source == "given"
 
 
+def test_a_loan_in_another_currency_stays_out_of_the_totals_in_liras(household):
+    s = household
+    before = debt_report(s, date(2026, 2, 28), inflation=0.30)
+    create_account(s, "Liabilities:Loans:Abroad", kind="consumer_loan", commodity="USD")
+    add_loan(
+        s, "Abroad", "Liabilities:Loans:Abroad", principal=D(10000), monthly_rate=D("0.01"), count=12,
+        first_due=date(2026, 2, 13), opening_on=date(2026, 1, 13),
+    )
+    report = debt_report(s, date(2026, 2, 28), inflation=0.30)
+    (line,) = [line for line in report.lines if line.commodity == "USD"]
+    assert line.owed == D(10000) and line.state.still_to_pay > D(10000)
+    assert line.real_rate is None and line.today_value is None  # the lira's inflation says nothing about them
+    assert (report.owed, report.still_to_pay, report.today_value) == (before.owed, before.still_to_pay, before.today_value)
+    assert [d.name for d in payoff_debts(s, date(2026, 2, 28), {}, {})] == ["Car"]
+
+
 def test_trailing_inflation_comes_from_the_cpi(session):
     assert trailing_inflation(session) is None
     for month, level in ((date(2025, 9, 1), 100.0), (date(2026, 8, 1), 128.0), (date(2026, 9, 1), 130.0)):

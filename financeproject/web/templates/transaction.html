@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import account_options, category_options with context %}
+{% from "_macros.html" import account_options, category_options, kept_option with context %}
 {% block title %}#{{ tx.id }} {{ tx.description }}{% endblock %}
 {% block content %}
 <header class="page-head">
@@ -46,15 +46,16 @@
         <div class="row">
           <label class="field"><span>{{ _("Date") }}</span><input type="date" name="date" value="{{ form.get('date', tx.date.isoformat()) }}" required></label>
           {% if kind in ("simple", "transfer") %}
-          <label class="field"><span>{{ _("Amount") }}</span><input type="text" inputmode="decimal" name="amount" value="{{ form.get('amount', money(tx.postings[0].amount|abs)) }}" required></label>
+          <label class="field"><span>{{ _("Amount") }}</span><input type="text" inputmode="decimal" name="amount" value="{{ form.get('amount', amount) }}" required></label>
           {% endif %}
         </div>
         <label class="field"><span>{{ _("Description") }}</span><input type="text" name="description" value="{{ form.get('description', tx.description) }}" required></label>
         <label class="field"><span>{{ _("Payee") }}</span><input type="text" name="payee" value="{{ form.get('payee', tx.payee or '') }}"></label>
         {% if kind == "simple" %}
+        {% set category = form.get('category', cat.account.path) %}{% set account = form.get('account', own.account.path) %}
         <div class="row">
-          <label class="field"><span>{{ _("Category") }}</span><select name="category">{{ category_options(options, form.get('category', cat.account.path)) }}</select></label>
-          <label class="field"><span>{{ _("Account") }}</span><select name="account">{{ account_options(options.money, form.get('account', own.account.path)) }}</select></label>
+          <label class="field"><span>{{ _("Category") }}</span><select name="category">{{ kept_option(options.categories, category) }}{{ category_options(options, category) }}</select></label>
+          <label class="field"><span>{{ _("Account") }}</span><select name="account">{{ kept_option(options.money, account) }}{{ account_options(options.money, account) }}</select></label>
         </div>
         {% elif kind == "other" %}
         <p class="small muted">{{ _("This transaction has more than two legs (an exchange or a loan payment, for example): only its date, description, payee and note can change. To change the rest, delete it and enter it again.") }}</p>

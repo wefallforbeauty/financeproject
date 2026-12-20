@@ -340,6 +340,13 @@ def create_app(
     def favicon():
         return FileResponse(str(WEB / "static" / "img" / "icon.svg"), media_type="image/svg+xml")
 
+    def failed(request: Request, status: int, title: str, message: str):
+        """The page that says what went wrong, or the sentence alone when a part of a page was asked for: ``app.js``
+        shows it next to the button."""
+        if request.headers.get("hx-request"):
+            return PlainTextResponse(message, status)
+        return render(request, "error.html", status, title=title, message=message)
+
     @app.exception_handler(NeedsLedger)
     async def needs_ledger(request: Request, exc: NeedsLedger):
         return redirect("/welcome")
@@ -348,20 +355,22 @@ def create_app(
     async def http_error(request: Request, exc: HTTPException):
         _ = translator(config.language())
         titles = {403: _("Not allowed"), 404: _("Not found")}
-        return render(request, "error.html", exc.status_code, title=titles.get(exc.status_code, _("Error")), message=str(exc.detail))
+        return failed(request, exc.status_code, titles.get(exc.status_code, _("Error")), str(exc.detail))
 
     @app.exception_handler(FinanceError)
     async def finance_error(request: Request, exc: FinanceError):
         _ = translator(config.language())
-        return render(request, "error.html", 400, title=_("That did not work"), message=str(exc))
+        return failed(request, 400, _("That did not work"), str(exc))
 
     @app.exception_handler(OperationalError)
     async def database_error(request: Request, exc: OperationalError):
         if "locked" not in str(exc.orig):
             raise exc
         _ = translator(config.language())
-        message = _("The ledger is busy: a task in the background is writing to it. Try again in a moment.")
-        return render(request, "error.html", 503, title=_("That did not work"), message=message)
+        return failed(
+            request, 503, _("That did not work"),
+            _("The ledger is busy: a task in the background is writing to it. Try again in a moment."),
+        )
 
     modules = (
         dashboard, transactions, imports, categorize, rules, accounts, reports, debts, investments, settings, devices,

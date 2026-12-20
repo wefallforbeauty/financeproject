@@ -17,9 +17,11 @@ import sqlite3
 import stat
 import threading
 import time
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 from html import unescape
+from html.parser import HTMLParser
 from importlib import resources
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,9 +39,16 @@ from financeproject.core.dates import add_months, month_start
 from financeproject.core.kinds import KINDS
 from financeproject.core.recurring import PERIODS
 from financeproject.errors import FinanceError
+from financeproject.ingest.rules import add_rule
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.db import create_ledger, make_engine, session_scope
-from financeproject.ledger.models import Account, Change, ImportBatch, Transaction
+from financeproject.ledger.models import (
+    Account,
+    Change,
+    ImportBatch,
+    ImportLink,
+    Transaction,
+)
 from financeproject.ledger.queries import account_balance
 from financeproject.ledger.transactions import (
     opening_balance,
@@ -48,7 +57,7 @@ from financeproject.ledger.transactions import (
 )
 from financeproject.web import security, server, shortcut
 from financeproject.web.app import ACTION_LABELS, create_app, templates
-from financeproject.web.forms import kind_groups
+from financeproject.web.forms import kind_groups, percent_value
 from financeproject.web.i18n import LANGUAGES, Translator, catalog, translator
 from financeproject.web.jobs import Jobs
 from financeproject.web.views import imports as imports_view
@@ -60,6 +69,8 @@ BASE = "http://127.0.0.1:8765"
 CSRF = security.csrf_for(TOKEN)
 WEB = Path(str(resources.files("financeproject.web")))
 TODAY = date.today()
+NOW = (TODAY.isoformat(), (TODAY + timedelta(days=1)).isoformat())
+"""The day a page says is today: the tests started on ``TODAY`` and may end after midnight."""
 LAST_MONTH = add_months(month_start(TODAY), -1)
 
 
@@ -129,6 +140,46 @@ def hidden_fields(page: str, action: str) -> dict[str, str]:
     start = page.index(f'action="{action}"')
     form = page[start : page.index("</form>", start)]
     return {k: unescape(v) for k, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)">', form)}
+
+
+class FormReader(HTMLParser):
+    """What a browser would send for each form of a page if nobody touched it: action → fields. In a list with nothing
+    marked as chosen, that is its first option."""
+
+    def __init__(self, page: str):
+        super().__init__(convert_charrefs=True)
+        self.forms: dict[str, dict[str, str]] = {}
+        self._form: dict[str, str] | None = None
+        self._select = self._text = None
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._form = self.forms.setdefault(a.get("action", ""), {})
+        elif self._form is None:
+            return
+        elif tag == "input" and a.get("name") and (a.get("type") not in ("checkbox", "radio") or "checked" in a):
+            self._form[a["name"]] = a.get("value") or ""
+        elif tag == "select":
+            self._select = a.get("name")
+        elif tag == "option" and self._select and (self._select not in self._form or "selected" in a):
+            self._form[self._select] = a.get("value") or ""
+        elif tag == "textarea":
+            self._text = a["name"]
+            self._form[self._text] = ""
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._form = None
+        elif tag == "select":
+            self._select = None
+        elif tag == "textarea":
+            self._text = None
+
+    def handle_data(self, data):
+        if self._form is not None and self._text:
+            self._form[self._text] += data
 
 
 def wait_for_job(client: TestClient, seconds: float = 60.0):
@@ -241,7 +292,7 @@ def test_the_overview(web):
     assert "1 transaction needs a category." in page and 'href="/categorize"' in page
     found = re.search(r'<script type="application/json" id="networth-data">(.*?)</script>', page, re.DOTALL)
     chart = json.loads(found.group(1))
-    assert chart["unit"] == "nominal_try" and chart["dates"][-1] == TODAY.isoformat()
+    assert chart["unit"] == "nominal_try" and chart["dates"][-1] in NOW
     assert chart["units"]["nominal_try"][-1] == pytest.approx(58949.60)
     assert "usd" not in chart["summaries"]  # no dollar price in this ledger
     assert chart["summaries"]["nominal_try"].startswith("Net worth in TRY from ")
@@ -335,14 +386,17 @@ def test_upcoming_payments_in_the_interface_language():
     later = Upcoming(add_months(month, 1), "…", D(100), "TRY", -1, "installments", "due this month", account="Bonus")
     loan = Upcoming(TODAY, "Car: installment 3", D(5), "TRY", -1, "loan", "3 of 24", loan="Car", number=3, count=24)
     rent = Upcoming(TODAY, "Landlord", D(9), "TRY", -1, "recurring", "monthly, about", period="monthly", late=True)
+    waiting = replace(rent, late=False, waiting=True)
     en, tr = translator("en"), translator("tr")
     assert coming_text(card, en, month) == ("Card installments (Bonus)", "due this month")
     assert coming_text(later, en, month)[1] == f"due in {add_months(month, 1):%Y-%m}"
     assert coming_text(loan, en, month) == ("Car: installment 3", "3 of 24")
     assert coming_text(rent, en, month) == ("Landlord", "late; monthly, about")
+    assert coming_text(waiting, en, month) == ("Landlord", "not entered yet; monthly, about")
     assert coming_text(card, tr, month) == ("Kart taksitleri (Bonus)", "bu ay ödenecek")
     assert coming_text(loan, tr, month) == ("Car: 3. taksit", "3 / 24")
     assert coming_text(rent, tr, month) == ("Landlord", "gecikti; aylık, yaklaşık")
+    assert coming_text(waiting, tr, month) == ("Landlord", "henüz girilmedi; aylık, yaklaşık")
 
 
 # --------------------------------------------------------------------------- transactions
@@ -423,6 +477,60 @@ def test_new_transactions_of_every_kind(web, ledger):
     assert answer.status_code == 400 and "must be more than zero" in answer.text
 
 
+def legs(path: Path, number: int) -> list[tuple[str, D, str]]:
+    with opened(path) as s:
+        return sorted((p.account.path, p.amount, p.commodity_code) for p in s.get(Transaction, number).postings)
+
+
+def test_a_note_on_an_old_transaction_changes_nothing_else(web, ledger):
+    """The form had no option for an account that is closed: the browser showed the first of the list, and saving a note
+    moved the transaction there."""
+    from financeproject.ledger.accounts import close_account
+    from financeproject.ledger.transactions import record_transfer
+
+    with opened(ledger) as s:
+        for path, kind in (("Assets:Bank:Old Bank", "checking"), ("Assets:Gold:Grams", "gold"), ("Assets:Gold:Box", "gold")):
+            create_account(s, path, kind=kind, commodity="XAU_G" if kind == "gold" else None)
+        opening_balance(s, "Old Bank", D(700), LAST_MONTH)
+        opening_balance(s, "Grams", D(50), LAST_MONTH)
+        numbers = [
+            record_expense(s, D(700), "Groceries", "Old Bank", LAST_MONTH + timedelta(days=3), "The last of it").id,
+            record_transfer(s, D("12.3456"), "Grams", "Box", LAST_MONTH + timedelta(days=5), "Into the box").id,
+        ]
+        close_account(s, "Old Bank", LAST_MONTH + timedelta(days=6))
+    for number in numbers:
+        before = legs(ledger, number)
+        form = FormReader(web.get(f"/transactions/{number}").text).forms[f"/transactions/{number}"]
+        assert post(web, f"/transactions/{number}", {**form, "note": "looked at again"}).status_code == 303
+        assert legs(ledger, number) == before
+        with opened(ledger) as s:
+            assert s.get(Transaction, number).note == "looked at again"
+    page = web.get(f"/transactions/{numbers[0]}").text
+    assert '<option value="Assets:Bank:Old Bank" selected>Bank:Old Bank</option>' in page
+    assert 'value="12.3456"' in web.get(f"/transactions/{numbers[1]}").text  # it was rounded to 12.35
+    # the list filtered by it keeps saying so
+    filters = web.get("/transactions", params={"account": "Assets:Bank:Old Bank"}).text
+    assert '<option value="Assets:Bank:Old Bank" selected>' in filters and filters.count(" selected>") == 1
+
+
+def test_saving_a_transaction_as_it_is_changes_nothing(demo_web):
+    """Every kind of transaction of the demo, in both number formats."""
+    path = demo_web.app.state.ledger.path
+    with opened(path) as s:
+        shapes: dict[tuple, int] = {}
+        for tx in s.scalars(select(Transaction).order_by(Transaction.id)):
+            key = tuple(sorted((p.account.path, p.amount > 0) for p in tx.postings))
+            shapes[key] = tx.id  # the last one of each
+        numbers = sorted(shapes.values())
+        assert len(numbers) > 25 and s.scalar(select(func.count()).select_from(Change)) == 0
+    for style, some in (("1,234.56", numbers), ("1.234,56", numbers[::3])):
+        post(demo_web, "/settings/display", {"language": "en", "theme": "auto", "number_format": style})
+        for number in some:
+            form = FormReader(demo_web.get(f"/transactions/{number}").text).forms[f"/transactions/{number}"]
+            assert post(demo_web, f"/transactions/{number}", form).status_code == 303, number
+    assert count(path, Change) == 0
+
+
 def test_amounts_like_ten_thousand_follow_the_number_format(web, ledger):
     post(web, "/settings/display", {"language": "en", "theme": "auto", "number_format": "1.234,56"})
     answer = post(web, "/transactions/new", {
@@ -434,6 +542,19 @@ def test_amounts_like_ten_thousand_follow_the_number_format(web, ledger):
         tx = s.get(Transaction, transaction_id(ledger, "Ten thousand"))
         assert max(p.amount for p in tx.postings) == D(10000)
     assert "10.000,00" in web.get(answer.headers["location"]).text
+    # written the other way round it is ten, or a slip of a thousand times: asked, not guessed
+    answer = post(web, "/transactions/new", {
+        "kind": "expense", "amount": "20,000", "category": "Expenses:Food:Groceries", "account": "Assets:Bank:Checking",
+    })
+    assert answer.status_code == 400 and "can mean 20 or 20000: write one of them" in answer.text
+    # a rate has no thousands: 3.495 is three and a half per cent, not 3,495
+    assert percent_value("3.495", "rate") == percent_value("3,495", "rate") == D("0.03495")
+    assert percent_value("-2", "inflation", negative=True) == D("-0.02")
+    for text, message in ((" ", "The rate is missing"), ("-2", "The rate cannot be negative"), ("a lot", "Cannot read the rate 'a lot'")):
+        with pytest.raises(FinanceError, match=message):
+            percent_value(text, "rate")
+    page = web.get("/reports/forecast", params={"inflation": "32.555"}).text
+    assert 'value="32.555"' in page and "between -50 % and 1,000 %" not in page
 
 
 def test_search_and_filters(web):
@@ -512,6 +633,27 @@ def test_categories_can_be_changed_in_the_preview(web, ledger, tmp_path):
         assert "Expenses:Uncategorized" in {p.account.path for p in other.postings}
 
 
+def test_a_line_of_the_preview_can_be_a_transfer(web, ledger, tmp_path):
+    day = LAST_MONTH + timedelta(days=6)
+    bank, card = tmp_path / "bank.csv", tmp_path / "card.csv"
+    bank.write_text(f"date;description;amount\n{day};TO THE SAFE;-900\n{day};CARD PAYMENT;-450\n", encoding="utf-8")
+    page = preview(web, bank, account="Assets:Bank:Checking", learn="0").text
+    select_ = page[page.index('name="cat_2"') : page.index('name="cat_3"')]
+    assert '<optgroup label="Accounts (a transfer)"><option value="Assets:Cash:Wallet" >' in select_
+    assert 'value="Assets:Bank:Checking"' not in select_
+    page = post(web, "/import/confirm", {**hidden_fields(page, "/import/confirm"), "cat_2": "Assets:Cash:Wallet"}).text
+    assert "2 transactions added." in page
+    assert legs(ledger, transaction_id(ledger, "TO THE SAFE")) == [("Assets:Bank:Checking", D(-900), "TRY"), ("Assets:Cash:Wallet", D(900), "TRY")]
+    # the card's list says what the line without a category was
+    card.write_text(f"date;description;amount;counter_account\n{day};THANK YOU;450;Assets:Bank:Checking\n", encoding="utf-8")
+    page = preview(web, card, account="Liabilities:Credit Card:Bonus").text
+    assert "1 line is the other side of a transaction without a category" in page and "Complete the transfers" in page
+    page = post(web, "/import/confirm", hidden_fields(page, "/import/confirm")).text
+    assert "Transactions without a category that became transfers" in page and "Nothing new" in page
+    assert legs(ledger, transaction_id(ledger, "CARD PAYMENT"))[1] == ("Liabilities:Credit Card:Bonus", D(450), "TRY")
+    assert "Everything in this file is already in the ledger." in preview(web, card, account="Liabilities:Credit Card:Bonus").text
+
+
 def test_a_card_list_with_installments(web, ledger, fixtures):
     with opened(ledger) as s:
         create_account(s, "Liabilities:Credit Card:Sample Card", kind="credit_card")
@@ -573,6 +715,70 @@ def test_how_each_row_was_categorized():
 
 
 # --------------------------------------------------------------------------- categories
+
+
+def test_numbers_of_months_are_whole_numbers(web, ledger):
+    """Anything else showed Python's own message ("invalid literal for int()")."""
+    said = "The number of installments must be a whole number, "
+    purchase = {"kind": "expense", "amount": "900", "category": "Expenses:Food:Groceries", "account": "Liabilities:Credit Card:Bonus"}
+    answer = post(web, "/transactions/new", {**purchase, "installments": "three"})
+    assert answer.status_code == 400 and said in answer.text
+    assert post(web, "/transactions/new", {**purchase, "installments": " 3 "}).status_code == 303
+    offer = {"calc": "offer", "amount": "10000", "installment": "1000", "count": "12"}
+    for changes, message in (
+        ({"count": ""}, said + "1 or more"), ({"count": "0"}, said + "1 or more"), ({"count": "a year"}, said + "1 or more"),
+        ({"first_in": "-1"}, "The number of months until the first installment must be a whole number, 0 or more"),
+    ):
+        page = web.get("/debts/calculators", params={**offer, **changes}).text
+        assert message in page and "literal" not in page, changes
+
+
+def test_a_suggestion_that_is_an_own_account_is_what_the_list_shows(web, ledger):
+    """A rule can say that a line is a transfer. The list offers categories only, and showed the first of them chosen."""
+    with opened(ledger) as s:
+        create_account(s, "Assets:Bank:Savings", kind="time_deposit")
+        add_rule(s, "KIOSK", "Assets:Bank:Savings")
+    number = transaction_id(ledger, "KIOSK 99")
+    page = web.get("/categorize").text
+    assert "1 transaction without a category" in page and "<span class=\"badge accent\">rule</span>" in page
+    forms = FormReader(page).forms
+    assert forms[f"/categorize/{number}"]["account"] == "Assets:Bank:Savings" == forms["/categorize/rule"]["account"]
+    assert post(web, f"/categorize/{number}", forms[f"/categorize/{number}"]).status_code == 303
+    assert legs(ledger, number) == [("Assets:Bank:Savings", D(300), "TRY"), ("Assets:Cash:Wallet", D(-300), "TRY")]
+
+
+def test_a_line_that_is_the_other_side_of_a_transfer(web, ledger):
+    """Two lines of one movement become one; a movement that is in the ledger already is not booked again."""
+    from financeproject.ledger.transactions import record_transfer
+
+    with opened(ledger) as s:
+        record_expense(s, D(700), "Expenses:Uncategorized", "Checking", LAST_MONTH + timedelta(days=6), "CARD PAYMENT")
+        record_income(s, D(700), "Income:Uncategorized", "Bonus", LAST_MONTH + timedelta(days=5), "THANK YOU")
+        record_expense(s, D(900), "Expenses:Uncategorized", "Checking", LAST_MONTH + timedelta(days=9), "TO THE WALLET")
+    bank, card, other = (transaction_id(ledger, text) for text in ("CARD PAYMENT", "THANK YOU", "TO THE WALLET"))
+    headers = {"HX-Request": "true", "X-CSRF-Token": CSRF}
+    page = web.get("/categorize").text
+    row = page[page.index(f'id="line-{bank}"') :]
+    row = row[: row.index("</select>")]
+    assert '<optgroup label="Accounts (a transfer)">' in row
+    assert 'value="Liabilities:Credit Card:Bonus"' in row and 'value="Assets:Bank:Checking"' not in row  # not to itself
+    answer = web.post(f"/categorize/{bank}", data={"account": "Liabilities:Credit Card:Bonus"}, headers=headers)
+    assert "joined with its line from the other account" in answer.text
+    assert f'<tr id="line-{card}" hx-swap-oob="delete"></tr>' in answer.text  # its line leaves the page
+    assert legs(ledger, bank) == [("Assets:Bank:Checking", D(-700), "TRY"), ("Liabilities:Credit Card:Bonus", D(700), "TRY")]
+    with opened(ledger) as s:
+        assert s.get(Transaction, card) is None
+        booked = record_transfer(s, D(900), "Checking", "Wallet", LAST_MONTH + timedelta(days=9)).id
+        # both entered by hand are two movements; the line of a statement is the one entered by hand
+        s.add(ImportBatch(file_name="x", source="test", account=find_account(s, "Checking"), added=1, links=[ImportLink(transaction_id=other)]))
+    assert f'<a href="/transactions/{booked}">#{booked}</a>' in web.get("/categorize").text
+    answer = web.post(f"/categorize/{other}", data={"account": "Assets:Cash:Wallet"}, headers=headers)
+    assert answer.status_code == 400 and answer.text.startswith(f"Transaction #{booked} already holds the transfer of #{other}")
+    assert "<html" not in answer.text  # app.js puts the sentence under the button
+    assert "That did not work" in post(web, f"/categorize/{other}", {"account": "Assets:Cash:Wallet"}).text  # without scripts, a page
+    answer = post(web, "/categorize/rule", {"pattern": "to the wallet", "account": "Assets:Cash:Wallet"})
+    assert answer.status_code == 303
+    assert "1 line was left: the ledger already has its transfer, from the other account." in web.get("/categorize").text
 
 
 def test_categorize_one_at_a_time_and_with_a_rule(web, ledger):
@@ -997,6 +1203,16 @@ def test_a_loan_from_its_installment_and_form_mistakes(web):
     assert "3.490%" in page and "4.537%" in page  # the rate worked out from the installment, without and with the taxes
 
 
+def test_ratios_say_which_months_they_cover(web):
+    page = web.get("/reports/ratios").text  # the ledger of the tests has one month of income and expenses
+    first, last = LAST_MONTH, month_start(TODAY) - timedelta(days=1)
+    assert f"Income and expenses {first} – {last} (1 month); balances on {TODAY}." in page
+    assert "The ledger has no more whole months." in page
+    assert "The ledger has no more" not in web.get("/reports/ratios", params={"months": "1"}).text
+    young = web.get("/reports/ratios", params={"date": (LAST_MONTH + timedelta(days=5)).isoformat()}).text
+    assert "(0.2 months)" in young and "<td>Monthly expenses (incl. principal)</td><td class=\"num\">—</td>" in young
+
+
 def test_paying_off_and_the_calculators(web, ledger):
     post(web, "/debts/loans/new", {
         "name": "Car loan", "new_account": "Liabilities:Loans:Car", "kind": "vehicle_loan", "principal": "50000",
@@ -1158,7 +1374,7 @@ def test_the_forecast_pages(demo_web):
     assert "Cash forecast" in page and "Lowest on the way" in page and "Chance of going under zero" in page
     assert "Payments and receipts expected" in page and "How this is made" in page and "/reports/forecast/backtest" in page
     chart = json.loads(re.search(r'<script type="application/json" id="forecast-data">(.*?)</script>', page, re.DOTALL).group(1))
-    assert len(chart["dates"]) == 91 and chart["dates"][0] == TODAY.isoformat() and len(chart["median"]) == 91
+    assert len(chart["dates"]) == 91 and chart["dates"][0] in NOW and len(chart["median"]) == 91
     wide, middle, narrow = chart["bands"]
     assert [b["share"] for b in chart["bands"]] == ["95%", "80%", "50%"]
     for k in range(91):
@@ -1273,6 +1489,14 @@ def test_bundled_libraries_match_their_recorded_hashes():
         assert hashlib.sha256((vendor / name).read_bytes()).hexdigest() == digest, name
     for name in ("htmx.LICENSE", "echarts.LICENSE", "echarts.NOTICE"):
         assert (vendor / name).stat().st_size > 0
+
+
+def test_stacked_series_say_how_they_stack():
+    """By default the charts' library stacks a value only on values of its own sign: the ranges of the forecast, drawn as
+    their low edge and the width on it, started from zero wherever the low edge was under it."""
+    js = (WEB / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    stacked = re.findall(r"\bstack: [^,]+,([^\n]*)", js)
+    assert stacked and all('stackStrategy: "all"' in rest for rest in stacked)
 
 
 def test_portfolio_pages(demo_web):

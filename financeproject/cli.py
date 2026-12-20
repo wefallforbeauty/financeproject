@@ -51,6 +51,7 @@ from financeproject.core.money import (
     format_amount,
     parse_decimal,
     set_number_format,
+    typed_amount,
 )
 from financeproject.core.prices import PriceBook
 from financeproject.errors import FinanceError
@@ -214,7 +215,8 @@ def money(value: Decimal | float | None, decimals: int = 2) -> str:
 
 
 def amount(text: str) -> Decimal:
-    return parse_decimal(text)
+    """An amount given on the command line; '1,250' is read as the display format chosen writes it."""
+    return typed_amount(text)
 
 
 def day(text: str | None) -> date:
@@ -641,7 +643,7 @@ def _parse_leg(text: str) -> Leg:
         return Leg(account.strip(), None)
     if len(parts) > 2:
         raise FinanceError(f"Cannot read the posting {text!r} (format: ACCOUNT=AMOUNT [UNIT])")
-    return Leg(account.strip(), parse_decimal(parts[0]), parts[1].upper() if len(parts) == 2 else None)
+    return Leg(account.strip(), amount(parts[0]), parts[1].upper() if len(parts) == 2 else None)
 
 
 @txn_app.command("add")
@@ -779,9 +781,6 @@ def txn_delete(ctx: typer.Context, number: Annotated[int, typer.Argument(metavar
         console.print(f"[yellow]Deleted:[/] #{number} {tx.date} {escape(tx.description)}")
 
 
-# --------------------------------------------------------------------------- import and rules
-
-
 @txn_app.command("recategorize")
 @guarded
 def txn_recategorize(
@@ -850,6 +849,11 @@ def _print_import(result, dry_run: bool) -> None:
     if result.matched_transfers:
         n = result.matched_transfers
         notes.append(f"{n} transfer{'s' if n != 1 else ''} the ledger already had from the other account")
+    if n := len(result.completed):
+        notes.append(
+            f"{n} transaction{'s' if n != 1 else ''} without a category {'would become' if dry_run else 'became'} "
+            f"{'transfers' if n != 1 else 'a transfer'}: the other side is in this file"
+        )
     if result.older_installments:
         n = result.older_installments
         notes.append(
@@ -1011,6 +1015,17 @@ def rule_delete(ctx: typer.Context, number: Annotated[int, typer.Argument(metava
     console.print(f"[yellow]Rule #{number} deleted.[/]")
 
 
+def _print_transfers(placed) -> None:
+    """What the transfers among the placed lines did: ``placed`` is an ``ingest.transfers.Placed``."""
+    if n := len(placed.joined):
+        console.print(f"  {n} transfer{'s' if n != 1 else ''} joined with {'their lines' if n != 1 else 'its line'} from the other account")
+    for tx, booked in placed.held:
+        console.print(
+            f"  [yellow]#{tx.id} left as it was:[/] #{booked} already holds its transfer, from the other account. "
+            f"If they are the same, delete one: finance txn delete {tx.id}"
+        )
+
+
 @rule_app.command("apply")
 @guarded
 def rule_apply(ctx: typer.Context) -> None:
@@ -1018,10 +1033,11 @@ def rule_apply(ctx: typer.Context) -> None:
     from financeproject.ingest.rules import apply_rules_to_uncategorized
 
     with ledger(ctx) as s:
-        moved = apply_rules_to_uncategorized(s)
-        for tx, target in moved:
+        placed = apply_rules_to_uncategorized(s)
+        for tx, target in placed.moved:
             console.print(f"#{tx.id} {tx.date} {escape(tx.description)} → {escape(target.path)}")
-        console.print(f"[green]{len(moved)} transactions categorized.[/]")
+        console.print(f"[green]{len(placed)} transactions categorized.[/]")
+        _print_transfers(placed)
 
 
 @imports_app.command("list")
@@ -1493,6 +1509,7 @@ def categorize(
     """Categorize uncategorized transactions: the rules first, then the model learned from the ledger."""
     from financeproject.ingest import learn
     from financeproject.ingest.rules import rule_matches
+    from financeproject.ingest.transfers import place_all
     from financeproject.ledger.db import UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME
 
     if not 0 < min_confidence <= 1:
@@ -1528,12 +1545,9 @@ def categorize(
                     escape(x.account.path), f"model {x.confidence:.2f}",
                 )
             console.print(t)
-        if not dry_run:
-            from financeproject.ledger.transactions import move_posting
-
-            for _, posting, rule in matches:
-                move_posting(s, posting, rule.account)
-            learn.apply(s, suggestions)
+        placed = place_all(s, [(posting, rule.account) for _, posting, rule in matches])
+        suggestions = [x for x in suggestions if x.transaction.id not in placed.joined]
+        learn.apply(s, suggestions)
         left = s.scalar(
             select(func.count())
             .select_from(Posting)
@@ -1542,14 +1556,17 @@ def categorize(
         )
         if model is None:
             console.print(f"[dim]The model needs at least {learn.MIN_EXAMPLES} categorized transactions to learn from.[/]")
-        changed = len(matches) + len(suggestions)
+        changed = len(placed) + len(suggestions)
         if dry_run:
-            console.print(f"[yellow]Dry run:[/] {changed} would be categorized ({len(matches)} by rules, {len(suggestions)} by the model).")
+            console.print(f"[yellow]Dry run:[/] {changed} would be categorized ({len(placed)} by rules, {len(suggestions)} by the model).")
         else:
             console.print(
-                f"[green]{changed} categorized[/] ({len(matches)} by rules, {len(suggestions)} by the model); "
+                f"[green]{changed} categorized[/] ({len(placed)} by rules, {len(suggestions)} by the model); "
                 f"{left} still uncategorized."
             )
+        _print_transfers(placed)
+        if dry_run:
+            s.rollback()
 
 
 @app.command("installments")
@@ -1789,7 +1806,11 @@ def ratios(
         else:
             value = f"{r.value:.2f} ×"
         t.add_row(r.name, value, r.benchmark, labels[r.status], escape(r.note))
-    console.print(f"[bold]Household ratios[/] · flows {report.start + timedelta(days=1)} – {report.end} ({months} months) · balances on {report.end}")
+    covered = f"{report.months:.1f}".removesuffix(".0")
+    console.print(
+        f"[bold]Household ratios[/] · income and expenses {report.first} – {report.last} ({covered} month{'' if covered == '1' else 's'}"
+        f"{', all the ledger has' if report.months < months else ''}) · balances on {report.end}"
+    )
     console.print(t)
     inputs = table("Input", "TRY>")
     for label, value in (
@@ -1804,7 +1825,7 @@ def ratios(
         ("Investment assets", report.investments),
         ("Net worth", report.net_worth),
     ):
-        inputs.add_row(label, money(value))
+        inputs.add_row(label, "—" if value is None else money(value))
     console.print(inputs)
     console.print(
         "[dim]Benchmarks: Greninger et al. (1996), a Delphi study among US financial planners and educators. "
@@ -3086,6 +3107,8 @@ def forecast(
                     notes.append(f"incl. {money(k.parts, 0)} installments")
             elif k.kind == "loan":
                 notes.append("installment")
+            elif k.raised:
+                notes.append("with the raise expected by then")
             t.add_row(
                 str(k.on), escape(k.label[:40]), money(k.amount, 0) if k.amount > 0 else "", money(-k.amount, 0) if k.amount < 0 else "",
                 escape(" ".join(notes)),
@@ -3107,8 +3130,9 @@ def forecast(
         console.print(f"[yellow]Note:[/] {escape(str(note))}")
     console.print(
         f"[dim]{f.draws:,} futures. What is known falls on its day; the rest is drawn from the past {f.weeks} weeks. Prices rise "
-        f"{_pct(f.inflation, 1)} a year ({f.inflation_source}). The ranges are rough, a little narrow when the history is short: "
-        "see 'finance forecast-backtest'. This describes what the past suggests; it is not advice.[/]"
+        f"{_pct(f.inflation, 1)} a year ({f.inflation_source}). On made-up households of many kinds the ranges held about as "
+        "often as they say; try them on your own past with 'finance forecast-backtest'. This describes what the past suggests; "
+        "it is not advice.[/]"
     )
 
 

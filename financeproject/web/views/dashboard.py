@@ -36,7 +36,9 @@ def coming_text(item, _, this_month: date) -> tuple[str, str]:
         label = _("{loan}: installment {n}", loan=item.loan, n=item.number)
         return label, _("overdue") if item.late else _("{n} of {count}", n=item.number, count=item.count)
     note = _("{period}, {amount}", period=_(item.period), amount=_("fixed amount") if item.fixed else _("about"))
-    return item.label, (_("late") + "; " + note) if item.late else note
+    if item.late or item.waiting:
+        note = (_("late") if item.late else _("not entered yet")) + "; " + note
+    return item.label, note
 
 
 def _number(value) -> float | None:

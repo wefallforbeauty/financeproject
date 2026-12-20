@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,11 +12,12 @@ from sqlalchemy.orm import Session
 from financeproject.core.dates import add_months, month_start, parse_date, parse_month
 from financeproject.core.kinds import ASSET, EXPENSE, INCOME, KINDS, LIABILITY
 from financeproject.core.money import (
-    get_number_format,
+    format_amount,
     is_ambiguous_amount,
     parse_decimal,
+    typed_amount,
 )
-from financeproject.errors import FinanceError
+from financeproject.errors import AmountError, FinanceError
 from financeproject.ledger.db import TRADING_ROOT
 from financeproject.ledger.models import Account, Commodity
 
@@ -33,26 +33,34 @@ def day_value(text: str | None, field: str = "date") -> date:
 
 
 def amount_value(text: str | None, field: str = "amount", positive: bool = True) -> Decimal:
-    """An amount typed into a form.
-
-    ``125,50`` and ``125.50`` are both 125.5, and ``1.234,56`` and ``1,234.56`` are
-    read by their last separator. Only an amount with one separator and three
-    digits after it (``10.000``) depends on the number format chosen in Settings:
-    ten thousand with ``1.234,56``, ten with ``1,234.56``.
-    """
+    """An amount typed into a form, read by :func:`core.money.typed_amount`: only one separator with three digits after
+    it (``10.000``) depends on the number format chosen in Settings."""
     if not text or not text.strip():
         raise FinanceError(f"The {field} is missing.")
-    raw = text.strip()
-    decimal_sep = None
-    if is_ambiguous_amount(raw) and not re.match(r"^[-+(]?0[.,]", raw):
-        decimal_sep = "," if get_number_format() == "1.234,56" else "."
     try:
-        value = parse_decimal(raw, decimal_sep)
-    except (FinanceError, InvalidOperation, ValueError) as exc:
-        raise FinanceError(f"Cannot read the {field} {text!r}.") from exc
+        value = typed_amount(text)
+    except AmountError as exc:
+        hint = f" {exc}" if is_ambiguous_amount(text) else ""
+        raise FinanceError(f"Cannot read the {field} {text!r}.{hint}") from exc
     if positive and value <= 0:
         raise FinanceError(f"The {field} must be more than zero.")
     return value
+
+
+def whole_value(text: str | None, field: str, least: int = 0, default: int | None = None) -> int:
+    """A whole number typed into a form; ``default`` is what an empty field means (``None``: it must be filled in)."""
+    typed = (text or "").strip()
+    if not typed and default is not None:
+        return default
+    if not typed.isdecimal() or int(typed) < least:
+        raise FinanceError(f"The {field} must be a whole number, {least} or more.")
+    return int(typed)
+
+
+def exact_text(value: Decimal, decimals: int = 2) -> str:
+    """An amount to fill a form with: all its decimals, so that saving the form unchanged changes nothing."""
+    exponent = value.normalize().as_tuple().exponent
+    return format_amount(value, max(decimals, -exponent if isinstance(exponent, int) else 0))
 
 
 def month_value(text: str | None, field: str = "month") -> date:
@@ -76,10 +84,16 @@ def bounded(value: int | None, default: int, low: int, high: int) -> int:
     return default if value is None else max(low, min(high, value))
 
 
-def percent_value(text: str | None, field: str) -> Decimal:
-    """A rate typed in per cent (``3.49`` or ``3,49``) as a fraction (``0.0349``)."""
-    value = amount_value(text, field, positive=False)
-    if value < 0:
+def percent_value(text: str | None, field: str, negative: bool = False) -> Decimal:
+    """A rate typed in per cent (``3.49`` or ``3,49``) as a fraction (``0.0349``). There are no thousands in a rate:
+    ``3.495`` is three and a half per cent, whatever the number format is."""
+    if not text or not text.strip():
+        raise FinanceError(f"The {field} is missing.")
+    try:
+        value = parse_decimal(text)
+    except AmountError as exc:
+        raise FinanceError(f"Cannot read the {field} {text!r}.") from exc
+    if value < 0 and not negative:
         raise FinanceError(f"The {field} cannot be negative.")
     return value / 100
 

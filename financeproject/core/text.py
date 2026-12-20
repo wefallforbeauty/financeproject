@@ -15,6 +15,12 @@ def tr_lower(text: str) -> str:
     return text.replace("I", "ı").replace("İ", "i").lower()
 
 
+def fold_letters(text: str) -> str:
+    """The text without case, accents and Turkish letters; its spaces and signs stay."""
+    s = unicodedata.normalize("NFKD", tr_lower(text).translate(_TO_ASCII))
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
 def fold(text: str) -> str:
     """Matching key that ignores case, accents, Turkish letters and repeated spaces.
 
@@ -22,7 +28,4 @@ def fold(text: str) -> str:
     are all ``"gida:market"``. Bank statements in Turkey are written in upper
     case with Turkish letters (``MİGROS``), so the Turkish rules matter.
     """
-    s = tr_lower(text).translate(_TO_ASCII)
-    s = unicodedata.normalize("NFKD", s)
-    s = "".join(ch for ch in s if not unicodedata.combining(ch))
-    return re.sub(r"\s+", " ", s).strip()
+    return re.sub(r"\s+", " ", fold_letters(text)).strip()

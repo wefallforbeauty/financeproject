@@ -118,11 +118,11 @@
 
   <article class="card mb">
     <h2>{{ _("How this is made") }}</h2>
-    <p class="small muted">{{ _("What is known falls on its day: loan installments, recurring payments (on their usual day of the month, the amount varying as it has), and the bills of credit cards (what was bought in the statement period, and the installments). A card's statement day is found from its past payments.") }}</p>
+    <p class="small muted">{{ _("What is known falls on its day: loan installments, recurring payments (on their usual day of the month) and the bills of credit cards (what was bought in the statement period, and the installments). A card's statement day is found from its past payments.") }}</p>
     <p class="small muted">{{ _("The rest of each kind of flow is drawn from the past {weeks} weeks, in runs of consecutive weeks, so that busy and quiet weeks come together as they did. {draws} futures are simulated; the ranges are where 50, 80 and 95 of every 100 of them stay.", weeks=f.weeks, draws=money(f.draws, 0)) }}</p>
-    <p class="small muted">{{ _("Prices rise {rate} a year ({source}), month by month. Amounts that never changed stay as they are.", rate=percent(f.inflation, 1), source=price_source) }}</p>
-    {% for c in cards %}<p class="small muted">{{ _("{card}: the statement closes on day {cut} (the last day of a shorter month) and is paid on day {pay}, found from {n} payments ({error} of them unexplained). Owed: {owed}.", card=c.account.split(":")[-1], cut=c.cut_day, pay=c.pay_day, n=c.payments, error=percent(c.error, 0), owed=money(c.owed, 0)) }}</p>{% endfor %}
-    <p class="small muted">{{ _("The ranges are rough: tested on the past, the real balance has stayed inside them a little less often than they say. The ledger's last transaction is dated {last}.", last=f.last_entry.isoformat()) }}</p>
+    <p class="small muted">{{ _("Prices rise {rate} a year ({source}), month by month, and a bill that differs every time rises with them. An amount that stays the same from one payment to the next, such as a rent or a salary, is kept until a raise is due: the month it was raised in a year before.", rate=percent(f.inflation, 1), source=price_source) }}</p>
+    {% for c in cards %}<p class="small muted">{{ _("{card}: the statement closes on day {cut} (the last day of a shorter month) and is paid on day {pay}, found from {n} payments ({error} of the amount unexplained). Owed: {owed}.", card=c.account.split(":")[-1], cut=c.cut_day, pay=c.pay_day, n=c.payments, error=percent(c.error, 0), owed=money(c.owed, 0)) }}</p>{% endfor %}
+    <p class="small muted">{{ _("On made-up households of many kinds the real balance stayed inside the 50 and 80 % ranges about as often as they say, and inside the 95 % one a little less often: something large and unplanned is rarer in the past than it can be. The ledger's last transaction is dated {last}.", last=f.last_entry.isoformat()) }}</p>
     <p class="small"><a href="/reports/forecast/backtest">{{ _("How well would this have worked in the past?") }}</a></p>
   </article>
 </details>

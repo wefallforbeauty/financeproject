@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
@@ -13,6 +14,7 @@ from financeproject.ingest.banks import read_statement, ziraat_card
 from financeproject.ingest.banks.ziraat_card import payee_of, read_description
 from financeproject.ingest.importer import Row, import_rows, import_statement
 from financeproject.ingest.pdf import TextPiece, lines, read_pdf
+from financeproject.ingest.statement import Statement, StatementLine
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.installments import record_installment_purchase
 from financeproject.ledger.models import InstallmentPlan, Transaction
@@ -124,6 +126,15 @@ def test_card_import(cards, fixtures):
     again = import_statement(s, read_statement(path), path, "Sample Card", payments_from="Checking")
     assert again.added == 0 and again.duplicates == 11
     assert again.covered_installments == 2 and again.older_installments == 0
+
+
+def test_an_installment_line_without_the_day_of_the_purchase(cards):
+    """The purchase was looked for around the first of the month instead of the line's day, and booked again."""
+    s = cards
+    record_installment_purchase(s, D(900), "Expenses:Uncategorized", "Sample Card", date(2026, 7, 16), "PHONE", 3)
+    second = StatementLine(date(2026, 8, 15), "PHONE 2/3", D(-300), kind="installment", installment=2, installment_count=3, purchase_total=D(900))
+    result = import_statement(s, Statement("Test", "pdf", (second,), card=True), Path("list.pdf"), "Sample Card")
+    assert result.covered_installments == 1 and result.added == 0
 
 
 def test_transfers_seen_from_both_sides_are_booked_once(cards, fixtures):

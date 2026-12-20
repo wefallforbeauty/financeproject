@@ -41,7 +41,7 @@ def _position(tm: list[float], cm: list[float]) -> tuple[float, float]:
 def read_pdf(path: Path) -> list[list[TextPiece]]:
     """Text pieces of every page, pages that repeat an earlier page left out."""
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
+    from pypdf.errors import PyPdfError
 
     try:
         reader = PdfReader(str(path))
@@ -62,7 +62,7 @@ def read_pdf(path: Path) -> list[list[TextPiece]]:
             if key not in seen:
                 seen.add(key)
                 pages.append(pieces)
-    except (PdfReadError, OSError, ValueError, KeyError) as exc:
+    except (PyPdfError, OSError, ValueError, KeyError) as exc:
         raise FinanceError(f"Cannot read the PDF {Path(path).name}: {exc}") from exc
     return pages
 

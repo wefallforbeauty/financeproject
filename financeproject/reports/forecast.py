@@ -9,16 +9,18 @@ payments and its purchases. ``build_plan`` turns what was known by an origin int
 
 - the installments of the loans, as the loan's own plan has them;
 - the recurring flows of ``core.recurring`` (the same rule as the recurring payments page): a salary, a rent, a
-  bill, a fund bought every month. The amount is the typical one in the prices of the origin, times a ratio drawn
-  from the ratios seen, unless it never changed; the day is the usual day of the month, moved by an offset drawn
-  from the offsets seen;
+  bill, a fund bought every month. An amount that stays the same is expected to stay, but for a raise when one is
+  due (``core.forecast.Fixed``); one that differs every time is drawn around the last ones (``core.forecast.
+  Varying``) or around the same month a year before (``core.forecast.Seasonal``). The day is the usual day of the
+  month, moved by an offset drawn from the offsets seen;
 - the bills of the credit cards whose payments follow their purchases (the statement day is found by
   ``core.forecast.fit_statement``): what was bought in the statement period, the part still to come drawn from the
-  card's own spending, and the installments billed with it. Other cards are treated like other flows;
+  card's own spending, and the installments billed with it, of purchases made and of purchases still to be made.
+  Other cards are treated like other flows;
 - everything else, the past 52 weeks at most of each line, drawn again in blocks.
 
 Prices rise from the last month the CPI is known for as they did in the last twelve months, month by month (or at the
-rate given), for every amount that is not fixed.
+rate given), for every amount that is not fixed, and a raise makes up for them.
 Nothing after the origin is looked at to build a plan, so ``backtest`` can stand at any past origin and compare
 the forecast with what happened: against the balance that followed, and against the forecast that knows nothing of
 the calendar, the net flow of any ``h`` days of the past.
@@ -37,7 +39,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from financeproject.core import forecast as fc
-from financeproject.core.dates import days_in_month, month_start
+from financeproject.core.dates import (
+    add_months,
+    days_in_month,
+    month_end,
+    month_start,
+    months_between,
+    usual_day,
+)
 from financeproject.core.decompose import Valuer
 from financeproject.core.inflation import Deflator, monthly_pct
 from financeproject.core.kinds import ASSET, LIABILITY
@@ -334,14 +343,17 @@ def read_history(session: Session, market: MarketData | None = None) -> History:
 
 
 class Prices:
-    """The price level as of an origin: the CPI published for the months before its month, held constant after
-    them; from the origin on, every month's inflation is one of the last twelve months' (or the rate given)."""
+    """The price level as of an origin: the CPI published by then, held constant after its last month; from the
+    origin on, every month's inflation is one of the last twelve months' (or the rate given)."""
 
     LOOKBACK = 12
     MIN_MONTHS = 6
+    PUBLISHED = 4
+    """The index of a month is out by the fifth day of the next (the statistics office publishes it on the third, or
+    on the first working day after it)."""
 
     def __init__(self, index: dict[date, float], origin: date, annual: float | None = None):
-        known = {m: v for m, v in index.items() if m < month_start(origin)}
+        known = {m: v for m, v in index.items() if m < month_start(origin - timedelta(days=self.PUBLISHED))}
         self.deflator = Deflator(known) if known else None
         monthly = [v / 100 for _, v in sorted(monthly_pct(known).items())][-self.LOOKBACK :]
         if annual is not None:
@@ -355,11 +367,11 @@ class Prices:
         else:
             self.rates, self.annual, self.basis = (0.0,), 0.0, ("none", {})
         self.monthly = float(np.exp(np.mean(np.log1p(self.rates))) - 1.0)
-        self.lead = 0.0
+        self.middle = float(origin.toordinal())
         if self.deflator is not None:
-            last = self.deflator.last_month
-            anchor = last.toordinal() + (days_in_month(last) - 1) / 2
-            self.lead = max(origin.toordinal() - anchor, 0.0)
+            last = self.deflator.last_month  # its index is the price level of its middle
+            self.middle = min(last.toordinal() + (days_in_month(last) - 1) / 2, self.middle)
+        self.lead = origin.toordinal() - self.middle
 
     @property
     def source(self) -> str:
@@ -367,10 +379,16 @@ class Prices:
         return PRICE_SOURCES[code].format(**args)
 
     def real(self, amount: float, on: date) -> float:
-        """An amount of day ``on`` in the prices of the last month the CPI is known for."""
+        """An amount of day ``on`` in the prices of the last month the CPI is known for. Since then they are taken to
+        have risen as they are expected to go on: what was paid yesterday is not last month's money."""
         if self.deflator is None:
             return amount
-        return amount * self.deflator.level(self.deflator.last_month) / self.deflator.level(on)
+        since = on.toordinal() - self.middle
+        return amount / float(fc.growth(since, self.monthly)) if since > 0 else amount * self.deflator.factor(on)
+
+    def level(self, on: date) -> float:
+        """The price level of day ``on`` relative to that of the last month the CPI is known for."""
+        return 1.0 / self.real(1.0, on)
 
     def rise(self, days: float) -> float:
         """How much prices are expected to rise from those of the last known month to ``days`` days after the origin."""
@@ -392,7 +410,9 @@ class Known:
     """``recurring``, ``loan`` or ``card``."""
     line: str
     exact: bool = False
-    """The amount is certain: a loan's installment, an amount that never changed."""
+    """The amount is known: a loan's installment, a fixed amount that no raise is expected for."""
+    raised: bool = False
+    """A fixed amount that is likely to have been raised by then."""
     late: bool = False
     more: bool = False
     """A card bill: purchases still to be made will add to it."""
@@ -424,18 +444,21 @@ class Built:
     last_entry: date
 
 
-def _series_of(flows: list[Flow]) -> tuple[dict[tuple, Series], dict[tuple, str]]:
-    """Recurring series among flows, by the payee (or description), the counterpart and the direction."""
+def _flow_key(f: Flow) -> tuple | None:
+    """What makes flows one series: the direction, the counterpart and the payee (or description)."""
+    key_words = words(f.label)
+    return (1 if f.value > 0 else -1, f.account_id, " ".join(key_words)) if key_words else None
+
+
+def _series_of(flows: list[tuple[Flow, tuple | None]]) -> tuple[dict[tuple, Series], dict[tuple, str]]:
+    """Recurring series among flows (with their keys), and the line of each."""
     groups: dict[tuple, tuple[str, str, int, str, list[Occurrence]]] = {}
     line_of: dict[tuple, str] = {}
-    for f in flows:
-        key_words = words(f.label)
-        if not key_words:
+    for f, key in flows:
+        if key is None:
             continue
-        direction = 1 if f.value > 0 else -1
-        key = (direction, f.account_id, " ".join(key_words))
         if key not in groups:
-            groups[key] = (f.label, f.account, direction, "TRY", [])
+            groups[key] = (f.label, f.account, key[0], "TRY", [])
         groups[key][4].append(Occurrence(f.on, Decimal(f"{abs(f.value):.2f}")))
         line_of[key] = f.line
     found = {}
@@ -446,11 +469,24 @@ def _series_of(flows: list[Flow]) -> tuple[dict[tuple, Series], dict[tuple, str]
     return found, line_of
 
 
-def _flow_key(f: Flow) -> tuple | None:
-    key_words = words(f.label)
-    if not key_words:
-        return None
-    return (1 if f.value > 0 else -1, f.account_id, " ".join(key_words))
+def _amounts(s: Series, line: str, prices: Prices, due: list[date]) -> fc.Amounts:
+    """How the payments of a series will be on the dates ``due``."""
+    dates = [o.on for o in s.occurrences]
+    if s.fixed and line == "loans":  # a debt paid back in equal parts: nobody raises them
+        return fc.Fixed(float(s.typical), (0.0,) * len(due))
+    if s.fixed:
+        levels = [prices.level(d) for d in dates] if prices.deflator is not None else None
+        return fc.Fixed.of(float(s.typical), s.steps, dates, levels, due, s.period.days)
+    real = [prices.real(float(o.amount), o.on) for o in s.occurrences]
+    varying = fc.Varying.of(real[-13:])
+    if s.period.months == 1:
+        by_month: dict[tuple[int, int], float] = defaultdict(float)
+        for d, amount in zip(dates, real):
+            by_month[(d.year, d.month)] += amount
+        ratios = fc.seasonal_ratios(by_month)
+        if ratios is not None:
+            return fc.Seasonal(tuple(by_month.get((d.year - 1, d.month), varying.usual) for d in due), ratios)
+    return varying
 
 
 def build_plan(
@@ -498,19 +534,26 @@ def build_plan(
         rate = hist.price(unit, origin)
         if rate is None:
             continue
-        for i in loan_state(session, loan, origin).remaining:
-            if i.due > end:
-                break
-            amount = -float(i.payment * rate)
-            streams.append(fc.Stream(max((i.due - origin).days, 1), amount, "loans", loan.name))
-            known.append(Known(max(i.due, origin + timedelta(days=1)), loan.name, amount, "loan", "loans", True, i.due < origin))
+        left = [i for i in loan_state(session, loan, origin).remaining if i.due <= end]
+        if not left:
+            continue
+        payments = tuple(float(i.payment * rate) for i in left)
+        streams.append(
+            fc.Stream(tuple(max((i.due - origin).days, 1) for i in left), "loans", fc.Exact(payments), label=loan.name)
+        )
+        known += [
+            Known(max(i.due, origin + timedelta(days=1)), loan.name, -payment, "loan", "loans", exact=True, late=i.due < origin)
+            for i, payment in zip(left, payments)
+        ]
 
     # the credit cards: what was bought in the statement period, and the installments billed with it
     parts_of: dict[str, dict[date, float]] = defaultdict(lambda: defaultdict(float))
+    bought_in_parts: dict[str, dict[int, list[tuple[date, float]]]] = defaultdict(lambda: defaultdict(list))
     for i in hist.installments:
         if i.purchased_on <= origin:
             parts_of[i.account][i.month] += float(i.amount)
-    pool_of_card: dict[int, str] = {}
+            lag = months_between(i.purchased_on, i.month)
+            bought_in_parts[i.account][lag].append((i.purchased_on, float(i.amount)))
     bills: list[fc.CardBill] = []
     purchases: list[fc.Pool] = []
     card_notes: list[CardNote] = []
@@ -538,34 +581,40 @@ def build_plan(
             continue
         modeled.add(card.account_id)
         card_notes.append(CardNote(card.account, owed, True, fit.cut_day, fit.pay_day, fit.error, fit.payments))
+        # what was bought at once, and for every number of months the parts of installment purchases billed that much later
         pool = f"card:{card.account_id}"
+        spent = {pool: buys, **{f"{pool}+{lag}": items for lag, items in bought_in_parts[card.account].items()}}
+        misses = tuple(prices.real(missed, d) for d, missed in fit.misses)
         parts = parts_of.get(card.account, {})
-        used = False
+        used: set[str] = set()
         for cycle in fc.cycles(fit.cut_day, fit.pay_day, origin, end):
             if cycle.pay > end or (cycle.cut <= origin and any(cycle.cut < d <= origin for d, _ in pays)):
                 continue  # not paid in this horizon, or paid already
             before = fc.cut_before(fit.cut_day, cycle.cut)
             bought = sum(a for d, a in buys if before < d <= min(cycle.cut, origin))
             billed = parts.get(month_start(cycle.pay), 0.0)
-            first, last = (before - origin).days + 1, (cycle.cut - origin).days
-            more = last >= max(first, 1)
-            used = used or more
+            windows = []
+            if cycle.cut > origin:  # a statement that has closed is known
+                windows.append(fc.Window(pool, (before - origin).days + 1, (cycle.cut - origin).days))
+                for lag in bought_in_parts[card.account]:
+                    month = add_months(cycle.pay, -lag)
+                    last = min(month_end(month), cycle.pay)
+                    windows.append(fc.Window(f"{pool}+{lag}", (month - origin).days, (last - origin).days))
+            windows = [w for w in windows if w.last >= max(w.first, 1)]
+            used.update(w.pool for w in windows)
             bills.append(
-                fc.CardBill(
-                    (cycle.pay - origin).days, bought, billed, first, last, pool, fit.offsets, name,
-                )
+                fc.CardBill((cycle.pay - origin).days, bought, billed, tuple(windows), fit.offsets, misses, name)
             )
             known.append(
                 Known(max(cycle.pay, origin + timedelta(days=1)), name, -(bought + billed), "card", "cards",
-                      not more, cycle.pay <= origin, more, billed)
+                      exact=not windows, late=cycle.pay <= origin, more=bool(windows), parts=billed)
             )
-        if used:
-            pool_of_card[card.account_id] = pool
-            items = [(d, prices.real(a, d)) for d, a in buys if d > cutoff]
-            purchases.append(fc.Pool(pool, "cards", fc.week_sums(items, last_entry, weeks)))
+        for code in sorted(used):
+            items = [(d, prices.real(a, d)) for d, a in spent[code] if d > cutoff]
+            purchases.append(fc.Pool(code, "cards", fc.week_sums(items, last_entry, weeks)))
 
     # the recurring flows
-    rest = [f for f in flows if f.kind != "loan" and f.card_id not in modeled]
+    rest = [(f, _flow_key(f)) for f in flows if f.kind != "loan" and f.card_id not in modeled]
     found, line_of = _series_of(rest)
     for key, s in found.items():
         if s.status(origin) == STOPPED:
@@ -574,52 +623,40 @@ def build_plan(
         if overdue > max(s.period.tolerance, s.period.days / 3):
             continue  # so late that it has more likely stopped than not
         line = line_of[key]
-        real = [prices.real(float(o.amount), o.on) for o in s.occurrences]
-        dates = [o.on for o in s.occurrences]
-        fixed = s.fixed
-        if fixed:
-            typical, ratios = float(s.typical), (1.0,)
-        else:
-            typical, ratios = fc.next_amount(real[-13:])
-        by_month = {(d.year, d.month): r for d, r in zip(dates, real)}
-        season = fc.seasonal_ratios(by_month) if s.period.months == 1 and not fixed else None
-        if s.period.months == 1:
-            offsets = fc.offsets_from(dates[-12:], fc.usual_day(dates)) or (0,)
-        else:
-            offsets = (0,)
-        due = s.due_dates(origin + timedelta(days=1), end)
-        if s.next_due <= origin:
-            due = [s.next_due, *due]
-        # what is still owed ends a repayment: the last part is what is left
-        left = hist.owed(key[1], origin) if line == "loans" and s.direction < 0 else None
-        for d in due:
-            day = max((d - origin).days, 1)
-            base, drawn = typical, ratios
-            if season is not None and (year_before := by_month.get((d.year - 1, d.month))):
-                base, drawn = year_before, season
-            rise = 1.0 if fixed else prices.rise(day)
-            if left is not None:
-                if left < 0.5:
-                    break
-                base = min(base, left / rise)
-                left -= base * rise
-            amount = s.direction * base
-            streams.append(fc.Stream(day, amount, line, s.label, drawn, offsets, not fixed))
+        offsets = (0,)
+        if s.period.months is not None:
+            dates = [o.on for o in s.occurrences]
+            offsets = fc.offsets_from(dates[-12:], usual_day(dates))
+        # those due shortly after the horizon are in it when they come early; the overdue one is still to come
+        early = max(-min(offsets), 0)
+        due = s.due_dates(min(s.next_due, origin + timedelta(days=1)), end + timedelta(days=early))
+        if not due:
+            continue
+        stream = fc.Stream(
+            tuple((d - origin).days for d in due), line, _amounts(s, line, prices, due), s.direction, s.label, offsets,
+            # what is still owed ends a repayment
+            hist.owed(key[1], origin) if line == "loans" and s.direction < 0 else None,
+        )
+        streams.append(stream)
+        sizes = stream.expected([prices.rise(max((d - origin).days, 1)) for d in due])
+        for d, size in zip(due, sizes):
+            if d > end or abs(size) < 0.5:
+                break
+            same = abs(size) == float(s.typical)
             known.append(
-                Known(max(d, origin + timedelta(days=1)), s.label, amount * rise, "recurring", line, fixed,
-                      overdue > s.period.tolerance and d == s.next_due)
+                Known(max(d, origin + timedelta(days=1)), s.label, size, "recurring", line, exact=s.fixed and same,
+                      raised=s.fixed and abs(size) > float(s.typical), late=overdue > s.period.tolerance and d == s.next_due)
             )
 
     # everything else
     pools = []
-    seen = set(found)
     for line in LINES:
         if line == "loans":  # what is left is borrowing, not a stream that comes again
             continue
         items = [
             (f.on, prices.real(f.value, f.on))
-            for f in rest
-            if f.line == line and f.on > cutoff and _flow_key(f) not in seen
+            for f, key in rest
+            if f.line == line and f.on > cutoff and key not in found
         ]
         weeks_of = fc.week_sums(items, last_entry, weeks)
         if np.any(weeks_of):

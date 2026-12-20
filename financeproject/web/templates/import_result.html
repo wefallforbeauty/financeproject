@@ -19,6 +19,7 @@
     {% if result.installment_purchases %}<li><span>{{ _("Installment purchases booked in full with their plans") }}</span><span class="num">{{ result.installment_purchases }}</span></li>{% endif %}
     {% if result.covered_installments %}<li><span>{{ _("Card installments of purchases already in the ledger") }}</span><span class="num">{{ result.covered_installments }}</span></li>{% endif %}
     {% if result.matched_transfers %}<li><span>{{ _("Transfers the ledger already had from the other account") }}</span><span class="num">{{ result.matched_transfers }}</span></li>{% endif %}
+    {% if result.completed %}<li><span>{{ _("Transactions without a category that became transfers: their other side was in this file") }}</span><span class="num">{{ result.completed|length }}</span></li>{% endif %}
     {% if result.older_installments %}<li><span>{{ _("Installments of purchases made before the ledger, booked one by one") }}</span><span class="num">{{ result.older_installments }}</span></li>{% endif %}
     {% if result.opening %}<li><span>{{ _("Opening balance on {on}", on=result.opening[0].isoformat()) }}</span><span class="num">{{ money(result.opening[1]) }}</span></li>{% endif %}
   </ul>

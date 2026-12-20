@@ -7,7 +7,8 @@ and reference numbers do not split a series. The detection rule is in
 ``core.recurring``.
 
 ``upcoming`` lists what is expected in the next days: the next payments of the
-active and late series, the card installments falling due (installments are
+active and late series, one whose day has passed but that is not in the ledger
+included, the card installments falling due (installments are
 known by month, not by day; they are listed on the first of their month) and
 the installments of loans, unpaid ones from earlier days too. Loan payments
 have three or more legs, so they never form a series themselves.
@@ -66,6 +67,8 @@ class Upcoming:
     """Recurring: the same amount every time (otherwise about the typical amount)."""
     late: bool = False
     """Recurring: the last one is late; loans: the installment is overdue."""
+    waiting: bool = False
+    """Recurring: its day has passed, by too little to call it late, and it is not in the ledger."""
     account: str | None = None
     """Installments: the card's name."""
     loan: str | None = None
@@ -83,11 +86,13 @@ def upcoming(session: Session, today: date, days: int = 30, series: list[Series]
             continue
         amount_note = "fixed" if s.fixed else "about"
         parts = {"period": s.period.name, "fixed": s.fixed}
-        if status == LATE:
+        if s.next_due < today:
+            late = status == LATE
             out.append(
                 Upcoming(
                     s.next_due, s.label, s.typical, s.commodity, s.direction, "recurring",
-                    f"late; {s.period.name}, {amount_note}", late=True, **parts,
+                    f"{'late' if late else 'not entered yet'}; {s.period.name}, {amount_note}",
+                    late=late, waiting=not late, **parts,
                 )
             )
         for d in s.due_dates(today, end):

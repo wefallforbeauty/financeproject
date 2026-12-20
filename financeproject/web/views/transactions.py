@@ -26,7 +26,14 @@ from financeproject.ledger.transactions import (
     update_transaction,
 )
 from financeproject.web.app import flash, ledger_session, redirect, render
-from financeproject.web.forms import amount_value, choices, day_value, optional
+from financeproject.web.forms import (
+    amount_value,
+    choices,
+    day_value,
+    exact_text,
+    optional,
+    whole_value,
+)
 from financeproject.web.i18n import translator
 
 router = APIRouter()
@@ -88,6 +95,7 @@ def _detail(request: Request, s, tx: Transaction, status: int = 200, error: str 
         kind=kind,
         own=own,
         cat=cat,
+        amount=exact_text(abs(tx.postings[0].amount)),
         batch=batch,
         plan=plan,
         loan=tx.loan_payment,
@@ -130,10 +138,10 @@ async def create(request: Request):
                 category = _category(s, kind, data)
                 text = description or category.path.split(":")[-1]
                 if kind == "expense":
-                    count = data.get("installments", "").strip()
-                    if count:
+                    if optional(data.get("installments")):
+                        count = whole_value(data["installments"], "number of installments")
                         first = parse_month(data["first_due"]) if optional(data.get("first_due")) else None
-                        tx = record_installment_purchase(s, amount, category, data.get("account", ""), on, text, int(count), first, payee)
+                        tx = record_installment_purchase(s, amount, category, data.get("account", ""), on, text, count, first, payee)
                     else:
                         tx = record_expense(s, amount, category, data.get("account", ""), on, text, payee)
                 else:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -118,14 +119,20 @@ def session_scope(engine: Engine) -> Iterator[Session]:
         session.close()
 
 
+def _private(path: Path) -> None:
+    """An empty file that only the user can read, for SQLite to fill: never readable by others, not even half written."""
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+    path.chmod(0o600)
+
+
 def backup(db_path: Path, target_dir: Path, label: str = "") -> Path:
-    """Consistent copy through SQLite's online backup API."""
+    """Consistent copy through SQLite's online backup API, readable only by the user."""
     target_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     target = target_dir / f"{db_path.stem}-{label + '-' if label else ''}{stamp}.sqlite"
+    _private(target)
     with closing(sqlite3.connect(db_path)) as src, closing(sqlite3.connect(target)) as dst:
         src.backup(dst)
-    target.chmod(0o600)
     return target
 
 
@@ -153,6 +160,8 @@ def create_ledger(path: Path) -> list[str]:
     path = Path(path)
     existed = path.exists()
     engine = make_engine(path)
+    if not existed:
+        _private(path)
     try:
         if existed and is_initialised(engine):
             open_ledger(engine)

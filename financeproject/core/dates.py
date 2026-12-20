@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
+from functools import cache, lru_cache
 
 from financeproject.core.text import fold
 from financeproject.errors import DateError
@@ -16,6 +17,10 @@ MONTHS = (
 )
 MONTHS_SHORT = tuple(m[:3] for m in MONTHS)
 FREQUENCIES = ("month", "week", "day")
+
+EARLY_DAYS = 10
+"""A monthly payment made up to this many days before its day is that day's, paid early (a salary before a holiday);
+one made before that is the month before's, paid late."""
 
 _ISO = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
 _DAY_FIRST = re.compile(r"(\d{1,2})[./-](\d{1,2})[./-](\d{4})")
@@ -45,8 +50,13 @@ def month_start(d: date) -> date:
     return d.replace(day=1)
 
 
+@cache
+def _month_length(year: int, month: int) -> int:
+    return calendar.monthrange(year, month)[1]
+
+
 def days_in_month(m: date) -> int:
-    return calendar.monthrange(m.year, m.month)[1]
+    return _month_length(m.year, m.month)
 
 
 def month_end(d: date) -> date:
@@ -62,6 +72,40 @@ def add_months(m: date, k: int) -> date:
 def months_between(a: date, b: date) -> int:
     """Whole months from the month of ``a`` to the month of ``b``."""
     return (b.year - a.year) * 12 + (b.month - a.month)
+
+
+def on_day(month: date, day: int) -> date:
+    """Day ``day`` of ``month`` (its last day, if the month is shorter)."""
+    return month.replace(day=min(day, days_in_month(month)))
+
+
+@lru_cache(maxsize=1 << 14)  # usual_day asks for every day of the month, for the same dates again and again
+def nearest_on_day(day: int, on: date) -> date:
+    """The day ``day`` of a month that is nearest to ``on``; the earlier of two as near."""
+    return min((on_day(add_months(on, k), day) for k in (-1, 0, 1)), key=lambda d: (abs((on - d).days), d))
+
+
+def usual_day(dates: Sequence[date], last: int = 3) -> int:
+    """The day of the month that monthly payments fall on: the one the last few are nearest to (31: the last day).
+
+    Days are counted across the end of the month: a rent paid on 1 February, 1 March and 31 March is due on the 1st,
+    one paid on 31 January, 28 February and 1 April on the last day. When several days are as near, it is the one
+    with no date far from it, then the one nearest to the last date."""
+    recent = sorted(dates)[-last:]
+
+    def distance(day: int) -> tuple[int, int, int, int]:
+        away = [abs((d - nearest_on_day(day, d)).days) for d in recent]
+        return sum(away), sum(a * a for a in away), away[-1], day
+
+    return min(range(1, 32), key=distance)
+
+
+def paid_for(day: int, on: date) -> date:
+    """The due day that a payment made on ``on`` is for, when it is due on day ``day`` of the month: the last one that
+    is no more than :data:`EARLY_DAYS` after it."""
+    limit = on + timedelta(days=EARLY_DAYS)
+    here = on_day(limit, day)
+    return here if here <= limit else on_day(add_months(limit, -1), day)
 
 
 def parse_month(text: str) -> date:

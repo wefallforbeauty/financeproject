@@ -9,7 +9,7 @@
   <label class="field"><span>{{ _("Months of income and expenses") }}</span><input type="number" min="1" max="36" name="months" value="{{ months }}"></label>
   <button class="btn" type="submit">{{ _("Show") }}</button>
 </form>
-<p class="muted small">{{ _("Flows {start} – {end} ({n} months); balances on {end}", start=first.isoformat(), end=report.end.isoformat(), n=months) }}</p>
+<p class="muted small">{{ _.n("Income and expenses {start} – {end} ({n} month); balances on {on}.", "Income and expenses {start} – {end} ({n} months); balances on {on}.", report.months, n=covered, start=report.first.isoformat(), end=report.last.isoformat(), on=report.end.isoformat()) }}{% if report.months < months %} {{ _("The ledger has no more whole months.") }}{% endif %}</p>
 <article class="card flush mb">
   <div class="table-wrap">
   <table class="data">
@@ -33,7 +33,7 @@
     <div class="card-head"><h2>{{ _("What they are worked out from") }}</h2></div>
     <div class="table-wrap">
     <table class="data">
-      <tbody>{% for label, value in inputs %}<tr><td>{{ _(label) }}</td><td class="num">{{ money(value) }} TRY</td></tr>{% endfor %}</tbody>
+      <tbody>{% for label, value in inputs %}<tr><td>{{ _(label) }}</td><td class="num">{% if value is none %}—{% else %}{{ money(value) }} TRY{% endif %}</td></tr>{% endfor %}</tbody>
     </table>
     </div>
   </article>

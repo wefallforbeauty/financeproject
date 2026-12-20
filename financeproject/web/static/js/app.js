@@ -595,7 +595,9 @@
       const t = tokens();
       const series = [];
       data.bands.forEach((band, i) => {
-        const common = { type: "line", stack: "band" + i, symbol: "none", silent: true, emphasis: { disabled: true }, lineStyle: { opacity: 0 }, tooltip: { show: false } };
+        // a band is its low edge with its width stacked on it; by default a positive width is not stacked on a low edge
+        // under zero but drawn from zero up, hence "all"
+        const common = { type: "line", stack: "band" + i, stackStrategy: "all", symbol: "none", silent: true, emphasis: { disabled: true }, lineStyle: { opacity: 0 }, tooltip: { show: false } };
         series.push(Object.assign({ name: "low" + i, data: band.low }, common));
         series.push(Object.assign({ name: "width" + i, data: band.high.map((h, k) => h - band.low[k]), areaStyle: { color: t.accent, opacity: layers[i] } }, common));
       });
@@ -832,8 +834,30 @@
   /* A part of a page asked for while this device was removed (or the interface restarted): load the page
      again, which shows why, instead of keeping what was on the screen. */
   document.addEventListener("htmx:responseError", (event) => {
-    if (event.detail && event.detail.xhr && event.detail.xhr.status === 401) window.location.reload();
+    const { xhr, elt, requestConfig } = event.detail;
+    if (xhr.status === 401) window.location.reload();
+    else if (requestConfig.verb !== "get") formError(elt, xhr.responseText);
   });
+  document.addEventListener("htmx:sendError", (event) => {
+    const { elt, requestConfig } = event.detail;
+    if (requestConfig.verb !== "get") formError(elt, document.body.dataset.noAnswer);
+  });
+
+  /* Why a form that changes a part of the page only was not saved, under its button: htmx leaves the page
+     as it was, which looks as if nothing had been pressed. */
+  function formError(form, message) {
+    let note = form.nextElementSibling;
+    if (!note || !note.hasAttribute("data-form-error")) {
+      note = document.createElement("div");
+      note.className = "alert error mt-small";
+      note.setAttribute("role", "alert");
+      note.setAttribute("data-form-error", "");
+      note.append(document.createElement("div"));
+      note.firstChild.className = "text";
+      form.after(note);
+    }
+    note.firstChild.textContent = message;
+  }
 
   /* ---------------------------------------------------------- confirmations */
 

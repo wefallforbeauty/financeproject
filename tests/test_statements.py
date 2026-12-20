@@ -4,7 +4,8 @@ The fixtures are made-up statements in Ziraat Bankası's two download formats,
 written by ``fixtures/make_ziraat_samples.py``.
 """
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -22,9 +23,10 @@ from financeproject.ingest.statement import (
     chronological,
 )
 from financeproject.ledger.accounts import create_account, find_account
-from financeproject.ledger.models import Transaction
+from financeproject.ledger.models import ImportBatch, Transaction
 from financeproject.ledger.queries import account_balance, commodity_totals
-from financeproject.ledger.transactions import opening_balance
+from financeproject.ledger.transactions import opening_balance, record_expense
+from financeproject.reports.alerts import bank_differences
 
 
 @pytest.fixture(params=["ziraat_statement.xlsx", "ziraat_statement.html"])
@@ -195,6 +197,21 @@ def test_balance_check_reports_a_difference(bank, fixtures):
     result = import_statement(bank, st, fixtures / "ziraat_statement.xlsx", "Ziraat Checking")
     assert result.written
     assert result.balance_check.difference == Decimal("-12500.00")  # the opening balance is missing
+
+
+def test_a_period_that_is_not_over_ends_today(bank, fixtures):
+    """A statement of this month up to its last day holds today's balance, not that of the days to come: anything
+    entered for next week was taken for a difference."""
+    path = fixtures / "ziraat_statement.xlsx"
+    statement = read_statement(path)
+    today = date.today()
+    open_period = replace(statement, period=(statement.start, today + timedelta(days=10)))
+    result = import_statement(bank, open_period, path, "Ziraat Checking", add_opening=True)
+    assert result.balance_check.on == today and result.balance_check.ok
+    batch = bank.get(ImportBatch, result.batch_id)
+    assert batch.statement_end == today
+    record_expense(bank, Decimal(100), "Groceries", "Ziraat Checking", today + timedelta(days=5), "Next week")
+    assert bank_differences(bank) == []
 
 
 def test_statement_import_rules(bank, fixtures):

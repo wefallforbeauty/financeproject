@@ -16,12 +16,16 @@
 
 Funds and shares are fetched from the start date, or from a week before the
 last stored price when the start is already covered.
+
+A source that does not answer does not stop the others (``update_all``): what
+it gave before it failed is kept, and the next update gets the rest.
 """
 
 from __future__ import annotations
 
 import csv
 import time
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -34,7 +38,7 @@ from sqlalchemy.orm import Session
 
 from financeproject.core.dates import business_days, parse_month
 from financeproject.core.inflation import chain_index
-from financeproject.errors import EvdsKeyError, SourceError
+from financeproject.errors import SourceError
 from financeproject.ledger.models import Account, Commodity, Posting, Price, Transaction
 from financeproject.ledger.transactions import SPLIT_SOURCE
 from financeproject.prices import (
@@ -51,8 +55,10 @@ from financeproject.prices.store import (
     CPI,
     POLICY_RATE,
     UPDATED,
+    days_without_bulletin,
     price_dates,
     price_range,
+    remember_days_without_bulletin,
     upsert_index,
     upsert_price,
     upsert_split,
@@ -63,6 +69,12 @@ INDEX_DECIMALS = Decimal("0.000001")
 BUNDLED_CPI = "cpi_tcmb_monthly.csv"
 
 Progress = Callable[[str], None]
+NO_ANSWER = (SourceError, httpx.HTTPError)
+"""What a source raises when it cannot be reached or sends something else than expected."""
+REFRESH_DAYS = 7
+"""The last days are asked for again: they can still change, or come late."""
+HOLIDAY_DAYS = timedelta(days=14)
+"""A holiday has a bulletin no further away than this on either side (in July 2021 nine days passed without one)."""
 
 
 @dataclass
@@ -95,6 +107,18 @@ def tcmb_currencies(session: Session) -> list[str]:
     return sorted({"USD"} | (used & tcmb_codes))
 
 
+def _holidays(absent: list[date], published: set[date]) -> set[date]:
+    """The days without a bulletin that were holidays: those between two days that have one. When the days around it have
+    none either, the source may be answering "not found" to everything."""
+    days = sorted(published)
+
+    def between(day: date) -> bool:
+        i = bisect_left(days, day)
+        return 0 < i < len(days) and day - days[i - 1] <= HOLIDAY_DAYS and days[i] - day <= HOLIDAY_DAYS
+
+    return {day for day in absent if between(day)}
+
+
 def update_fx(
     session: Session,
     client: httpx.Client,
@@ -104,13 +128,17 @@ def update_fx(
     api_key: str | None = None,
     pause: float = 0.25,
     progress: Progress | None = None,
+    today: date | None = None,
+    report: UpdateReport | None = None,
 ) -> UpdateReport:
-    report = UpdateReport()
+    """The buying rates of ``codes`` on the days the ledger has none. A ``report`` given is filled in: it has what came
+    before a failure too."""
+    report = report if report is not None else UpdateReport()
     if api_key and set(codes) <= set(evds.FX_BUYING_SERIES) and (end - start).days > 7:
         try:
             series = evds.fetch_series(client, api_key, [evds.FX_BUYING_SERIES[c] for c in codes], start, end)
-        except EvdsKeyError as exc:
-            report.warnings.append(f"{exc} Using the TCMB bulletins instead.")
+        except NO_ANSWER as exc:
+            report.warnings.append(f"Could not get the rates from EVDS ({exc}); using the TCMB bulletins.")
         else:
             for code in codes:
                 for day, value in series[evds.FX_BUYING_SERIES[code]]:
@@ -119,16 +147,19 @@ def update_fx(
             return report
 
     have = {c: price_dates(session, c, "TRY") for c in codes}
-    days = [d for d in business_days(start, end) if any(d not in have[c] for c in codes)]
-    fetched = missing = 0
+    known = days_without_bulletin(session)
+    settled = (today or date.today()) - timedelta(days=REFRESH_DAYS)
+    days = [d for d in business_days(start, end) if d not in known and any(d not in have[c] for c in codes)]
+    fetched, absent, published = 0, [], set().union(*have.values())
     for i, day in enumerate(days):
         if progress and (i % 20 == 0 or i == len(days) - 1):
             progress(f"TCMB {day} ({i + 1}/{len(days)})")
         bulletin = tcmb.fetch_bulletin(client, day)
         if bulletin is None:
-            missing += 1
+            absent.append(day)
         else:
             fetched += 1
+            published.add(day)
             for code in codes:
                 price = bulletin.price(code)
                 if price is None:
@@ -137,9 +168,11 @@ def update_fx(
                 report.count(upsert_price(session, code, "TRY", bulletin.date, price, "tcmb"))
         if pause and i < len(days) - 1:
             time.sleep(pause)
+    if holidays := _holidays([d for d in absent if d < settled], published):
+        remember_days_without_bulletin(session, holidays)
     report.messages.append(
         f"Currencies (TCMB): {', '.join(codes)}; {fetched} bulletins fetched, "
-        f"{missing} days without a bulletin (holiday or not published yet)."
+        f"{len(absent)} days without a bulletin (holiday or not published yet)."
     )
     return report
 
@@ -151,7 +184,7 @@ def _gold_ranges(session: Session, start: date, end: date) -> list[tuple[date, d
     ranges = []
     if start < first:
         ranges.append((start, first - timedelta(days=1)))
-    refresh_from = max(start, last - timedelta(days=7))
+    refresh_from = max(start, last - timedelta(days=REFRESH_DAYS))
     if end >= refresh_from:
         ranges.append((refresh_from, end))
     return ranges
@@ -164,8 +197,9 @@ def update_gold(
     end: date,
     providers: str | None = None,
     progress: Progress | None = None,
+    report: UpdateReport | None = None,
 ) -> UpdateReport:
-    report = UpdateReport()
+    report = report if report is not None else UpdateReport()
     rows = 0
     for a, b in _gold_ranges(session, start, end):
         chunk = a
@@ -215,7 +249,7 @@ def update_cpi(session: Session, client: httpx.Client, api_key: str | None = Non
     if api_key:
         try:
             series = evds.fetch_series(client, api_key, [evds.CPI_SERIES], date(2005, 1, 1), today)
-        except SourceError as exc:
+        except NO_ANSWER as exc:
             report.warnings.append(f"Could not get the CPI from EVDS ({exc}); using the TCMB table.")
         else:
             values = series[evds.CPI_SERIES]
@@ -242,9 +276,6 @@ def update_rates(session: Session, client: httpx.Client) -> UpdateReport:
         report.count(upsert_index(session, POLICY_RATE, day, rate, "tcmb-rates", "% a year"))
     report.messages.append(f"Policy rate (TCMB one-week repo): {rows[0][0]} – {rows[-1][0]}, now {rows[-1][1]} %")
     return report
-
-
-REFRESH_DAYS = 7
 
 
 def priced_by(session: Session, source: str) -> list[str]:
@@ -371,6 +402,8 @@ def update_yahoo(
 
 
 SOURCES = ("fx", "gold", "cpi", "rates", "tefas", "yahoo")
+SOURCE_NAMES = {"fx": "Currencies (TCMB)", "gold": "Gold (Frankfurter)", "cpi": "CPI (TCMB)"}
+"""The sources that raise when they do not answer; the others warn and go on by themselves."""
 
 
 def update_range(session: Session, start: date | None, end: date | None, today: date) -> tuple[date, date]:
@@ -396,31 +429,54 @@ def update_all(
     today: date | None = None,
     progress: Progress | None = None,
 ) -> UpdateReport:
-    """Every source in turn (or ``only`` one), committing after each."""
+    """Every source in turn (or ``only`` one), committing after each.
+
+    A source that fails leaves a warning and the next one runs. The failure is
+    raised when it is the one asked for, or when none of them answered.
+    """
     if only is not None and only not in SOURCES:
         raise SourceError(f"Unknown price source {only!r}; one of: {', '.join(SOURCES)}")
     today = today or date.today()
     report = UpdateReport()
-    if only in (None, "fx"):
-        report.merge(update_fx(session, client, start, end, tcmb_currencies(session), api_key, progress=progress))
-        session.commit()
-    if only in (None, "gold"):
-        report.merge(update_gold(session, client, start, end, progress=progress))
-        session.commit()
-    if only in (None, "cpi"):
+    failures: list[Exception] = []
+
+    def say(text: str) -> None:
         if progress:
-            progress("CPI")
-        report.merge(update_cpi(session, client, api_key, today))
+            progress(text)
+
+    def fx(part: UpdateReport) -> None:
+        update_fx(session, client, start, end, tcmb_currencies(session), api_key, progress=progress, today=today, report=part)
+
+    def gold(part: UpdateReport) -> None:
+        update_gold(session, client, start, end, progress=progress, report=part)
+
+    def cpi(part: UpdateReport) -> None:
+        say("CPI")
+        part.merge(update_cpi(session, client, api_key, today))
+
+    def rates(part: UpdateReport) -> None:
+        say("Policy rate")
+        part.merge(update_rates(session, client))
+
+    def funds(part: UpdateReport) -> None:
+        part.merge(update_tefas(session, client, start, end, today, progress=progress))
+
+    def shares(part: UpdateReport) -> None:
+        part.merge(update_yahoo(session, client, start, end, today, progress=progress))
+
+    for source, fetch in zip(SOURCES, (fx, gold, cpi, rates, funds, shares), strict=True):
+        if only not in (None, source):
+            continue
+        part = UpdateReport()
+        try:
+            fetch(part)
+        except NO_ANSWER as exc:
+            failures.append(exc)
+            if part.added or part.updated:
+                part.messages.append(f"{SOURCE_NAMES[source]}: {part.added} new, {part.updated} updated before it stopped.")
+            part.warnings.append(f"{SOURCE_NAMES[source]} did not answer ({exc}); the next update gets the rest.")
         session.commit()
-    if only in (None, "rates"):
-        if progress:
-            progress("Policy rate")
-        report.merge(update_rates(session, client))
-        session.commit()
-    if only in (None, "tefas"):
-        report.merge(update_tefas(session, client, start, end, today, progress=progress))
-        session.commit()
-    if only in (None, "yahoo"):
-        report.merge(update_yahoo(session, client, start, end, today, progress=progress))
-        session.commit()
+        report.merge(part)
+    if failures and (only is not None or len(failures) == len(SOURCE_NAMES)):
+        raise failures[0]
     return report

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
-from sqlalchemy import Float, cast, func, or_, select
+from sqlalchemy import Float, String, cast, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from financeproject.core.kinds import (
@@ -19,8 +20,10 @@ from financeproject.core.kinds import (
     INCOME,
     LIABILITY,
 )
+from financeproject.core.money import parse_decimal
 from financeproject.core.text import fold
 from financeproject.core.valuation import Position
+from financeproject.errors import AmountError
 from financeproject.ledger.accounts import SHARED_OWNER, account_tier, owner_name
 from financeproject.ledger.db import UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME
 from financeproject.ledger.models import Account, Posting, Transaction
@@ -207,6 +210,15 @@ def _row(tx: Transaction) -> TransactionRow:
     )
 
 
+def _amounts_meant(text: str) -> set[Decimal]:
+    """The amounts a search text can mean, written in either number format: ``1.250`` finds 1,250 and 1.25."""
+    out = set()
+    for point in (",", "."):
+        with contextlib.suppress(AmountError):
+            out.add(abs(parse_decimal(text, point)))
+    return out
+
+
 def find_transactions(
     session: Session,
     *,
@@ -222,7 +234,7 @@ def find_transactions(
     """Transactions newest first, with the total count, filtered by:
 
     - ``text``: in the description, payee or note, ignoring case and Turkish
-      letters; a number also finds the amounts it equals;
+      letters; a number, in either number format, also finds the amounts it equals;
     - ``account_id``: a leg in this account (or a category);
     - ``start``, ``end``: the dates, inclusive;
     - ``uncategorized``: a leg in an uncategorized account;
@@ -232,22 +244,13 @@ def find_transactions(
 
     stmt = select(Transaction)
     if text and text.strip():
-        key = f"%{fold(text.strip())}%"
+        key = fold(text)
         match = or_(
-            func.fold(Transaction.description).like(key),
-            func.fold(Transaction.payee).like(key),
-            func.fold(Transaction.note).like(key),
+            *(func.fold(field, type_=String).contains(key, autoescape=True)
+              for field in (Transaction.description, Transaction.payee, Transaction.note)),
+            *(Transaction.postings.any(func.abs(func.abs(cast(Posting.amount, Float)) - float(number)) < 0.005)
+              for number in _amounts_meant(text)),
         )
-        try:
-            number = Decimal(text.strip().replace(",", "."))
-        except (InvalidOperation, ValueError):
-            number = None
-        if number is not None and number.is_finite():
-            match = or_(
-                match,
-                Transaction.postings.any(func.abs(cast(Posting.amount, Float) - float(abs(number))) < 0.005),
-                Transaction.postings.any(func.abs(cast(Posting.amount, Float) + float(abs(number))) < 0.005),
-            )
         stmt = stmt.where(match)
     if account_id is not None:
         stmt = stmt.where(Transaction.postings.any(Posting.account_id == account_id))

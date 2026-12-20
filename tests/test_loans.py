@@ -16,7 +16,6 @@ from financeproject.core.loans import (
     cash_or_installments,
     effective_annual,
     implied_monthly_rate,
-    months_to_clear,
     offer_cost_rate,
     payoff,
     schedule,
@@ -128,6 +127,9 @@ def test_cash_or_installments():
     assert now.present_value > free.present_value
     with pytest.raises(ValueError):
         cash_or_installments(D(0), D(6000), 6, 0.02)
+    for cash, each, first_in in ((36000, 36000, 0), (6000, 120000, 1)):  # the first alone is the price; a digit too many
+        with pytest.raises(ValueError, match="check the amounts"):
+            cash_or_installments(D(cash), D(each), 6, 0.02, first_in=first_in)
 
 
 def test_avalanche_pays_less_interest_than_snowball():
@@ -140,9 +142,7 @@ def test_avalanche_pays_less_interest_than_snowball():
     # paying only the least amounts never clears a debt without a least payment
     least = payoff(debts, D(9000), LEAST)
     assert not least.feasible and least.paid_off == {"loan": 11}
-    assert months_to_clear(D(40000), D("0.0454"), D(5000)) == 11
     assert not payoff(debts, D(4000), AVALANCHE).feasible  # the budget does not cover the least payments
-    assert months_to_clear(D(40000), D("0.05"), D(2000)) is None
     with pytest.raises(ValueError):
         payoff(debts, D(9000), "random")
 

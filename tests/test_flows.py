@@ -4,13 +4,17 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from financeproject.core.dates import add_months, on_day
 from financeproject.core.recurring import (
     ACTIVE,
     LATE,
     PERIODS,
     STOPPED,
     Occurrence,
+    Series,
     classify,
     find_series,
     next_date,
@@ -125,6 +129,55 @@ def test_household_ratios(family):
     assert by_name["Inflation protection"].value is None  # no history a year back
 
 
+def test_ratios_of_a_ledger_younger_than_the_months_asked(family):
+    """The expenses of two months were divided by the twelve asked for: an emergency fund of six times its size."""
+    two = household_ratios(family, date(2026, 8, 31), months=2)
+    year = household_ratios(family, date(2026, 8, 31))
+    assert (year.first, year.last, year.months) == (date(2026, 7, 1), date(2026, 8, 31), 2)
+    assert [r.value for r in year.ratios] == [r.value for r in two.ratios]
+    # some days later the balances are new, but September is not over: its salary has come, most of its expenses have not
+    record_income(family, Decimal(50000), "Salary", "Checking", date(2026, 9, 1), "Salary")
+    later = household_ratios(family, date(2026, 9, 10))
+    assert (later.first, later.last, later.end) == (year.first, year.last, date(2026, 9, 10))
+    assert later.income == year.income and later.liquid > year.liquid
+    assert household_ratios(family, date(2026, 9, 10), months=1).first == date(2026, 8, 1)
+
+
+def test_ratios_before_the_first_month_is_over(session):
+    s = session
+    create_account(s, "Assets:Bank:Checking", kind="checking")
+    create_account(s, "Expenses:Food")
+    opening_balance(s, "Checking", Decimal(30000), date(2025, 1, 1))  # long before the ledger was kept
+    empty = household_ratios(s, date(2026, 8, 20))
+    assert empty.ratios[0].value is None and empty.months == 12 and empty.monthly_expenses == 0
+    record_expense(s, Decimal(1000), "Food", "Checking", date(2026, 7, 20), "Groceries")
+    week = household_ratios(s, date(2026, 7, 26))
+    assert week.monthly_expenses is None and week.ratios[0].value is None  # a week says nothing about a month
+    record_expense(s, Decimal(1000), "Food", "Checking", date(2026, 8, 10), "Groceries")
+    young = household_ratios(s, date(2026, 8, 18))
+    assert (young.first, young.last) == (date(2026, 7, 20), date(2026, 8, 18)) and float(young.months) == pytest.approx(30 / 30.4375)
+    assert float(young.monthly_expenses) == pytest.approx(2000 * 30.4375 / 30)
+    # July is not whole (nothing is known of its first nineteen days), August is
+    whole = household_ratios(s, date(2026, 9, 2))
+    assert (whole.first, whole.last, whole.months, whole.expenses) == (date(2026, 8, 1), date(2026, 8, 31), 1, 1000)
+
+
+def test_accounts_added_to_the_ledger_are_no_growth(session):
+    s = session
+    load_bundled_cpi(s)
+    create_account(s, "Assets:Bank:Checking", kind="checking")
+    create_account(s, "Assets:Bank:Found again", kind="time_deposit")
+    create_account(s, "Income:Interest")
+    opening_balance(s, "Checking", Decimal(100000), date(2025, 1, 1))
+    record_income(s, Decimal(15000), "Interest", "Checking", date(2026, 3, 1), "Interest")
+    (before,) = (r for r in household_ratios(s, date(2026, 8, 31)).ratios if r.key == "inflation")
+    assert before.detail["growth"] == pytest.approx(15) and before.detail["added"] == 0 and "added" not in before.note
+    opening_balance(s, "Found again", Decimal(200000), date(2026, 4, 1))
+    (after,) = (r for r in household_ratios(s, date(2026, 8, 31)).ratios if r.key == "inflation")
+    assert after.detail["growth"] == pytest.approx(5)  # 15,000 on the 300,000 there were; it was 215 %
+    assert after.note.endswith(", without the 200,000 TRY of accounts added to the ledger since")
+
+
 def test_ratio_status_bands():
     from financeproject.reports.ratios import _status
 
@@ -187,6 +240,71 @@ def test_next_date_keeps_the_day_of_month():
     assert next_date(weekly, [date(2026, 1, 5)]) == date(2026, 1, 12)
 
 
+def series_of(dates, amounts, period="monthly"):
+    """A series with these dates and amounts, whatever the detection would say of them."""
+    occurrences = tuple(Occurrence(d, Decimal(str(a))) for d, a in zip(dates, amounts, strict=True))
+    return Series("X", "Expenses:X", -1, "TRY", next(p for p in PERIODS if p.name == period), occurrences, 1.0)
+
+
+def test_a_payment_made_early_across_the_end_of_a_month_is_not_expected_twice():
+    """A rent of the 1st paid on the 31st is April's: the next one is May's, not "April 1st" a day later."""
+    rent = series_of([date(2026, 2, 1), date(2026, 3, 1), date(2026, 3, 31)], [100] * 3)
+    assert rent.next_due == date(2026, 5, 1)
+    assert rent.status(date(2026, 4, 20)) == ACTIVE and rent.status(date(2026, 5, 8)) == LATE
+    assert rent.due_dates(date(2026, 4, 1), date(2026, 7, 31)) == [date(2026, 5, 1), date(2026, 6, 1), date(2026, 7, 1)]
+    # one of the last day of the month, paid a day late: the next is the end of April, not the 28th of May
+    salary = series_of([date(2026, 1, 31), date(2026, 2, 28), date(2026, 4, 1)], [100] * 3)
+    assert salary.next_due == date(2026, 4, 30)
+    # and one paid on the 31st once is of the day it usually falls on
+    late = series_of([date(2026, 1, 25), date(2026, 2, 25), date(2026, 3, 31)], [100] * 3)
+    assert late.next_due == date(2026, 4, 25)
+
+
+def test_expected_dates_do_not_drift():
+    """Every date is counted from the last payment, not from the one before: the 31st stays the last day."""
+    series = series_of([date(2026, 10, 31), date(2026, 11, 30), date(2026, 12, 31)], [5] * 3)
+    assert series.due_dates(date(2027, 1, 1), date(2027, 6, 30)) == [
+        date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31), date(2027, 4, 30), date(2027, 5, 31), date(2027, 6, 30)
+    ]
+    quarterly = series_of([date(2026, 5, 31), date(2026, 8, 31), date(2026, 11, 30)], [5] * 3, "quarterly")
+    assert quarterly.due_dates(date(2026, 12, 1), date(2027, 8, 31)) == [date(2027, 2, 28), date(2027, 5, 31), date(2027, 8, 31)]
+    weekly = series_of([date(2026, 1, 5), date(2026, 1, 12), date(2026, 1, 20)], [5] * 3, "weekly")
+    assert weekly.due_dates(date(2026, 1, 27), date(2026, 2, 10)) == [date(2026, 1, 27), date(2026, 2, 3), date(2026, 2, 10)]
+
+
+@given(
+    st.integers(1, 31), st.integers(0, 23), st.lists(st.integers(-3, 4), min_size=3, max_size=8),
+)
+@settings(max_examples=400, deadline=None)
+def test_a_payment_a_few_days_off_never_moves_the_next_by_a_month(day, first, shifts):
+    """Payments due on one day of the month and made up to 3 days early or 4 days late: the next is due a month after
+    the last due day, within those few days."""
+    due = [on_day(add_months(date(2025, 1, 1), first + k), day) for k in range(len(shifts) + 1)]
+    series = series_of([d + timedelta(days=shift) for d, shift in zip(due, shifts)], [5] * len(shifts))
+    assert abs((series.next_due - due[-1]).days) <= 6
+
+
+def test_an_amount_between_raises_is_fixed():
+    def amounts(*values):
+        return series_of([on_day(add_months(date(2025, 1, 1), k), 5) for k in range(len(values))], values)
+
+    rent = amounts(*[10_000] * 7, *[13_000] * 5)
+    assert rent.fixed and rent.typical == 13_000 and [(s.at, s.ratio, s.holds) for s in rent.steps] == [(7, 1.3, True)]
+    raised_now = amounts(*[10_000] * 7, 13_000)  # whether it holds is not known yet: it is taken to
+    assert raised_now.fixed and raised_now.typical == 13_000
+    bonus = amounts(50_000, 50_000, 50_000, 80_000, 50_000, 50_000, 50_000)  # one out of line, and back
+    assert bonus.fixed and bonus.typical == 50_000 and [s.holds for s in bonus.steps] == [False]
+    again = amounts(*[50_000] * 3, 80_000, *[50_000] * 3, 80_000)  # the last time it went back
+    assert again.fixed and again.typical == 50_000
+    kurus = amounts(649.90, 650, 649.95, 655)  # within 2 %
+    assert kurus.fixed and kurus.typical == Decimal("649.9") and kurus.steps == []
+    bill = amounts(410, 530, 390, 610, 470)
+    assert not bill.fixed and bill.typical == 470
+    assert not amounts(100, 100, 130, 160, 190).fixed  # more changes than payments that stayed
+    assert amounts(100, 100, 100).fixed and amounts(100, 100, 100).typical == 100
+    assert amounts(100, 100, 150).fixed is False  # one change in two: too early to say
+
+
 def test_series_status_and_amounts():
     monthly = [Occurrence(date(2026, m, 7), Decimal("229.99")) for m in range(1, 7)]
     candidates = {
@@ -200,6 +318,26 @@ def test_series_status_and_amounts():
     assert series.status(date(2026, 7, 20)) == LATE
     assert series.status(date(2026, 8, 20)) == STOPPED
     assert series.due_dates(date(2026, 7, 1), date(2026, 9, 30)) == [date(2026, 7, 7), date(2026, 8, 7), date(2026, 9, 7)]
+
+
+def test_a_payment_whose_day_has_passed_stays_on_the_list(session):
+    """Between its day and the day it counts as late, a payment that is not in the ledger was on no list at all."""
+    create_account(session, "Assets:Bank:Checking", kind="checking")
+    create_account(session, "Expenses:Rent")
+    for m in (4, 5, 6):
+        record_expense(session, Decimal(9000), "Expenses:Rent", "Checking", date(2026, m, 1), "Rent", payee="Landlord")
+
+    def rent(today):
+        return [(u.on, u.late, u.waiting, u.note) for u in upcoming(session, today, 30) if u.label == "Landlord"]
+
+    assert rent(date(2026, 6, 20)) == [(date(2026, 7, 1), False, False, "monthly, fixed")]
+    assert rent(date(2026, 7, 1))[0] == (date(2026, 7, 1), False, False, "monthly, fixed")  # it is due today
+    assert rent(date(2026, 7, 4)) == [
+        (date(2026, 7, 1), False, True, "not entered yet; monthly, fixed"), (date(2026, 8, 1), False, False, "monthly, fixed"),
+    ]
+    assert rent(date(2026, 7, 10))[0] == (date(2026, 7, 1), True, False, "late; monthly, fixed")
+    record_expense(session, Decimal(9000), "Expenses:Rent", "Checking", date(2026, 7, 5), "Rent", payee="Landlord")
+    assert rent(date(2026, 7, 10)) == [(date(2026, 8, 1), False, False, "monthly, fixed")]
 
 
 def test_recurring_and_upcoming_on_the_demo(session):
