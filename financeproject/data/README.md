@@ -24,18 +24,47 @@ in Turkish TÜFE), 261 months from 2005-01 to 2026-09.
 
 ## policy_rate_tcmb.csv
 
-The policy rate of the Central Bank of the Republic of Türkiye (TCMB): the
-one-week repo auction rate, 58 rows from 2010-05-20 to 2026-10-23, one for
-every day the rate changed.
+The policy rate of the Central Bank of the Republic of Türkiye (TCMB), 94 rows
+from 2004-12-20 to 2026-10-23, one for every day the rate changed: the
+overnight borrowing rate until 2010-05-19 (the policy rate of the time), the
+one-week repo auction rate from 2010-05-20 on.
 
-- **Source:** the "1 Hafta Repo" page of the TCMB:
+- **Source:** the "1 Hafta Repo" page of the TCMB, from 2010-05-20:
   https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Temel+Faaliyetler/Para+Politikasi/Merkez+Bankasi+Faiz+Oranlari/1+Hafta+Repo
-- **Retrieved:** 2026-11-10.
+  and before it the borrowing ("Borç Alma") column of its "Gecelik (O/N)"
+  (overnight) page, a row kept only where the rate changed:
+  https://www.tcmb.gov.tr/wps/wcm/connect/TR/TCMB+TR/Main+Menu/Temel+Faaliyetler/Para+Politikasi/Merkez+Bankasi+Faiz+Oranlari/faiz-oranlari
+- **Retrieved:** 2026-11-10 (one-week repo) and 2026-12-21 (overnight).
 - **Columns:**
   - `from`: the day the rate took effect, YYYY-MM-DD
   - `rate_pct`: the rate from that day on, in per cent a year (simple)
 - **Use:** what Turkish lira cash earns in the investment reports: the
   benchmark next to the returns, and the rate returns are measured above in
-  the portfolio reports. Details in [docs/METHOD.md](../../docs/METHOD.md) §29.
+  the portfolio reports; in the scenarios, what deposits earn and how the
+  rate moved in the past. Details in [docs/METHOD.md](../../docs/METHOD.md)
+  §29 and §35.
 - **When it is used:** always, as the base; `finance price update` adds the
   rate changes published since.
+
+## market_monthly.csv
+
+The lira price of a dollar and of a euro, and the dollar price of a troy
+ounce of gold, at the end of every month: 263 rows from 2005-01 to 2026-11.
+
+- **Source:** the exchange rates are the TCMB's indicative forex buying rates
+  of the last bulletin of each month (the same bulletins as
+  `prices/tcmb.py`): https://www.tcmb.gov.tr/kurlar/ (the archive, one XML
+  file a day). Gold is the Frankfurter v2 blend of central banks' gold
+  prices (`base=XAU&quotes=USD`) on the last day of each month that has one:
+  https://api.frankfurter.dev/v2/rates
+- **Retrieved:** 2026-12-21. The bulletins of 2004 are in the old lira, so
+  the file starts in 2005.
+- **Columns:**
+  - `month`: YYYY-MM
+  - `usd_try`, `eur_try`: lira per dollar and per euro, forex buying
+  - `xau_usd`: dollars per troy ounce (31.1034768 g) of fine gold
+- **Use:** the history of the markets that the scenarios draw from and the
+  past crises they replay. Details in
+  [docs/METHOD.md](../../docs/METHOD.md) §35.
+- **When it is used:** always, as the base; for the months after it, the
+  month-end prices that `finance price update` stores in the ledger.

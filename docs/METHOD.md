@@ -950,7 +950,8 @@ The investment reports need to say what the money would have earned doing
 nothing. That benchmark is Turkish lira at the policy rate of the TCMB, the
 one-week repo auction rate, which the bank lists with the day each rate took
 effect, back to May 2010 (`prices/tcmb_rates.py`; a copy ships with the
-package and `finance price update` refreshes it). The rate $R_d$ of day $d$
+package and `finance price update` refreshes it). Before it the policy rate
+was the overnight borrowing rate; the copy has it from December 2004. The rate $R_d$ of day $d$
 is a simple yearly rate in per cent. Cash grows every calendar day
 (`core/rates.py`):
 
@@ -967,8 +968,9 @@ returns. Sections 30 and 31 measure every return above it.
 What it is not: an offer. It is before the tax withheld on interest, and
 deposits have paid more and less than the policy rate, at times by much (in
 2022 and the first half of 2023 deposit rates stood well above it).
-Before May 2010 the policy rate was another instrument; the reports ask for
-a rate by hand there.
+Before December 2004 the reports ask for a rate by hand. From 2010 to 2018
+the bank often lent at more than the one-week rate (through its late
+liquidity window), so lira earned more than the rate there says.
 
 ## 30. Portfolio theory: other ways to weigh the holdings
 
