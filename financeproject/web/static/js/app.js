@@ -38,6 +38,10 @@
     return new Intl.DateTimeFormat(textLocale, { day: "numeric", month: "long", year: "numeric" }).format(parseDay(text));
   }
 
+  function longMonth(text) {
+    return new Intl.DateTimeFormat(textLocale, { month: "long", year: "numeric" }).format(parseDay(text));
+  }
+
   function tokens() {
     const style = getComputedStyle(root);
     const value = (name) => style.getPropertyValue(name).trim();
@@ -160,6 +164,9 @@
     draw();
     window.addEventListener("resize", () => chart.resize());
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+    // a chart in a closed fold has no size until the fold opens
+    const fold = chart.getDom().closest("details");
+    if (fold) fold.addEventListener("toggle", () => fold.open && chart.resize());
   }
 
   /* Grouped bars, one series per entry of data.series (two at most here: income and expenses). */
@@ -581,11 +588,15 @@
 
   /* The forecast of the cash: the expected balance day by day, with the ranges around it (widest first, each a
      stacked area from its low edge to its high edge, so that the edges are not drawn). */
+  /* A middle line and the bands around it, day by day (the forecast) or month by month (the scenarios: data.monthly);
+     data.other is a second line to compare with, dashed. */
   function fanChart(element) {
     const data = chartData(element);
     if (!data || data.dates.length < 2) return;
     const chart = window.echarts.init(element, null, { renderer: "svg" });
-    const shortDate = (text) => new Intl.DateTimeFormat(textLocale, { day: "numeric", month: "short" }).format(parseDay(text));
+    const dayLabel = (text) => new Intl.DateTimeFormat(textLocale, { day: "numeric", month: "short" }).format(parseDay(text));
+    const shortDate = data.monthly ? monthLabel : dayLabel;
+    const fullDate = data.monthly ? longMonth : longDate;
     const layers = [0.1, 0.18, 0.3]; // drawn over one another: the middle band shows the three
     const [low, high] = data.extent;
     const threshold = data.threshold.value;
@@ -619,6 +630,17 @@
             }
           : undefined,
       });
+      if (data.other) {
+        series.push({
+          type: "line",
+          name: data.other.label,
+          data: data.other.values,
+          symbol: "none",
+          lineStyle: { width: 2, color: t.series2, type: "dashed", cap: "round", join: "round" },
+          itemStyle: { color: t.series2 },
+          emphasis: { disabled: true },
+        });
+      }
       chart.setOption(
         {
           animation: false,
@@ -633,7 +655,10 @@
             formatter(params) {
               const k = params[0].dataIndex;
               let html = '<div class="tt-value">' + escapeHtml(number(data.median[k], data.decimals) + " " + data.suffix) + "</div>";
-              html += '<div class="tt-label">' + escapeHtml(data.labels.expected + " · " + longDate(data.dates[k])) + "</div>";
+              html += '<div class="tt-label">' + escapeHtml(data.labels.expected + " · " + fullDate(data.dates[k])) + "</div>";
+              if (data.other) {
+                html += '<div class="tt-label">' + escapeHtml(data.other.label + ": " + number(data.other.values[k], data.decimals)) + "</div>";
+              }
               if (k > 0) {
                 for (let i = data.bands.length - 1; i >= 0; i--) {
                   const band = data.bands[i];

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box, share_bar with context %}
+{% block title %}{{ _("What matters most") }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("Which uncertain assumption the household's net worth and lowest cash depend on most: each is drawn on its own, as far as the past went, and its share of the ups and downs is measured.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+{{ subtabs(scenario_tabs, scenario_tab, _("Scenarios")) }}
+<form class="filters compact stack" method="get" action="/reports/scenarios/sensitivity">
+  <div class="filters compact">
+    <label class="field"><span>{{ _("Months ahead") }}</span><input type="number" min="1" max="60" name="months" value="{{ form.months }}"></label>
+    <button class="btn" type="submit">{{ _("Show") }}</button>
+  </div>
+  <details class="more" {% if more_active %}open{% endif %}>
+    <summary>{{ _("More options") }}{% if more_active %} ({{ more_active }}){% endif %}</summary>
+    <div class="filters compact">
+      <label class="field" title="{{ _('The scenario starts from the end of this day, with what the ledger held by then. Empty: today.') }}"><span>{{ _("From the end of") }}</span><input type="date" name="date" value="{{ form.date }}"></label>
+    </div>
+  </details>
+</form>
+{{ error_box(error) }}
+{% if r %}
+{% if notes %}
+<section class="alerts" aria-label="{{ _('Notes') }}">
+  {% for note in notes %}<div class="alert {{ note.tone }}"><span class="icon" aria-hidden="true">{{ "i" if note.tone == "info" else "!" }}</span><div class="text">{{ note.text }}</div></div>{% endfor %}
+</section>
+{% endif %}
+{% for t in tables %}
+<article class="card flush mb">
+  <div class="card-head"><h2>{% if t.outcome == "worth" %}{{ _("Net worth on {day}", day=horizon.isoformat()) }}{% else %}{{ _("Lowest cash on the way") }}{% endif %}</h2>
+    <p class="small muted">{{ _("{mean} on average, give or take {spread}, in today's prices", mean=money(t.ix.mean, 0), spread=money(t.ix.std, 0)) }}</p></div>
+  {% if not t.rows %}
+  <p class="pager">{{ _("It hardly depends on these assumptions: none of them moves it by much.") }}</p>
+  {% else %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Assumption") }}</th><th>{{ _("Beyond what is expected, in 90 of every 100 past periods") }}</th><th class="num">{{ _("Its share") }}</th><th></th><th class="num">{{ _("Alone") }}</th></tr></thead>
+    <tbody>
+      {% for row in t.rows %}
+      <tr><td>{{ _(row.name) }}</td><td class="sub">{{ row.assumed }}</td>
+        <td class="num">{{ percent(row.total, 0) }}<span class="sub block">{{ percent(row.low, 0) }}–{{ percent(row.high, 0) }}</span></td>
+        <td class="bar-cell">{{ share_bar(row.total) }}</td><td class="num sub">{{ percent(row.first, 0) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+</article>
+{% endfor %}
+<p class="small muted mt">{{ _("Its share: of the outcome's ups and downs, the part this assumption has a hand in, alone or together with others. Alone: what knowing it for certain would take away. The range under a share is how much it could change if the runs were made again.") }}</p>
+
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card mb">
+    <h2>{{ _("How this is made") }}</h2>
+    <p class="small muted">{{ _("Six assumptions are drawn each on its own: how much faster or slower prices rise than expected, how much more the dollar and the euro cost beyond that, gold in dollars and the policy rate, each as much as in a past period as long; how generous the raises are, from the smallest of the past to the largest; and how much is spent without a schedule, as far as the mean of the past weeks could be off.") }}</p>
+    <p class="small muted">{{ _("The household is run {runs} times with the expected flows, and the shares are Sobol indices (Saltelli et al. 2010, Jansen 1999). The assumptions are drawn independently of each other, which the markets of the past were not: in a crisis they come together, as the page of past crises shows.", runs=money(runs, 0)) }}</p>
+  </article>
+</details>
+{% endif %}
+{% endblock %}

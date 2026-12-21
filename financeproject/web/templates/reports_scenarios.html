@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box with context %}
+{% block title %}{{ _("Scenarios") }}{% endblock %}
+{% block scripts %}<script src="/static/vendor/echarts.min.js?v=6.1.0" defer></script>{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("The household's cash and net worth month by month for years ahead: where they are likely to be, the range they stay in, and what if something happens.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+{{ subtabs(scenario_tabs, scenario_tab, _("Scenarios")) }}
+<form class="filters compact stack" method="get" action="/reports/scenarios">
+  <div class="filters compact">
+    <label class="field"><span>{{ _("Months ahead") }}</span><input type="number" min="1" max="60" name="months" value="{{ form.months }}"></label>
+    <label class="field" title="{{ _('The chance of the cash going under this amount is shown too. Empty: under zero only.') }}"><span>{{ _("Amount to keep") }}</span><input type="text" inputmode="decimal" name="buffer" value="{{ form.buffer }}" placeholder="0"></label>
+    <button class="btn" type="submit">{{ _("Show") }}</button>
+  </div>
+  <details class="more" {% if what_if_active %}open{% endif %}>
+    <summary>{{ _("What if") }}{% if what_if_active %} ({{ what_if_active }}){% endif %}</summary>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("Income stops, months") }}</span><input type="number" min="0" max="60" name="stop" value="{{ form.stop }}" title="{{ _('0: for good') }}"></label>
+      <label class="field"><span>{{ _("from") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="stop_from" value="{{ form.stop_from }}"></label>
+      <label class="field"><span>{{ _("whose") }}</span><select name="stop_of"><option value="">{{ _("all of it") }}</option>{% for name in (incomes if form.stop_of in incomes or not form.stop_of else incomes + [form.stop_of]) %}<option value="{{ name }}" {% if form.stop_of == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("The dollar and the euro jump, %") }}</span><input type="text" inputmode="decimal" name="dollar" value="{{ form.dollar }}" placeholder="30"></label>
+      <label class="field"><span>{{ _("in") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="dollar_in" value="{{ form.dollar_in }}"></label>
+      <label class="field"><span>{{ _("Spending changes, %") }}</span><input type="text" inputmode="decimal" name="spending" value="{{ form.spending }}" placeholder="10" title="{{ _('What is spent without a schedule: shopping, the cards. Rent and bills are not in it.') }}"></label>
+      <label class="field"><span>{{ _("from") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="spending_from" value="{{ form.spending_from }}"></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("A one-off payment") }}</span><input type="text" inputmode="decimal" name="pay" value="{{ form.pay }}" title="{{ _("In today's prices: it grows with prices until its day.") }}"></label>
+      <label class="field"><span>{{ _("on") }}</span><input type="date" name="pay_on" value="{{ form.pay_on }}"></label>
+      <label class="field"><span>{{ _("for") }}</span><select name="pay_keep"><option value="">{{ _("something spent") }}</option><option value="keep" {% if form.pay_keep == "keep" %}selected{% endif %}>{{ _("something that keeps its value") }}</option></select></label>
+    </div>
+  </details>
+  <details class="more" {% if more_active %}open{% endif %}>
+    <summary>{{ _("More options") }}{% if more_active %} ({{ more_active }}){% endif %}</summary>
+    <div class="filters compact">
+      <label class="field" title="{{ _('The scenario starts from the end of this day, with what the ledger held by then. Empty: today.') }}"><span>{{ _("From the end of") }}</span><input type="date" name="date" value="{{ form.date }}"></label>
+      <label class="field" title="{{ _('The price rise to expect. Empty: as in the last twelve months.') }}"><span>{{ _("Prices rise, % a year") }}</span><input type="text" inputmode="decimal" name="inflation" value="{{ form.inflation }}" placeholder="{{ _('as in the last 12 months') }}"></label>
+      <label class="field"><span>{{ _("Futures simulated") }}</span><input type="number" min="100" max="5000" step="100" name="draws" value="{{ form.draws }}" placeholder="1000"></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("Income changes, %") }}</span><input type="text" inputmode="decimal" name="income" value="{{ form.income }}"></label>
+      <label class="field"><span>{{ _("from") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="income_from" value="{{ form.income_from }}"></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("A raise of, %") }}</span><input type="text" inputmode="decimal" name="raise_by" value="{{ form.raise_by }}"></label>
+      <label class="field"><span>{{ _("for") }}</span><select name="raise_of"><option value=""></option>{% for name in (raisable if form.raise_of in raisable or not form.raise_of else raisable + [form.raise_of]) %}<option value="{{ name }}" {% if form.raise_of == name %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+      <label class="field"><span>{{ _("in") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="raise_in" value="{{ form.raise_in }}"></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("A new loan") }}</span><input type="text" inputmode="decimal" name="loan" value="{{ form.loan }}"></label>
+      <label class="field"><span>{{ _("installments") }}</span><input type="number" min="1" max="360" name="loan_count" value="{{ form.loan_count }}"></label>
+      <label class="field"><span>{{ _("interest, % a month") }}</span><input type="text" inputmode="decimal" name="loan_rate" value="{{ form.loan_rate }}" placeholder="3.49"></label>
+      <label class="field"><span>{{ _("on") }}</span><input type="date" name="loan_on" value="{{ form.loan_on }}"></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("Gold changes, % in dollars") }}</span><input type="text" inputmode="decimal" name="gold" value="{{ form.gold }}"></label>
+      <label class="field"><span>{{ _("in") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="gold_in" value="{{ form.gold_in }}"></label>
+      <label class="field"><span>{{ _("The policy rate, % a year") }}</span><input type="text" inputmode="decimal" name="rate" value="{{ form.rate }}"></label>
+      <label class="field"><span>{{ _("from") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="rate_from" value="{{ form.rate_from }}"></label>
+    </div>
+  </details>
+</form>
+{{ error_box(error) }}
+{% if r %}
+{% if notes %}
+<section class="alerts" aria-label="{{ _('Notes') }}">
+  {% for note in notes %}<div class="alert {{ note.tone }}"><span class="icon" aria-hidden="true">{{ "i" if note.tone == "info" else "!" }}</span><div class="text">{{ note.text }}</div></div>{% endfor %}
+</section>
+{% endif %}
+{% if events %}<p class="small"><strong>{{ _("What if:") }}</strong> {{ events|join("; ") }}.</p>{% endif %}
+
+<section class="grid four">
+  <article class="card stat">
+    <h2 class="label">{{ _("Net worth on {day}", day=r.setup.origin.isoformat()) }}</h2>
+    <p class="stat-value">{{ money(o.start_worth, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("cash {cash}", cash=money(o.start_cash, 0)) }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Net worth on {day}", day=o.months[-1].end.isoformat()) }}</h2>
+    <p class="stat-value">{{ money(o.end_worth[0.5], 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if r.baseline %}{{ _("without the what-if {amount}", amount=money(r.baseline.end_worth[0.5], 0)) }}{% else %}{{ _("{share} range {low} – {high}", share=percent(0.8, 0), low=money(o.end_worth[0.1], 0), high=money(o.end_worth[0.9], 0)) }}{% endif %}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Lowest cash on the way") }}</h2>
+    <p class="stat-value">{{ money(o.lowest[0.5], 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("{share} range {low} – {high}", share=percent(0.8, 0), low=money(o.lowest[0.1], 0), high=money(o.lowest[0.9], 0)) }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{% if keep %}{{ _("Chance of going under {amount}", amount=money(keep, 0)) }}{% else %}{{ _("Chance of going under zero") }}{% endif %}</h2>
+    <p class="stat-value">{{ "< " ~ percent(1 / o.draws, 2) if o.below <= 0 else percent(o.below, 1) }}</p>
+    <p class="delta">{% if r.baseline %}{{ _("without the what-if {chance}", chance=("< " ~ percent(1 / o.draws, 2)) if r.baseline.below <= 0 else percent(r.baseline.below, 1)) }}{% else %}{{ _("on some day of the {n} months", n=r.setup.months) }}{% endif %}</p>
+  </article>
+</section>
+
+<article class="card mb">
+  <div class="card-head"><h2>{{ _("Net worth in today's prices") }}</h2></div>
+  <ul class="chart-key">
+    <li><span class="key line"></span>{{ _("Middle of the futures") }}</li>
+    {% for share, cls in [(0.5, "band-50"), (0.8, "band-80"), (0.9, "band-95")] %}<li><span class="key band {{ cls }}"></span>{{ _("{share} range", share=percent(share, 0)) }}</li>{% endfor %}
+    {% if r.baseline %}<li><span class="key line other"></span>{{ _("Without the what-if") }}</li>{% endif %}
+  </ul>
+  <div class="chart" data-chart="fan" data-source="worth-data" role="img" aria-label="{{ chart.summary }}"></div>
+  <script type="application/json" id="worth-data">{{ chart|tojson }}</script>
+  <p class="chart-note">{{ _("Each band holds that share of the futures simulated. The dashed line is today's net worth: above it the household is better off than now, in today's money.") }}</p>
+</article>
+
+<article class="card flush mb">
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Month") }}</th><th class="num">{{ _("Cash") }}</th><th class="num">{{ _("Net worth") }}</th><th class="num">{{ _("{share} range", share=percent(0.8, 0)) }}</th>{% if r.baseline %}<th class="num">{{ _("Without the what-if") }}</th>{% endif %}<th class="num">{{ _("In USD") }}</th><th class="num">{{ _("Gold (g)") }}</th></tr></thead>
+    <tbody>
+      {% for k in marks %}{% set m = o.months[k] %}
+      <tr><td>{{ m.month.strftime("%Y-%m") }}</td><td class="num">{{ money(m.cash[0.5], 0) }}</td><td class="num">{{ money(m.worth[0.5], 0) }}</td>
+        <td class="num sub">{{ money(m.worth[0.1], 0) }} – {{ money(m.worth[0.9], 0) }}</td>{% if r.baseline %}<td class="num">{{ money(r.baseline.months[k].worth[0.5], 0) }}</td>{% endif %}
+        <td class="num">{{ money(m.worth_usd, 0) }}</td><td class="num">{{ money(m.worth_gold, 0) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</article>
+<p class="small muted mt">{{ _("In today's prices: what an amount of the month buys at today's prices. The middle of the futures simulated; in dollars and in grams of gold at each month's prices.") }}</p>
+
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card mb">
+    <div class="card-head"><h2>{{ _("Cash in today's prices") }}</h2></div>
+    <div class="chart" data-chart="fan" data-source="cash-data" role="img" aria-label="{{ cash_chart.summary }}"></div>
+    <script type="application/json" id="cash-data">{{ cash_chart|tojson }}</script>
+  </article>
+
+  <article class="card flush mb">
+    <div class="card-head"><h2>{{ _("What flows, month by month") }}</h2></div>
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Month") }}</th>{% for line, label in lines %}<th class="num">{{ _(label) }}</th>{% endfor %}<th class="num">{{ _("Net worth, in the month's lira") }}</th></tr></thead>
+      <tbody>
+        {% for m in o.months %}
+        <tr><td>{{ m.month.strftime("%Y-%m") }}</td>{% for line, label in lines %}<td class="num">{{ signed(m.flows.get(line, 0), 0) }}</td>{% endfor %}<td class="num">{{ money(m.worth_nominal, 0) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    <p class="pager">{{ _("The middle of the futures, in lira of each month.") }}</p>
+  </article>
+
+  <article class="card mb">
+    <h2>{{ _("How this is made") }}</h2>
+    <p class="small muted">{{ _("The household's own flows are the forecast's: what is known falls on its day, the rest is drawn from the past weeks. They are stretched to {n} months.", n=r.setup.months) }}</p>
+    <p class="small muted">{{ _("The markets are drawn from {months} past months, to {last}, in blocks of a year: prices, the dollar, the euro, gold and the policy rate do what they did then beyond what was expected at the time. Expected now: prices rise {rate} a year, the dollar and the euro keep their value in today's prices, gold its value in dollars, and the policy rate ({policy}) stays.", months=r.setup.history|length, last=r.setup.history.months[-1].strftime("%Y-%m"), rate=percent(r.setup.inflation, 1), policy=percent(r.setup.rate, 1)) }}{% if r.setup.bounds %} {{ _("However the rate moves, it stays within the real rates of the past: from {low} to {high} a year more than prices rose in the twelve months before.", low=percent(r.setup.bounds[0], 0, sign=True), high=percent(r.setup.bounds[1], 0, sign=True)) }}{% endif %}</p>
+    <p class="small muted">{{ _("Lira cash earns the policy rate while it is above zero and pays it while it is below, so that money kept, spent or borrowed compares fairly over the years. Dollars, euros and gold move with their prices, deposits earn the rate, loans fall as their plans say; funds, shares, pensions and property keep their value in today's prices.") }}</p>
+    <p class="small muted">{{ _("With what-if options the same futures are simulated without them, so that the difference is the options' alone. A jump of the dollar does not raise prices here; in the past crises it did, and the page of past crises replays them.") }}</p>
+    <p class="small"><a href="/reports/scenarios/stress">{{ _("How would the past crises go?") }}</a> · <a href="/reports/scenarios/sensitivity">{{ _("Which assumption matters most?") }}</a></p>
+  </article>
+</details>
+{% endif %}
+{% endblock %}

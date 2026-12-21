@@ -35,7 +35,7 @@ from typer.testing import CliRunner
 
 from financeproject import config
 from financeproject.cli import app as cli_app
-from financeproject.core.dates import add_months, month_start
+from financeproject.core.dates import add_months, month_end, month_start
 from financeproject.core.kinds import KINDS
 from financeproject.core.recurring import PERIODS
 from financeproject.errors import FinanceError
@@ -1414,6 +1414,66 @@ def test_the_forecast_pages(demo_web):
     assert "%80 aralığı" in page and "Cash forecast" not in page and ">Tahmin<" in page
     page = demo_web.get("/reports/forecast/backtest").text
     assert "Gerçek bakiyenin aralığın içinde kalma sıklığı" in page and "tüm günler" in page and "Takvimsiz" in page
+
+
+def scenario_chart(page: str, name: str) -> dict:
+    return json.loads(re.search(rf'<script type="application/json" id="{name}">(.*?)</script>', page, re.DOTALL).group(1))
+
+
+def test_the_scenario_pages(demo_web):
+    page = demo_web.get("/reports/scenarios").text
+    assert ">Scenarios<" in page and ">What if<" in page and "/reports/scenarios/stress" in page and "/reports/scenarios/sensitivity" in page
+    assert f"Net worth on {month_end(add_months(month_start(TODAY), 24)).isoformat()}" in page and "Lowest cash on the way" in page
+    chart = scenario_chart(page, "worth-data")
+    assert chart["monthly"] is True and len(chart["dates"]) == 25 and chart["dates"][0] == month_end(TODAY).isoformat()
+    wide, middle, narrow = chart["bands"]
+    assert [b["share"] for b in chart["bands"]] == ["90%", "80%", "50%"] and "other" not in chart
+    for k in range(25):
+        assert wide["low"][k] <= middle["low"][k] <= narrow["low"][k] <= chart["median"][k] <= narrow["high"][k] <= middle["high"][k] <= wide["high"][k]
+    assert wide["high"][-1] - wide["low"][-1] > wide["high"][1] - wide["low"][1] > 0 and chart["threshold"]["label"] == "Today"
+    assert scenario_chart(page, "cash-data")["threshold"] == {"value": 0.0, "label": "Zero"}
+    # the what-if options stay folded until used
+    assert "<summary>What if</summary>" in page and "<summary>More options</summary>" in page and '<details class="more" open>' not in page
+    assert "Interest on cash" in page and "However the rate moves, it stays within the real rates of the past" in page
+    page = demo_web.get("/reports/scenarios", params={"months": "12", "stop": "3", "dollar": "30", "buffer": "100000"}).text
+    assert "<summary>What if (2)</summary>" in page and "<strong>What if:</strong> the income (all of it) stops for 3 months from " in page
+    assert "the dollar and the euro cost 30% more in " in page and "Without the what-if" in page and "Chance of going under 100,000" in page
+    chart = scenario_chart(page, "worth-data")
+    assert len(chart["dates"]) == 13 and chart["median"][-1] < chart["other"]["values"][-1]  # three months without income cost
+    assert scenario_chart(page, "cash-data")["threshold"] == {"value": 100000.0, "label": "Amount to keep"}
+    page = demo_web.get("/reports/scenarios", params={"months": "6", "pay": "100000", "pay_keep": "keep", "loan": "50000", "loan_count": "12", "loan_rate": "3"}).text
+    assert "for something that keeps its value" in page and "12 installments at 3.00% a month" in page and "<summary>More options (1)</summary>" in page
+    # a mistake is explained on the page, not a failure; the form stays
+    for params, text in (
+        ({"dollar": "lots"}, "Cannot read the jump of the dollar"),
+        ({"loan": "1000"}, "The number of installments must be a whole number"),
+        ({"raise_by": "20"}, "Choose the amount that is raised"),
+        ({"raise_by": "20", "raise_of": "NOBODY"}, "No amount &#39;NOBODY&#39; that stays the same"),
+        ({"stop": "2", "stop_from": "2099-01"}, "2099-01 is not in the scenario&#39;s months"),
+        ({"inflation": "2000"}, "between -50 % and 1,000 %"),
+        ({"date": "2020-01-01"}, "no transactions up to 2020-01-01"),
+    ):
+        answer = demo_web.get("/reports/scenarios", params=params)
+        assert answer.status_code == 200 and text in answer.text and 'name="months"' in answer.text and 'data-chart="fan"' not in answer.text, params
+    assert 'name="months" value="60"' in demo_web.get("/reports/scenarios", params={"months": "999", "draws": "100"}).text
+
+
+def test_the_pages_of_past_crises_and_of_what_matters_most(demo_web):
+    page = demo_web.get("/reports/scenarios/stress").text
+    assert ">Past crises<" in page and "As expected" in page and "September 2008: the global financial crisis" in page
+    assert "June 2023: the turn of policy" in page and "Every start of the past" in page and page.count("<tr>") >= 1 + 8
+    chart = scenario_chart(page, "every-data")
+    assert chart["monthly"] is True and chart["bands"] == [] and len(chart["dates"]) > 200 and chart["dates"][0] == "2006-02-01"  # the first month with twelve changes before it
+    page = demo_web.get("/reports/scenarios/sensitivity", params={"months": "6"}).text
+    assert ">What matters most<" in page and "Its share" in page and "Sobol indices" in page
+    for label in ("Inflation", "The dollar and the euro beyond prices", "Gold in dollars", "The policy rate", "Spending without a schedule"):
+        assert label in page
+    assert "points by the end" in page and "% points" not in page
+    config.save_setting("display", "language", "tr")
+    page = demo_web.get("/reports/scenarios", params={"months": "6", "draws": "100"}).text
+    assert ">Senaryolar<" in page and ">Ya şöyle olursa<" in page and "Bugünün fiyatlarıyla net varlık" in page and "Scenarios" not in page
+    page = demo_web.get("/reports/scenarios/stress", params={"months": "6"}).text
+    assert "Eylül 2008: küresel finans krizi" in page and "Beklendiği gibi" in page
 
 
 def test_the_forecast_page_of_a_small_ledger(web):
