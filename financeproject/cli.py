@@ -3561,7 +3561,7 @@ def sensitivity(
     with ledger(ctx) as s:
         r = run(s, origin, months, events, samples=samples, seed=SEED if seed is None else seed)
     horizon = r.setup.grid.ends[-1]
-    console.print(f"[bold]What matters most[/] · {origin} – {horizon} · {r.samples * 8:,} runs · TRY at the prices of {origin}")
+    console.print(f"[bold]What matters most[/] · {origin} – {horizon} · {r.runs:,} runs · TRY at the prices of {origin}")
     if events:
         console.print("What if, in every run: " + "; ".join(escape(_event_text(e)) for e in events) + ".")
     names = {
@@ -3588,6 +3588,9 @@ def sensitivity(
         console.print(
             f"\n[bold]{titles[outcome]}[/]  [dim]{money(ix.mean, 0)} on average, give or take {money(ix.std, 0)}[/]"
         )
+        if r.steady(outcome):
+            console.print("It hardly depends on these assumptions: none of them moves it by much.")
+            continue
         t = table("Assumption", "Beyond expected, 90 % of the past>", "Alone>", "With the others>")
         for i in np.argsort(-ix.total):
             factor = ix.names[i]

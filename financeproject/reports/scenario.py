@@ -83,6 +83,7 @@ EPISODE_NAMES = {
 FACTORS = ("inflation", "lira", "gold", "rate", "raises", "spending")
 """The uncertain assumptions of a sensitivity analysis."""
 OUTCOMES = ("worth", "lowest")
+STEADY = 0.01
 """Net worth at the horizon and the lowest cash on the way, both in the origin's prices."""
 EVENTS = ("stop", "income", "spending", "raise", "payment", "loan", "inflation", "lira", "gold", "rate")
 INTEREST = "interest"
@@ -797,6 +798,16 @@ class SensitivityResult:
     """Factor → what its lowest and highest values mean, a year or as a factor."""
     samples: int
     notes: list[Note] = field(default_factory=list)
+
+    @property
+    def runs(self) -> int:
+        return self.samples * (len(FACTORS) + 2)
+
+    def steady(self, outcome: str) -> bool:
+        """Whether an outcome hardly moves with the assumptions: its spread is under :data:`STEADY` of the net worth on
+        the origin (or of itself, when that is larger), and the shares of so little are noise."""
+        ix = self.indices[outcome]
+        return ix.std < STEADY * max(abs(ix.mean), abs(self.setup.household.worth), 1.0)
 
 
 def window_means(history: sc.MarketHistory, months: int) -> np.ndarray:

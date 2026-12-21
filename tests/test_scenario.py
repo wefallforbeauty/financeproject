@@ -261,3 +261,7 @@ def test_what_matters_most_adds_up(session, history):
     assert worth.total[lira] > 0.2  # the household holds dollars and gold
     lo, hi = r.ranges["inflation"]
     assert lo < 0 < hi and r.ranges["raises"] == (0.05, 0.95)
+    # an outcome whose spread is under 1 % of the net worth has no shares worth showing
+    assert r.runs == 256 * 8 and not r.steady("worth") and worth.std > 0.01 * r.setup.household.worth
+    lowest = r.indices["lowest"]
+    assert r.steady("lowest") == (lowest.std < 0.01 * max(abs(lowest.mean), r.setup.household.worth))

@@ -41,7 +41,7 @@ from financeproject.reports.ratios import BELOW, DANGER, OK, household_ratios
 from financeproject.reports.recurring import recurring, upcoming
 from financeproject.reports.sankey import build as build_sankey
 from financeproject.reports.scenario import DRAWS as SCENARIO_DRAWS
-from financeproject.reports.scenario import EPISODE_NAMES, OUTCOMES
+from financeproject.reports.scenario import EPISODE_NAMES
 from financeproject.reports.scenario import INTEREST as SCENARIO_INTEREST
 from financeproject.reports.scenario import NOTES as SCENARIO_NOTES
 from financeproject.reports.scenario import Event as ScenarioEvent
@@ -91,8 +91,6 @@ SCENARIO_TABS = (
     ("stress", "Past crises", "/reports/scenarios/stress"),
     ("sensitivity", "What matters most", "/reports/scenarios/sensitivity"),
 )
-STEADY = 0.01
-"""An outcome whose spread is under this share of the net worth (or of itself) hardly depends on the assumptions."""
 FACTOR_LABELS = {
     "inflation": "Inflation",
     "lira": "The dollar and the euro beyond prices",
@@ -825,7 +823,6 @@ def sensitivity_page(request: Request):
         return _("{low} to {high} a year", low=percent(lo, 0, sign=True), high=percent(hi, 0, sign=True))
 
     tables = []
-    scale = max(abs(r.setup.household.worth), 1.0)
     for outcome, ix in r.indices.items():
         order = sorted(range(len(ix.names)), key=lambda i: -ix.total[i])
         rows = [
@@ -833,11 +830,9 @@ def sensitivity_page(request: Request):
              "total": max(float(ix.total[i]), 0.0), "low": max(float(ix.total_range[i][0]), 0.0), "high": max(float(ix.total_range[i][1]), 0.0)}
             for i in order
         ]
-        # an outcome that hardly moves has shares of nothing: they are left out
-        steady = ix.std < STEADY * max(abs(ix.mean), scale)
-        tables.append({"outcome": outcome, "ix": ix, "rows": [] if steady else rows})
+        tables.append({"outcome": outcome, "ix": ix, "rows": [] if r.steady(outcome) else rows})
     return _scenario_page(
         request, "reports_scenarios_sensitivity.html", "sensitivity", r=r, error=None, tables=tables,
-        horizon=r.setup.grid.ends[-1], notes=_scenario_notes(r.notes, _), runs=r.samples * (len(r.indices[OUTCOMES[0]].names) + 2),
+        horizon=r.setup.grid.ends[-1], notes=_scenario_notes(r.notes, _), runs=r.runs,
         **common,
     )
