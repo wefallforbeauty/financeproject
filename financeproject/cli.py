@@ -3238,6 +3238,375 @@ def anomalies_cmd(
         )
 
 
+# --------------------------------------------------------------------------- 08: scenarios
+
+
+def _at(text: str, default_month: bool = True) -> tuple[str, date | None]:
+    """'30@2027-03' → ('30', 2027-03-01); '30' → ('30', None). A day is read too: '250000@2027-05-14'."""
+    from financeproject.core.dates import parse_month
+
+    if "@" not in text:
+        return text.strip(), None
+    value, when = text.rsplit("@", 1)
+    when = when.strip()
+    if default_month and len(when.split("-")) == 2:
+        return value.strip(), parse_month(when)
+    return value.strip(), day(when)
+
+
+def _fraction(text: str) -> float:
+    """'30' or '-12,5' (per cent) → 0.30 or -0.125."""
+    return float(parse_decimal(text.strip().rstrip("%")) / 100)
+
+
+def _events(
+    inflation: str | None,
+    dollar: list[str] | None,
+    gold: list[str] | None,
+    rate: list[str] | None,
+    no_income: list[str] | None,
+    income: list[str] | None,
+    income_of: str | None,
+    spending: list[str] | None,
+    raises: list[str] | None,
+    pay: list[str] | None,
+    buy: list[str] | None,
+    loan: list[str] | None,
+):
+    from financeproject.reports.scenario import Event
+
+    events = []
+    if inflation is not None:
+        events.append(Event("inflation", None, _fraction(inflation)))
+    for kind, values in (("lira", dollar), ("gold", gold), ("income", income), ("spending", spending)):
+        for text in values or ():
+            value, on = _at(text)
+            events.append(Event(kind, on, _fraction(value), label=income_of or "" if kind == "income" else ""))
+    for text in rate or ():
+        value, on = _at(text)
+        events.append(Event("rate", on, _fraction(value)))
+    for text in no_income or ():
+        value, on = _at(text)
+        events.append(Event("stop", on, count=int(value), label=income_of or ""))
+    for text in raises or ():
+        what, _, rest = text.rpartition(":")
+        if not what:
+            raise FinanceError(f"Give a raise as NAME:PER CENT@MONTH, for example 'Landlord:35@2027-03', not {text!r}.")
+        value, on = _at(rest)
+        events.append(Event("raise", on, _fraction(value), label=what.strip()))
+    for keep, values in ((False, pay), (True, buy)):
+        for text in values or ():
+            value, on = _at(text, default_month=False)
+            events.append(Event("payment", on, float(amount(value)), keep=keep, label="purchase" if keep else "payment"))
+    for text in loan or ():
+        value, on = _at(text, default_month=False)
+        parts = value.split(":")
+        if len(parts) != 3:
+            raise FinanceError(f"Give a loan as AMOUNT:INSTALLMENTS:MONTHLY RATE, for example '200000:24:3.49', not {text!r}.")
+        events.append(Event("loan", on, float(amount(parts[0])), count=int(parts[1]), rate=_fraction(parts[2])))
+    return events
+
+
+InflationOption = Annotated[
+    Optional[str], typer.Option("--inflation", help="Prices rise this much a year, in per cent, instead of the last twelve months' pace")
+]
+DollarOption = Annotated[
+    Optional[list[str]],
+    typer.Option("--dollar", help="The dollar and the euro cost PER CENT more in a month: 30 or 30@2027-03 (default: the first whole month)"),
+]
+GoldOption = Annotated[Optional[list[str]], typer.Option("--gold", help="Gold, in dollars, changes by PER CENT in a month: -20@2027-06")]
+RateOption = Annotated[Optional[list[str]], typer.Option("--rate", help="The policy rate is PER CENT a year from a month on: 25@2027-01")]
+NoIncomeOption = Annotated[
+    Optional[list[str]],
+    typer.Option("--no-income", help="The income stops for MONTHS months from a month on (0: for good): 6@2027-03"),
+]
+IncomeOption = Annotated[Optional[list[str]], typer.Option("--income", help="The income changes by PER CENT from a month on: -20@2027-01")]
+IncomeOfOption = Annotated[
+    Optional[str], typer.Option("--income-of", help="Only this income (its name as 'finance forecast --payments' shows it) stops or changes")
+]
+SpendingOption = Annotated[
+    Optional[list[str]], typer.Option("--spending", help="What is spent without a schedule changes by PER CENT from a month on: 10@2027-01")
+]
+RaiseOption = Annotated[
+    Optional[list[str]], typer.Option("--raise", help="A fixed amount is raised by PER CENT in a month: 'Landlord:35@2027-03'")
+]
+PayOption = Annotated[
+    Optional[list[str]], typer.Option("--pay", help="A one-off payment in today's prices, spent: 150000@2027-07-01")
+]
+BuyOption = Annotated[
+    Optional[list[str]], typer.Option("--buy", help="A one-off purchase in today's prices of something that keeps its value: 900000@2027-05-01")
+]
+LoanOption = Annotated[
+    Optional[list[str]], typer.Option("--loan", help="A new loan, AMOUNT:INSTALLMENTS:MONTHLY RATE: 200000:24:3.49@2027-05-01")
+]
+MonthsOption = Annotated[int, typer.Option(help="How many whole months after this one (1 to 60)")]
+OnOption = Annotated[Optional[str], typer.Option("--date", help="Start from the end of this day (default: today)")]
+
+
+def _event_text(e) -> str:
+    when = "" if e.on is None else (f" in {e.on:%Y-%m}" if e.on.day == 1 and e.kind not in ("payment", "loan") else f" on {e.on}")
+    who = f" ({e.label})" if e.label and e.kind in ("stop", "income") else ""
+    if e.kind == "inflation":
+        return f"prices rise {_pct(e.value, 1)} a year"
+    if e.kind == "lira":
+        return f"the dollar and the euro cost {_pct(e.value, 0)} more{when or ' in the first month'}"
+    if e.kind == "gold":
+        return f"gold changes by {_pct(e.value, 0)} in dollars{when or ' in the first month'}"
+    if e.kind == "rate":
+        return f"the policy rate is {_pct(e.value, 1)}{' from ' + f'{e.on:%Y-%m}' if e.on else ''}"
+    if e.kind == "stop":
+        length = "for good" if not e.count else f"for {e.count} months"
+        return f"the income{who} stops {length}{' from ' + f'{e.on:%Y-%m}' if e.on else ''}"
+    if e.kind == "income":
+        return f"the income{who} changes by {_pct(e.value, 0)}{' from ' + f'{e.on:%Y-%m}' if e.on else ''}"
+    if e.kind == "spending":
+        return f"spending without a schedule changes by {_pct(e.value, 0)}{' from ' + f'{e.on:%Y-%m}' if e.on else ''}"
+    if e.kind == "raise":
+        return f"{e.label} is raised by {_pct(e.value, 0)}{when}"
+    if e.kind == "payment":
+        what = "paid for something that keeps its value" if e.keep else "spent"
+        return f"{money(e.value, 0)} (today's prices) {what}{when}"
+    return f"a loan of {money(e.value, 0)} in {e.count} installments at {_pct(e.rate, 2)} a month{when}"
+
+
+@app.command()
+@guarded
+def scenario(
+    ctx: typer.Context,
+    months: MonthsOption = 24,
+    on: OnOption = None,
+    inflation: InflationOption = None,
+    dollar: DollarOption = None,
+    gold: GoldOption = None,
+    rate: RateOption = None,
+    no_income: NoIncomeOption = None,
+    income: IncomeOption = None,
+    income_of: IncomeOfOption = None,
+    spending: SpendingOption = None,
+    raises: RaiseOption = None,
+    pay: PayOption = None,
+    buy: BuyOption = None,
+    loan: LoanOption = None,
+    buffer: Annotated[Optional[str], typer.Option(help="Also give the chance of the cash going under this amount")] = None,
+    draws: Annotated[int, typer.Option(help="Futures simulated (100 to 5,000)")] = 1000,
+    seed: Annotated[Optional[int], typer.Option(help="Random seed: the same seed gives the same figures")] = None,
+) -> None:
+    """The household month by month for years: cash and net worth, the range they stay in, and what if.
+
+    Years of the past markets (prices, the dollar, the euro, gold, the policy rate) are drawn in blocks of twelve
+    months; on each the household's own flows are drawn as the forecast draws them. With what-if options the same
+    futures are shown with and without them."""
+    from financeproject.core.scenario import SEED
+    from financeproject.reports.scenario import scenario as run
+
+    origin = day(on)
+    events = _events(inflation, dollar, gold, rate, no_income, income, income_of, spending, raises, pay, buy, loan)
+    with ledger(ctx) as s:
+        r = run(
+            s, origin, months, events, draws=draws, buffer=0.0 if buffer is None else float(amount(buffer)),
+            seed=SEED if seed is None else seed,
+        )
+    o, base = r.outcome, r.baseline
+    end = o.months[-1].end
+    console.print(
+        f"[bold]Scenario[/] · {origin} – {end} · {o.draws:,} futures · cash and net worth in TRY at the prices of {origin}"
+    )
+    console.print(f"On {origin}: cash [bold]{money(o.start_cash, 0)}[/], net worth [bold]{money(o.start_worth, 0)}[/].")
+    if events:
+        console.print("What if: " + "; ".join(escape(_event_text(e)) for e in r.events) + ".")
+    step = 3 if months <= 24 else 6
+    marks = sorted({k for k in range(step, months + 1, step)} | {1, months})
+    columns = ["Month", "Cash>", "80 % range>", "Net worth>", "80 % range>", "In USD>", "Gold g>"]
+    if base is not None:
+        columns.insert(5, "Without>")
+    t = table(*columns)
+    for k in marks:
+        m = o.months[k]
+        row = [
+            _short_month(m.month), money(m.cash[0.5], 0), f"{money(m.cash[0.1], 0)} – {money(m.cash[0.9], 0)}",
+            money(m.worth[0.5], 0), f"{money(m.worth[0.1], 0)} – {money(m.worth[0.9], 0)}",
+            money(m.worth_usd, 0), money(m.worth_gold, 0),
+        ]
+        if base is not None:
+            row.insert(5, money(base.months[k].worth[0.5], 0))
+        t.add_row(*row)
+    console.print(t)
+    console.print(
+        f"Net worth at the end: [bold]{money(o.end_worth[0.5], 0)}[/] (80 % range {money(o.end_worth[0.1], 0)} – "
+        f"{money(o.end_worth[0.9], 0)}; 90 % {money(o.end_worth[0.05], 0)} – {money(o.end_worth[0.95], 0)})"
+        + (f"; without the what-if {money(base.end_worth[0.5], 0)}." if base is not None else ".")
+    )
+    console.print(
+        f"If the markets went exactly as expected: {money(r.central.end_worth[0.5], 0)}."
+        f" In dollars {money(o.end_worth_usd, 0)}, in grams of gold {money(o.end_worth_gold, 0)} (medians)."
+    )
+    low = o.lowest
+    console.print(
+        f"Lowest the cash gets on the way: about [bold]{money(low[0.5], 0)}[/] (80 % range {money(low[0.1], 0)} – "
+        f"{money(low[0.9], 0)}). Chance of it going under {'zero' if not r.buffer else money(r.buffer, 0)} at some point: "
+        f"{_chance(o.below, o.draws)}" + (f" (without the what-if {_chance(base.below, base.draws)})." if base is not None else ".")
+    )
+    for note in r.notes:
+        console.print(f"[yellow]Note:[/] {escape(str(note))}")
+    console.print(
+        f"[dim]Prices rise {_pct(r.setup.inflation, 1)} a year as expected, and as much more or less as they did in the past "
+        f"years drawn ({len(r.setup.history)} months to {r.setup.history.months[-1]:%Y-%m}); the dollar and the euro keep "
+        f"their real value, gold its value in dollars, the policy rate ({_pct(r.setup.rate, 1)}) stays, but for what those years "
+        "did beyond what was expected then. 'finance stress' shows the past crises one by one, 'finance sensitivity' what "
+        "the outcome depends on most. This describes what the past suggests; it is not advice.[/]"
+    )
+
+
+@app.command()
+@guarded
+def stress(
+    ctx: typer.Context,
+    months: MonthsOption = 24,
+    on: OnOption = None,
+    inflation: InflationOption = None,
+    dollar: DollarOption = None,
+    gold: GoldOption = None,
+    rate: RateOption = None,
+    no_income: NoIncomeOption = None,
+    income: IncomeOption = None,
+    income_of: IncomeOfOption = None,
+    spending: SpendingOption = None,
+    raises: RaiseOption = None,
+    pay: PayOption = None,
+    buy: BuyOption = None,
+    loan: LoanOption = None,
+) -> None:
+    """The household through the past crises, each as if it began next month, and through every past period as long.
+
+    What a crisis did beyond what was expected then (prices, the dollar, the euro, gold, the policy rate, month by
+    month) is added to what is expected now; the household's flows are what they are expected to be."""
+    import numpy as np
+
+    from financeproject.reports.scenario import EPISODE_NAMES
+    from financeproject.reports.scenario import stress as run
+
+    origin = day(on)
+    events = _events(inflation, dollar, gold, rate, no_income, income, income_of, spending, raises, pay, buy, loan)
+    with ledger(ctx) as s:
+        r = run(s, origin, months, events)
+    c = r.central
+    console.print(
+        f"[bold]Stress test[/] · {origin} – {c.months[-1].end} · net worth and cash in TRY at the prices of {origin}"
+    )
+    if events:
+        console.print("What if, in every row: " + "; ".join(escape(_event_text(e)) for e in events) + ".")
+    t = table("As if it were", "Dollar>", "Prices>", "Lowest cash>", "Net worth at the end>", "Against expected>")
+    t.add_row("as expected", f"{_pct(c.dollar, 0)}", f"{_pct(c.prices, 0)}", money(c.lowest, 0), money(c.end_worth, 0), "")
+    for e in sorted(r.episodes, key=lambda e: e.end_worth):
+        name = EPISODE_NAMES[e.key] + ("" if e.known == months else f" ({e.known} months known)")
+        t.add_row(
+            escape(name), _pct(e.dollar, 0), _pct(e.prices, 0), money(e.lowest, 0), money(e.end_worth, 0),
+            money(e.end_worth - c.end_worth, 0),
+        )
+    console.print(t)
+    if len(r.starts):
+        order = np.argsort(r.every_worth)
+        worst, best = r.starts[order[0]], r.starts[order[-1]]
+        q = np.quantile(r.every_worth, [0.1, 0.5, 0.9])
+        console.print(
+            f"Every past start from {r.starts[0]:%Y-%m} to {r.starts[-1]:%Y-%m} ({len(r.starts)} of them): net worth at the end "
+            f"from {money(r.every_worth.min(), 0)} (as if from {worst:%Y-%m}) to {money(r.every_worth.max(), 0)} "
+            f"(from {best:%Y-%m}); 80 % of them {money(q[0], 0)} – {money(q[2], 0)}, half below {money(q[1], 0)}. "
+            f"Lowest cash on the way: {money(r.every_lowest.min(), 0)} at worst."
+        )
+    for note in r.notes:
+        console.print(f"[yellow]Note:[/] {escape(str(note))}")
+    console.print(
+        "[dim]Dollar, prices: how much more they cost at the end than now. A crisis is added to what is expected now: one that "
+        "came when prices rose slowly is as much faster now as it was then. The past is no forecast; it shows what has "
+        "happened. Not advice.[/]"
+    )
+
+
+@app.command()
+@guarded
+def sensitivity(
+    ctx: typer.Context,
+    months: MonthsOption = 24,
+    on: OnOption = None,
+    inflation: InflationOption = None,
+    dollar: DollarOption = None,
+    gold: GoldOption = None,
+    rate: RateOption = None,
+    no_income: NoIncomeOption = None,
+    income: IncomeOption = None,
+    income_of: IncomeOfOption = None,
+    spending: SpendingOption = None,
+    raises: RaiseOption = None,
+    pay: PayOption = None,
+    buy: BuyOption = None,
+    loan: LoanOption = None,
+    samples: Annotated[int, typer.Option(help="Rows of each sample (256 to 8,192); the model runs this times eight")] = 1024,
+    seed: Annotated[Optional[int], typer.Option(help="Random seed")] = None,
+) -> None:
+    """Which uncertain assumption the household's net worth and lowest cash depend on most (Sobol indices).
+
+    Six assumptions are drawn each on its own, as far as past periods as long went: how fast prices rise, how much more
+    the dollar and the euro cost beyond that, gold, the policy rate, how generous raises are, and how much is spent
+    without a schedule."""
+    import numpy as np
+
+    from financeproject.core.scenario import SEED
+    from financeproject.reports.scenario import sensitivity as run
+
+    if not 256 <= samples <= 8192:
+        raise FinanceError("The samples are between 256 and 8,192.")
+    origin = day(on)
+    events = _events(inflation, dollar, gold, rate, no_income, income, income_of, spending, raises, pay, buy, loan)
+    with ledger(ctx) as s:
+        r = run(s, origin, months, events, samples=samples, seed=SEED if seed is None else seed)
+    horizon = r.setup.grid.ends[-1]
+    console.print(f"[bold]What matters most[/] · {origin} – {horizon} · {r.samples * 8:,} runs · TRY at the prices of {origin}")
+    if events:
+        console.print("What if, in every run: " + "; ".join(escape(_event_text(e)) for e in events) + ".")
+    names = {
+        "inflation": "Inflation",
+        "lira": "Dollar and euro beyond prices",
+        "gold": "Gold in dollars",
+        "rate": "Policy rate",
+        "raises": "Raises",
+        "spending": "Spending without a schedule",
+    }
+
+    def assumed(factor: str) -> str:
+        lo, hi = r.ranges[factor]
+        if factor == "rate":
+            return f"{_pct(lo, 0)} to {_pct(hi, 0)} points by the end"
+        if factor == "raises":
+            return "the smallest to the largest of the past"
+        if factor == "spending":
+            return f"{_pct(lo, 0)} to {_pct(hi, 0)}"
+        return f"{_pct(lo, 0)} to {_pct(hi, 0)} a year"
+
+    titles = {"worth": f"Net worth on {horizon}", "lowest": "Lowest cash on the way"}
+    for outcome, ix in r.indices.items():
+        console.print(
+            f"\n[bold]{titles[outcome]}[/]  [dim]{money(ix.mean, 0)} on average, give or take {money(ix.std, 0)}[/]"
+        )
+        t = table("Assumption", "Beyond expected, 90 % of the past>", "Alone>", "With the others>")
+        for i in np.argsort(-ix.total):
+            factor = ix.names[i]
+            lo, hi = ix.total_range[i]
+            t.add_row(
+                names[factor], assumed(factor), _pct(max(ix.first[i], 0.0), 0),
+                f"{_pct(max(ix.total[i], 0.0), 0)} [dim]({_pct(max(lo, 0.0), 0)}–{_pct(max(hi, 0.0), 0)})[/]",
+            )
+        console.print(t)
+    for note in r.notes:
+        console.print(f"[yellow]Note:[/] {escape(str(note))}")
+    console.print(
+        "[dim]Alone: the share of the outcome's ups and downs that knowing this one assumption would take away. With the "
+        "others: the share it has a part in, alone or together with others (Sobol indices; Saltelli et al. 2010, Jansen "
+        "1999). The assumptions are drawn independently of each other, which the past markets were not: in a crisis they go "
+        "together, as 'finance stress' shows. Not advice.[/]"
+    )
+
+
 def main() -> None:
     app()
 
