@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from financeproject.core import forecast as fc
 from financeproject.core import scenario as sc
 from financeproject.core.dates import add_months, month_end, month_start
+from financeproject.core.inflation import monthly_pct
 from financeproject.core.kinds import ASSET, LIABILITY
 from financeproject.core.loans import LoanTerms, same_day_months_later, schedule
 from financeproject.core.prices import TROY_OUNCE_GRAMS
@@ -97,8 +98,8 @@ NOTES = {
     "fx_loan": "{loan}: its installments are in lira at today's rate; what is left of it follows the {unit}.",
     "short_history": "The markets' history has {months} months: a horizon of {horizon} months has {starts} past "
     "periods to compare with.",
-    "deposit_interest": "Time deposits earn the policy rate before tax. Interest that the ledger books into a cash "
-    "account is in the flows as well, so it is counted twice.",
+    "deposit_interest": "Time deposits earn the policy rate here, before tax. If the ledger books their interest into a "
+    "cash account, that interest is in the flows as well and is counted twice.",
 }
 
 
@@ -164,6 +165,10 @@ class Setup:
     """The labels of the income that comes on a schedule."""
     raisable: list[str]
     """The labels of the amounts that stay the same but for a raise."""
+    bounds: tuple[float, float] | None = None
+    """The lowest and the highest real policy rate of the history (:func:`core.scenario.real_rates`)."""
+    past: tuple[float, ...] = ()
+    """The monthly log changes of the CPI up to the last month known, the last eleven."""
 
     @property
     def plan(self) -> fc.Plan:
@@ -292,9 +297,13 @@ def prepare(
         notes.append(Note("short_history", {"months": len(history), "horizon": months, "starts": possible}))
     incomes = sorted({s.label for s in built.plan.streams if s.line == "income" and s.direction > 0 and s.label})
     raisable = sorted({s.label for s in built.plan.streams if isinstance(s.amounts, fc.Fixed) and s.label})
+    reals = sc.real_rates(history)
+    bounds = (float(reals.min()), float(reals.max())) if len(reals) else None
+    changes = monthly_pct({m: v for m, v in hist.index.items() if m <= base})
+    past = tuple(math.log1p(v / 100.0) for _, v in sorted(changes.items())[-(sc.TREND - 1) :])
     return Setup(
         origin, months, grid, built, household, history, central, built.prices.annual, rate,
-        [Note(n.code, n.args) for n in built.notes if n.code not in LEFT_OUT] + notes, incomes, raisable,
+        [Note(n.code, n.args) for n in built.notes if n.code not in LEFT_OUT] + notes, incomes, raisable, bounds, past,
     )
 
 
@@ -421,7 +430,8 @@ def apply(setup: Setup, events: Sequence[Event]) -> Applied:
                         streams[i] = replace(s, amounts=s.amounts.with_raise(j, 1.0 + event.value))
                         found = True
             if not found:
-                raise FinanceError(f"No amount {event.label!r} that stays the same comes after {event.on}.")
+                after = origin + timedelta(days=first)
+                raise FinanceError(f"No amount {event.label!r} that stays the same comes on or after {after}.")
         elif kind == "payment":
             line = "investing" if event.keep else "expenses"
             streams.append(
@@ -502,9 +512,9 @@ def _lowest(setup: Setup, lira: np.ndarray, paths: sc.Paths, levels: np.ndarray,
     cash = lira
     for h in household.holdings:
         if h.liquid:
-            ratio = paths.fx(h.moves)[rows] if h.moves in ("USD", "EUR") else np.ones((lira.shape[0], len(setup.grid.ends)))
+            ratio = paths.fx(h.moves, rows) if h.moves in ("USD", "EUR") else np.ones((lira.shape[0], len(setup.grid.ends)))
             cash = cash + h.value * ratio[:, month_of_day]
-    level0 = paths.level(np.zeros(1))[rows]
+    level0 = paths.level(np.zeros(1), rows)
     real = cash / (levels / level0)
     return real.min(axis=1), real.argmin(axis=1) + 1
 
@@ -516,14 +526,14 @@ def run_draws(setup: Setup, applied: Applied, draws: int, seed: int = sc.SEED) -
     grid, days = setup.grid, setup.days
     rng = np.random.default_rng(seed)
     surprises = sc.bootstrap(setup.history, len(grid.months), draws, rng)
-    paths = sc.make_paths(grid, applied.central, surprises, setup.built.prices.lead, applied.shocks)
+    paths = sc.make_paths(grid, applied.central, surprises, setup.built.prices.lead, applied.shocks, setup.bounds, setup.past)
     household = replace(setup.household, loans=(*setup.household.loans, *applied.loans))
     flows = {line: np.zeros((draws, len(grid.ends))) for line in (*LINES, INTEREST)}
     lowest, lowest_day = np.empty(draws), np.empty(draws, dtype=int)
     for k, first in enumerate(range(0, draws, CHUNK)):
         rows = slice(first, min(first + CHUNK, draws))
         n = rows.stop - rows.start
-        levels = paths.level(np.arange(1, days + 1))[rows]
+        levels = paths.level(np.arange(1, days + 1), rows)
         sim = fc.simulate(applied.plan, n, seed + 7919 * (k + 1), levels=levels)
         lira, interest = _lira(household.cash, sim.daily, paths, rows)
         for line, monthly in _monthly({**sim.flows, INTEREST: interest}, grid).items():
@@ -546,13 +556,13 @@ def run_expected(
     (rows, months of the grid, 5): no draw of the household's own."""
     grid, days = setup.grid, setup.days
     rows_n = surprises.shape[0]
-    paths = sc.make_paths(grid, applied.central, surprises, setup.built.prices.lead, applied.shocks)
+    paths = sc.make_paths(grid, applied.central, surprises, setup.built.prices.lead, applied.shocks, setup.bounds, setup.past)
     household = replace(setup.household, loans=(*setup.household.loans, *applied.loans))
     flows: dict[str, np.ndarray] = {}
     lowest, lowest_day = np.empty(rows_n), np.empty(rows_n, dtype=int)
     for first in range(0, rows_n, ROWS):
         rows = slice(first, min(first + ROWS, rows_n))
-        levels = paths.level(np.arange(1, days + 1))[rows]
+        levels = paths.level(np.arange(1, days + 1), rows)
         daily = fc.expected_flows(
             applied.plan, levels, None if raises is None else raises[rows], None if spending is None else spending[rows]
         )

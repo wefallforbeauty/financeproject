@@ -147,6 +147,40 @@ def test_the_rate_follows_its_surprises_and_does_not_go_below_zero():
     assert grown[1] == pytest.approx(1.0) and grown[2] == pytest.approx((1 + 0.1 / 365) ** 31)
 
 
+def test_the_rate_stays_within_the_real_rates_of_the_past():
+    h, _ = history(40)
+    real, x = sc.real_rates(h), h.values
+    assert len(real) == len(h) - 11
+    assert real[20 - 11] == pytest.approx((1 + x[20, sc.RATE]) / math.exp(x[9:21, sc.CPI].sum()) - 1)
+    g = sc.Grid.of(date(2026, 11, 30), date(2026, 9, 1), 12)
+    assert g.first == 1
+    central, rise, past = sc.Central.of(0.02, 0.3), 1.02**12, [math.log(1.02)] * 11  # the rate is 2.5 % a year beyond prices
+    s = np.zeros((3, len(g.months), 5))
+    s[:, 0, sc.RATE] = 0.5  # before the origin's month: dropped
+    s[0, 2, sc.RATE] = 0.2  # to 50 %: more than 5 % a year beyond prices
+    s[1, 2, sc.RATE] = -0.25  # to 5 %: less than -10 %
+    s[0, 4, sc.RATE] = -0.1  # a cut after the cap starts from the cap
+    p = sc.make_paths(g, central, s, bounds=(-0.1, 0.05), past=past)
+    top, bottom = 1.05 * rise - 1, 0.9 * rise - 1
+    assert p.rate[0].tolist() == pytest.approx([0.3, 0.3, top, top, top - 0.1] + [top - 0.1] * 9)
+    assert p.rate[1].tolist() == pytest.approx([0.3, 0.3] + [bottom] * 12)
+    assert p.rate[2].tolist() == pytest.approx([0.3] * 14)  # without surprises, as expected
+    # what a scenario says is not cut: the bounds take it in
+    shocks = np.zeros((1, len(g.months), 5))
+    shocks[0, 3, sc.RATE] = 0.5
+    p = sc.make_paths(g, central, np.zeros((1, len(g.months), 5)), shocks=shocks, bounds=(-0.1, 0.05), past=past)
+    assert p.rate[0].tolist() == pytest.approx([0.3] * 3 + [0.8] * 11)
+    # the bounds follow the path's own prices: faster rises let the rate rise more
+    s = np.zeros((1, len(g.months), 5))
+    s[0, :, sc.CPI] = math.log(1.03 / 1.02)
+    s[0, 2, sc.RATE] = 1.0
+    p = sc.make_paths(g, central, s, bounds=(-0.1, 0.05), past=past)
+    assert p.rate[0, 2] == pytest.approx(1.05 * 1.02**9 * 1.03**3 - 1)  # the twelve months to it: nine known, three of the path
+    # a rate of zero with prices falling: the floor is zero, never below
+    p = sc.make_paths(g, sc.Central.of(-0.01, 0.0), np.zeros((1, len(g.months), 5)), bounds=(-0.1, 0.05), past=[math.log(0.99)] * 11)
+    assert p.rate[0].tolist() == pytest.approx([0.0] * 14)
+
+
 # --------------------------------------------------------------------------- the household
 
 

@@ -133,6 +133,16 @@ def block_surprises(history: MarketHistory, start: int, length: int) -> np.ndarr
     return out
 
 
+def real_rates(history: MarketHistory) -> np.ndarray:
+    """The policy rate of every month over the rise of prices in the twelve months to it (``0.05``: 5 % a year more
+    than prices), from the twelfth month of the history on."""
+    x = history.values
+    if len(x) < TREND:
+        return np.zeros(0)
+    rise = np.exp(np.convolve(x[:, CPI], np.ones(TREND), "valid"))
+    return (1.0 + x[TREND - 1 :, RATE]) / rise - 1.0
+
+
 def starts(history: MarketHistory, length: int) -> range:
     """Where a period of ``length`` months can start: after twelve months to compare with, and ending in the history."""
     return range(TREND, max(TREND, len(history) - length + 1))
@@ -265,29 +275,30 @@ class Paths:
     def draws(self) -> int:
         return self.changes.shape[0]
 
-    def level(self, days: np.ndarray | Sequence[float]) -> np.ndarray:
+    def level(self, days: np.ndarray | Sequence[float], rows: slice | None = None) -> np.ndarray:
         """The price level ``days`` after the origin relative to that of the last month whose CPI is known:
-        (draws, len(days)). Between the middles of two months it moves at a constant rate; before the first and
-        after the last it goes on at the rate of the nearest."""
+        (draws, len(days)), or of the draws ``rows`` only. Between the middles of two months it moves at a constant
+        rate; before the first and after the last it goes on at the rate of the nearest."""
         days = np.asarray(days, dtype=float)
+        changes = self.changes[:, :, CPI] if rows is None else self.changes[rows, :, CPI]
         middles = np.concatenate([[-self.base_lead], self.grid.middles()])
-        logs = np.concatenate([np.zeros((self.draws, 1)), np.cumsum(self.changes[:, :, CPI], axis=1)], axis=1)
+        logs = np.concatenate([np.zeros((changes.shape[0], 1)), np.cumsum(changes, axis=1)], axis=1)
         k = np.clip(np.searchsorted(middles, days, side="right") - 1, 0, len(middles) - 2)
         left, right = middles[k], middles[k + 1]
         share = (days - left) / (right - left)
         return np.exp(logs[:, k] + share * (logs[:, k + 1] - logs[:, k]))
 
-    def _ratios(self, column: int) -> np.ndarray:
+    def _ratios(self, column: int, rows: slice | None = None) -> np.ndarray:
         """(draws, months from the origin's): the price at each month's end over the price on the origin."""
         g = self.grid
-        steps = self.changes[:, g.first :, column].copy()
+        steps = (self.changes if rows is None else self.changes[rows])[:, g.first :, column].copy()
         share = (g.ends[0] - g.origin).days / days_in_month(g.months[g.first])
         steps[:, 0] *= share
         return np.exp(np.cumsum(steps, axis=1))
 
-    def fx(self, unit: str) -> np.ndarray:
+    def fx(self, unit: str, rows: slice | None = None) -> np.ndarray:
         """The lira price of a dollar or a euro at each month's end over that on the origin: (draws, months)."""
-        return self._ratios(USD if unit == "USD" else EUR)
+        return self._ratios(USD if unit == "USD" else EUR, rows)
 
     def gold(self) -> np.ndarray:
         """The lira price of gold at each month's end over that on the origin: its dollar price times the dollar's."""
@@ -307,21 +318,60 @@ class Paths:
 
 
 def make_paths(
-    grid: Grid, central: Central, surprises: np.ndarray, base_lead: float = 0.0, shocks: np.ndarray | None = None
+    grid: Grid,
+    central: Central,
+    surprises: np.ndarray,
+    base_lead: float = 0.0,
+    shocks: np.ndarray | None = None,
+    bounds: tuple[float, float] | None = None,
+    past: Sequence[float] = (),
 ) -> Paths:
     """The central path plus ``surprises`` (draws, months of the grid, 5) and ``shocks`` (the same, added once, for
     what a scenario says will happen). Surprises of the markets before the origin's month are dropped: their prices
-    are known."""
+    are known.
+
+    The rate goes on from where it is, never below zero; with ``bounds`` (the lowest and the highest :func:`real_rates`
+    of the past) it also stays within them over the rise of prices in the twelve months to each month, along the path
+    itself: ``past`` holds the monthly changes of the CPI before the grid (the last eleven known). The bounds widen to
+    take in the path without surprises, so that what a scenario says is never cut."""
     s = np.array(surprises, dtype=float, copy=True)
     if shocks is not None:
         s = s + shocks
     s[:, : grid.first, CHANGES:] = 0.0
     s[:, : grid.first, USD:CHANGES] = 0.0
     changes = central.changes + s[:, :, :CHANGES]
-    rate = np.empty(s.shape[:2])
-    level = np.full(s.shape[0], central.rate)
-    for k in range(s.shape[1]):
-        level = np.maximum(level + s[:, k, RATE], 0.0)  # a rate does not go below zero, and goes on from there
+    draws, months = s.shape[:2]
+    rate = np.empty((draws, months))
+    if bounds is None:
+        level = np.full(draws, central.rate)
+        for k in range(months):
+            level = np.maximum(level + s[:, k, RATE], 0.0)  # a rate does not go below zero, and goes on from there
+            rate[:, k] = level
+        return Paths(grid, changes, rate, base_lead)
+    before = np.asarray(past, dtype=float)[-(TREND - 1) :] if len(past) else np.zeros(0)
+    before = np.concatenate([np.full(TREND - 1 - len(before), central.cpi), before])
+
+    def rises(cpi: np.ndarray) -> np.ndarray:
+        """(rows, months): the rise of prices in the twelve months to each month of the grid."""
+        logs = np.concatenate([np.broadcast_to(before, (cpi.shape[0], TREND - 1)), cpi], axis=1)
+        total = np.concatenate([np.zeros((cpi.shape[0], 1)), np.cumsum(logs, axis=1)], axis=1)
+        return np.exp(total[:, TREND:] - total[:, :months])
+
+    # the path without surprises: what is expected and what the scenario says
+    steps = np.zeros(months) if shocks is None else np.array(shocks[0, :, RATE], dtype=float)
+    steps[: grid.first] = 0.0
+    plain = np.maximum(central.rate + np.cumsum(steps), 0.0)
+    real = (1.0 + plain[grid.first :]) / rises(np.full((1, months), central.cpi))[0, grid.first :] - 1.0
+    low, high = min(bounds[0], float(real.min())), max(bounds[1], float(real.max()))
+    rise = rises(changes[:, :, CPI])
+    floor = np.maximum((1.0 + low) * rise - 1.0, 0.0)
+    ceiling = np.maximum((1.0 + high) * rise - 1.0, floor)
+    level = np.full(draws, central.rate)
+    for k in range(months):
+        level = level + s[:, k, RATE]
+        if k >= grid.first:  # the rate of the months before is known
+            level = np.clip(level, floor[:, k], ceiling[:, k])
+        level = np.maximum(level, 0.0)
         rate[:, k] = level
     return Paths(grid, changes, rate, base_lead)
 
