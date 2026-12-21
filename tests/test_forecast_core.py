@@ -595,3 +595,71 @@ def test_the_cycles_follow_each_other(cut_day, pay_day, origin, days):
     assert all(c.cut < c.pay for c in got) and all(c.pay <= end for c in got[1:])
     assert all(28 <= (b.cut - a.cut).days <= 31 for a, b in zip(got, got[1:]))
     assert all(c.pay > origin or c.cut <= origin for c in got)
+
+
+# --------------------------------------------------------------------------- more than a year ahead, and scenarios (08)
+
+
+def test_a_raise_a_year_after_one_still_to_come_depends_on_whether_that_one_came():
+    dates, due = firsts(24), firsts(48)[24:]  # raised in January 2026 only; January 2027 to December 2028 to come
+    chances, before, again, otherwise = fc.raise_chain(dates, {12}, due, MONTHLY)
+    assert chances[0] == pytest.approx(0.75) and again == pytest.approx(0.75) and otherwise < 0.06
+    assert before[:12] == (-1,) * 12  # a year before them are past payments
+    assert before[12] == 0 and before[23] == 11  # January 2028 looks at January 2027
+    amount = fc.Fixed.of(1000.0, steps((12, 1.3, True)), dates, None, due, MONTHLY)
+    # the raise of January 2027 is likely, so the one of January 2028 is too: a second year sees a raise
+    assert amount.expected([1.0] * 24) == pytest.approx([1300.0] * 12 + [1690.0] * 12)
+    drawn = amount.draw(np.ones((40000, 24)), np.random.default_rng(1))
+    first = drawn[:, 0] > 1000.0
+    second = drawn[:, 12] > drawn[:, 11]
+    assert np.mean(first) == pytest.approx(0.75 + 0.25 * 0.0, abs=0.01)
+    assert np.mean(second[first]) == pytest.approx(again, abs=0.01)
+    assert np.mean(second[~first]) == pytest.approx(otherwise, abs=0.01)
+
+
+def test_a_known_raise_comes_and_no_other_in_the_year_around_it():
+    dates, due = firsts(24), firsts(48)[24:]
+    amount = fc.Fixed.of(1000.0, steps((12, 1.3, True)), dates, None, due, MONTHLY).with_raise(3, 1.5)  # April 2027
+    # not in January 2027 (a year before it) nor in January 2028 (within a year after); April 2028 as usual
+    assert amount.expected([1.0] * 24) == pytest.approx([1000.0] * 3 + [1500.0] * 12 + [1950.0] * 9)
+    drawn = amount.draw(np.ones((2000, 24)), np.random.default_rng(2))
+    assert np.all(drawn[:, :3] == 1000.0) and np.all(drawn[:, 3:15] == 1500.0)
+
+
+def test_the_expected_flows_are_what_the_draws_give_when_nothing_varies():
+    weeks = np.full(30, 700.0)
+    pools = [fc.Pool("flow:expenses", "expenses", -weeks), fc.Pool("flow:income", "income", weeks)]
+    purchases = [fc.Pool("card:1", "cards", np.full(30, 70.0))]
+    streams = [fc.Stream((10, 40), "loans", fc.Exact((300.0, 300.0))), fc.Stream((5,), "income", fc.Exact((50.0,)), 1)]
+    bills = [fc.CardBill(30, 500.0, 20.0, (fc.Window("card:1", 1, 20),))]
+    plan = fc.Plan(60, streams, pools, purchases, bills, (0.0,), 0.0)
+    expected = fc.expected_flows(plan, np.ones((2, 60)))
+    sim = fc.simulate(plan, 50, levels=np.ones((50, 60)))
+    for line, daily in sim.flows.items():
+        assert expected[line] == pytest.approx(np.broadcast_to(daily.mean(axis=0), (2, 60)))
+    assert expected["cards"][0, 29] == pytest.approx(-(500 + 20 + 20 * 10))
+    assert expected["loans"][0, [9, 39]] == pytest.approx([-300.0, -300.0])
+    # prices of the day, how generous the raises are and how much is spent
+    more = fc.expected_flows(plan, np.full((1, 60), 1.1), spending=np.array([1.2]))
+    assert more["expenses"][0, 0] == pytest.approx(-100 * 1.1 * 1.2) and more["income"][0, 0] == pytest.approx(110.0)
+
+
+def test_a_change_scales_what_flows_with_no_schedule_on_its_days_and_factors_each_payment():
+    pools = [fc.Pool("flow:expenses", "expenses", np.full(10, -70.0)), fc.Pool("flow:income", "income", np.full(10, 700.0))]
+    changes = (fc.Change("spending", 11, 0.5), fc.Change("income", 5, 0.0, 9))
+    streams = [fc.Stream((3, 6, 9), "income", fc.Exact((10.0, 10.0, 10.0)), 1, factors=(1.0, 0.0, 2.0))]
+    plan = fc.Plan(20, streams, pools, [], [], (0.0,), 0.0, changes=changes)
+    for flows in (fc.expected_flows(plan, np.ones((1, 20))), fc.simulate(plan, 5, levels=np.ones((5, 20))).flows):
+        assert flows["expenses"][0, :10] == pytest.approx([-10.0] * 10) and flows["expenses"][0, 10:] == pytest.approx([-5.0] * 10)
+        # days 5 to 9 bring nothing with no schedule, and of the payments the second nothing and the third twice
+        assert flows["income"][0, 3:10] == pytest.approx([100.0, 0.0, 0.0, 0.0, 0.0, 20.0, 100.0])
+        assert flows["income"][0, 2] == 110.0
+
+
+def test_the_spread_of_spending_is_how_far_the_mean_of_the_past_weeks_could_be():
+    rng = np.random.default_rng(4)
+    pools = [fc.Pool("flow:expenses", "expenses", -rng.gamma(4.0, 250.0, 52)), fc.Pool("flow:income", "income", np.full(52, 9.0))]
+    spread = fc.spending_spread(fc.Plan(30, [], pools, [], [], (0.0,), 0.0))
+    assert len(spread) == 1000 and np.all(np.diff(spread) >= 0)
+    assert np.median(spread) == pytest.approx(1.0, abs=0.02) and 0.04 < np.quantile(spread, 0.95) - 1 < 0.25
+    assert fc.spending_spread(fc.Plan(30, [], pools[1:], [], [], (0.0,), 0.0)).tolist() == [1.0]
