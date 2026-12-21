@@ -488,6 +488,7 @@ code.url, .fingerprint code { word-break: break-all; }
 .chart-key li { display: inline-flex; align-items: center; gap: 0.45rem; }
 .chart-key .key { display: inline-block; flex: none; box-sizing: border-box; }
 .chart-key .key.line { width: 16px; height: 2px; border-radius: 1px; background: var(--accent); }
+.chart-key .key.line.other { height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--series-2); }
 .chart-key .key.ring { width: 10px; height: 10px; border: 2px solid var(--ink-2); border-radius: 50%; }
 .chart-key .key.diamond { width: 8px; height: 8px; margin: 0 2px; background: var(--series-2); transform: rotate(45deg); }
 .chart-key .key.square { width: 10px; height: 10px; background: var(--series-3); }

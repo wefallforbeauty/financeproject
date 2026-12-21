@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box with context %}
+{% block title %}{{ _("Past crises") }}{% endblock %}
+{% block scripts %}<script src="/static/vendor/echarts.min.js?v=6.1.0" defer></script>{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("The household through the crises of the past, each as if it began next month: what prices, the dollar, the euro, gold and the policy rate did then beyond what was expected, added to what is expected now.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+{{ subtabs(scenario_tabs, scenario_tab, _("Scenarios")) }}
+<form class="filters compact stack" method="get" action="/reports/scenarios/stress">
+  <div class="filters compact">
+    <label class="field"><span>{{ _("Months ahead") }}</span><input type="number" min="1" max="60" name="months" value="{{ form.months }}"></label>
+    <button class="btn" type="submit">{{ _("Show") }}</button>
+  </div>
+  <details class="more" {% if more_active %}open{% endif %}>
+    <summary>{{ _("More options") }}{% if more_active %} ({{ more_active }}){% endif %}</summary>
+    <div class="filters compact">
+      <label class="field" title="{{ _('The scenario starts from the end of this day, with what the ledger held by then. Empty: today.') }}"><span>{{ _("From the end of") }}</span><input type="date" name="date" value="{{ form.date }}"></label>
+    </div>
+  </details>
+</form>
+{{ error_box(error) }}
+{% if r %}
+{% if notes %}
+<section class="alerts" aria-label="{{ _('Notes') }}">
+  {% for note in notes %}<div class="alert {{ note.tone }}"><span class="icon" aria-hidden="true">{{ "i" if note.tone == "info" else "!" }}</span><div class="text">{{ note.text }}</div></div>{% endfor %}
+</section>
+{% endif %}
+<article class="card flush mb">
+  <div class="card-head"><h2>{{ _("Net worth on {day} in today's prices", day=r.central.months[-1].end.isoformat()) }}</h2></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("As if it were") }}</th><th class="num">{{ _("The dollar") }}</th><th class="num">{{ _("Prices") }}</th><th class="num">{{ _("Lowest cash") }}</th><th class="num">{{ _("Net worth at the end") }}</th><th class="num">{{ _("Against expected") }}</th></tr></thead>
+    <tbody>
+      <tr class="total-row"><td>{{ _("As expected") }}</td><td class="num">{{ percent(r.central.dollar, 0, sign=True) }}</td><td class="num">{{ percent(r.central.prices, 0, sign=True) }}</td><td class="num">{{ money(r.central.lowest, 0) }}</td><td class="num">{{ money(r.central.end_worth, 0) }}</td><td></td></tr>
+      {% for e in episodes %}
+      <tr><td>{{ _(names[e.key]) }}{% if e.known < r.setup.months %}<span class="sub block">{{ _.n("{n} month known, then as expected", "{n} months known, then as expected", e.known) }}</span>{% endif %}</td>
+        <td class="num">{{ percent(e.dollar, 0, sign=True) }}</td><td class="num">{{ percent(e.prices, 0, sign=True) }}</td><td class="num">{{ money(e.lowest, 0) }}</td>
+        <td class="num">{{ money(e.end_worth, 0) }}</td><td class="num {{ 'in' if e.end_worth >= r.central.end_worth else '' }}">{{ signed(e.end_worth - r.central.end_worth, 0) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="pager">{{ _("The dollar, prices: how much more they cost at the end than now. Lowest cash: on any day on the way, in today's prices.") }}</p>
+</article>
+
+{% if chart %}
+<article class="card mb">
+  <div class="card-head"><h2>{{ _("Every start of the past") }}</h2></div>
+  <p class="small">{{ _("If the next {n} months were like those that began in any month from {first} to {last}: the net worth at the end would be between {low} and {high} in 80 of every 100 of them, and {middle} in the middle. At worst {worst} (as from {worst_start}), at best {best} (as from {best_start}).", n=r.setup.months, first=r.starts[0].strftime("%Y-%m"), last=r.starts[-1].strftime("%Y-%m"), low=money(quantiles[0], 0), middle=money(quantiles[1], 0), high=money(quantiles[2], 0), worst=money(r.every_worth.min(), 0), worst_start=worst_start.strftime("%Y-%m"), best=money(r.every_worth.max(), 0), best_start=best_start.strftime("%Y-%m")) }}</p>
+  <div class="chart" data-chart="fan" data-source="every-data" role="img" aria-label="{{ chart.summary }}"></div>
+  <script type="application/json" id="every-data">{{ chart|tojson }}</script>
+  <p class="chart-note">{{ _("Along the bottom, the month a past period began; up the side, the net worth it would leave at the end. The dashed line is what is expected.") }}</p>
+</article>
+{% endif %}
+
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <article class="card mb">
+    <h2>{{ _("How this is made") }}</h2>
+    <p class="small muted">{{ _("A crisis is what its months did beyond what the twelve months before it suggested: prices that rose faster than they had been rising, a dollar that rose more. That is added, month by month, to what is expected now. A crisis that came when prices rose slowly is as much faster now as it was then; the dollar and prices above are what they come to now.") }}</p>
+    <p class="small muted">{{ _("The household's flows are what they are expected to be: no draw of its own, so that the difference between the rows is the markets' alone. The months the history does not have yet go as expected.") }}</p>
+    <p class="small muted">{{ _("The past is not a forecast: it shows what has happened, not how likely it is to happen again.") }}</p>
+  </article>
+</details>
+{% endif %}
+{% endblock %}

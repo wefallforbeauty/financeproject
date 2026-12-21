@@ -1,4 +1,4 @@
-# Method (version 07b)
+# Method (version 08)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -950,7 +950,8 @@ The investment reports need to say what the money would have earned doing
 nothing. That benchmark is Turkish lira at the policy rate of the TCMB, the
 one-week repo auction rate, which the bank lists with the day each rate took
 effect, back to May 2010 (`prices/tcmb_rates.py`; a copy ships with the
-package and `finance price update` refreshes it). The rate $R_d$ of day $d$
+package and `finance price update` refreshes it). Before it the policy rate
+was the overnight borrowing rate; the copy has it from December 2004. The rate $R_d$ of day $d$
 is a simple yearly rate in per cent. Cash grows every calendar day
 (`core/rates.py`):
 
@@ -967,8 +968,9 @@ returns. Sections 30 and 31 measure every return above it.
 What it is not: an offer. It is before the tax withheld on interest, and
 deposits have paid more and less than the policy rate, at times by much (in
 2022 and the first half of 2023 deposit rates stood well above it).
-Before May 2010 the policy rate was another instrument; the reports ask for
-a rate by hand there.
+Before December 2004 the reports ask for a rate by hand. From 2010 to 2018
+the bank often lent at more than the one-week rate (through its late
+liquidity window), so lira earned more than the rate there says.
 
 ## 30. Portfolio theory: other ways to weigh the holdings
 
@@ -1581,13 +1583,308 @@ On the demo household's year three payments of 211 are listed: the first payment
 
 What this cannot see: a payment that did not come (a salary that is late, a bill nobody sent); a subscription nobody uses, whose amount is as usual; an amount too large at a shop where as much was paid within the year; a transaction split over several categories; a charge made twice in two different amounts or from two accounts.
 
+## 35. Scenarios
+
+The question is "what could the household's money be in a year or five, if the markets do what they have done
+before, and what if something happens?". Three answers are given, all on the household's own numbers: a Monte Carlo
+of a thousand futures, with what-if events if asked (`finance scenario`, Reports → Scenarios → What if); the past
+crises one by one, each as if it began now (`finance stress`, Past crises); and which of the uncertain assumptions
+the outcome depends on most (`finance sensitivity`, What matters most). Each describes what the past suggests; none
+is a forecast of the markets, nor advice.
+
+The household's own flows are those of the cash-flow forecast (§33), with its plan stretched to the horizon. What is
+added is what it leaves fixed: what prices, the lira, gold and the policy rate do, and what that does to what the
+household holds and owes.
+
+### 35.1 The markets of the past
+
+Five variables are followed month by month. Four are log changes in the month: the CPI (§5), the lira price of a
+dollar and of a euro (the forex buying rate of the TCMB's last bulletin of the month), and the dollar price of an
+ounce of gold (Frankfurter, the last day of the month that has one). The fifth is the level of the policy rate at
+the month's end (§29; before May 2010 the overnight borrowing rate). A copy from January 2005 ships with the package
+(`market_monthly.csv`, DATA_SOURCES), and after its last month the ledger's own month-end prices extend it when one
+was stored within five days of the month's end. The history is the longest run of consecutive months that has all
+five, and it is cut at the last month whose CPI is known on the origin, so that a scenario knows only what was known
+then: 260 months, February 2005 to September 2026, as shipped.
+
+**Surprises.** What a month did is split into what was to be expected then and the rest. For a change $x$ in month
+$s + k$ of a stretch of months that starts in month $s$, the surprise is
+
+$$\varepsilon_{s+k} = x_{s+k} - \mathrm{median}(x_{s-12}, \dots, x_{s-1}),$$
+
+what it was over the median of the twelve months before the stretch (the median, so that one January's jump in
+prices does not set the expectation). For the rate it is its change in the month, $r_{s+k} - r_{s+k-1}$: of a rate
+nothing is expected but that it stays. A stretch needs twelve months before it. A crisis that came when prices rose
+8 % a year and made them rise 20 % is so a surprise of the difference, and it is added to what is expected now.
+
+### 35.2 The central path
+
+What is expected when the months to come are like the last ones:
+
+- **prices** rise by $\pi$ a month, the forecast's rate (§33.5: the geometric mean of the last twelve monthly
+  changes, or a rate given), a log change $c = \ln(1 + \pi)$;
+- **the dollar and the euro** cost $c - \ln(1.02)/12$ more each month: the lira keeps its real value against them,
+  when prices rise 2 % a year where they are spent (relative purchasing power parity, with the central banks' target
+  as inflation abroad; it holds over long periods, not from year to year, Rogoff 1996: from February 2005 to
+  September 2026 the dollar cost 18.1 % more a year and prices rose 18.3 % a year);
+- **gold** in dollars rises by $\ln(1.02)/12$ a month: it keeps its value in dollars of constant prices;
+- **the policy rate** stays where it is on the origin.
+
+A path is the central one plus surprises: no surprise at all is "if the markets went exactly as expected".
+
+### 35.3 Monte Carlo: past years drawn in blocks
+
+The surprises of a future are drawn from the past with the moving block bootstrap (Künsch 1989): blocks of $b = 12$
+consecutive months, each from a start drawn at random among those that have twelve months before them and end in the
+history, laid one after another to the horizon. A whole year is drawn at once, and all five variables of its months
+together: the months of a crisis come together, and so do the dollar's jump and the prices that rose after it. With
+260 months there are 237 such years to draw from.
+
+**One block after another.** In the past a block's surprises are measured against the twelve months before it. In a
+path the twelve months before the second block are the first block, so that block starts from the inflation the path
+came to, not from today's. For every block after the first, with $m$ its first month, the median of the path's own
+monthly CPI surprises over the twelve months before $m$ (after this same adjustment), $\tau$, is added to the CPI,
+the dollar and the euro of every month of the block:
+
+$$\tilde\varepsilon_{t} = \varepsilon_{t} + \tau, \qquad \tau = \mathrm{median}(\tilde\varepsilon_{m-12}, \dots, \tilde\varepsilon_{m-1}) \quad \text{(CPI)}.$$
+
+An inflation that rose in one year goes on from there in the next, as it did in the past, and the dollar and the
+euro keep their real value at that inflation but for their own surprises. Gold, in dollars, and the rate are left as
+they are. Without this the 80 % range of prices held what came in half the cases two years ahead and in a quarter
+five years ahead, against 56 and 51 % with it (§35.10). Chaining gold and the dollar's own surprises as well was
+tried: the ranges of five years became absurd (gold's 80 % range was 32,000 % wide), and it is not done.
+
+Every future has its own path of the markets and its own draw of the household's flows (§33.2–33.4), made with the
+price level of its path: where prices rise faster, bills and spending do too, and a raise of a fixed amount makes up
+for what they rose since the last one. A thousand futures are drawn (100 to 5,000), 250 at a time, with a fixed
+seed.
+
+### 35.4 The rate within the real rates of the past
+
+The rate goes on from its level on the origin by its surprises, and never below zero. Over the history, the real
+rate of a month, the policy rate over the rise of prices in the twelve months to it, with $p_k$ the log change of
+the CPI in month $k$,
+
+$$\rho_t = \frac{1 + r_t}{\exp \bigl( \sum_{k=t-11}^{t} p_k \bigr)} - 1 ,$$
+
+ran from −40.9 % (November 2022) to +9.9 % (July 2007); in September 2026 it was +5.6 %. A path keeps its rate
+within those two, measured along itself: after each month's surprise the rate is held between
+$(1 + \rho_{\min}) R_t - 1$ and $(1 + \rho_{\max}) R_t - 1$, and not below zero, with $R_t$ the rise of prices on
+the path in the twelve months to month $t$ (before the origin, the CPI known). Added to the 37 % of September 2026,
+the rises of 2023 (from 8.5 to 50 % within a year, when prices rose 35 to 75 % a year) take the rate to 78.5 %, a
+real rate of +34 % on the path of that replay, more than three times the most the past had. With the bounds the real
+rate is at most +9.9 %, and what the rate alone adds to the net worth of the demo household in two years falls from
+441,000 to 242,000 lira. The bounds widen to take in the path without surprises, so that a rate a what-if sets is
+never cut. The months before the origin's keep the rate they had.
+
+### 35.5 Months, prices and the origin
+
+The projection runs on calendar months. The first are those whose CPI is not known on the origin (it is taken as
+known from the fifth of the next month, §33.5), then the origin's month, then the months asked for (24 by default, 1
+to 60); balances are taken at the end of the origin's month and of every month after it. The price level moves at a
+constant rate between the middles of two months, from 1 in the middle of the last month whose CPI is known, and goes
+on at the rate of the nearest month after the last. The markets of the months before the origin's are known, and
+only their CPI is drawn. The dollar, the euro and gold move from their prices on the origin: the change of the
+origin's month counts for the share of its days that are left. All amounts are shown in lira of the origin's prices:
+a balance at a month's end is divided by the price level then over the one on the origin.
+
+### 35.6 The household along a path
+
+What the household holds and owes on the origin (all owners', valued as in §3) moves each in its own way:
+
+| What | How its value moves |
+|---|---|
+| Lira cash (cash and checking accounts, liquidity tier 0) | takes the flows of the plan, and the policy rate on what it held the day before (below) |
+| Time deposits in lira | the policy rate of each month, compounded daily on 365 days (§29) |
+| Dollars, euros | their path; another currency moves with the dollar, and a note says so |
+| Gold | its dollar path times the dollar's |
+| Lira receivables | stay |
+| Funds, shares, pensions, property, vehicles, other assets | keep their value in today's prices (a note says so) |
+| Credit cards, overdrafts | keep their size in today's prices: a balance paid is run up again |
+| A loan with a plan (§16, §17) | what its plan leaves at each month's end; in foreign currency what is left follows the currency |
+| A debt paid back on a schedule (§33.2) | what the expected payments leave of it |
+| Any other debt | stays |
+
+What the household puts into other assets with no schedule (the "investing" line of §33: a fund bought, gold put
+aside) leaves cash and keeps its value in today's prices from that month on. Net worth is all of it together, also
+in dollars and in grams of gold at the end of each month.
+
+**Cash at the policy rate.** The lira that collects in cash is taken to be kept at the policy rate, as §29 takes it:
+left at no interest it would lose a quarter of its value a year at today's inflation, which a household that saves
+does not let happen for long. While below zero the household pays the same rate, less than an overdraft costs. With
+$r_s$ the rate of the month of day $s$, $f_s$ the net flow of day $s$ and $L_0$ the cash on the origin,
+
+$$G_t = \prod_{s=1}^{t} \Bigl(1 + \frac{r_s}{365}\Bigr), \qquad L_t = G_t \Bigl( L_0 + \sum_{s=1}^{t} \frac{f_s}{G_s} \Bigr),$$
+
+the closed form of $L_t = (1 + r_t/365) L_{t-1} + f_t$. The interest is a line of its own in the month table. The
+dollars and euros of a checking account count as cash too, at their path; the lowest cash is that of any day, in the
+origin's prices, and the chance of going under an amount is the share of the futures that do so on some day.
+
+**Expected flows.** The past crises and the sensitivity (§35.8, §35.9) take the household's flows as expected, not
+drawn: each scheduled payment its expected amount (a raise comes with the payment whose chance of one is a half or
+more, the median of the past raises), each pool its mean week in the prices of each day, each card bill its known
+part and the mean of what is still to be bought. A row of them then differs from another only by the markets.
+
+### 35.7 What if
+
+A scenario can say, from a month on (the first whole month after the origin's unless another is given):
+
+- the income stops for a number of months, or for good, all of it or one series; or it changes by a share;
+- the spending without a schedule changes by a share (what is paid at once and what the cards buy);
+- an amount that stays the same (a rent, a salary) is raised by a share then, and not otherwise in the year before
+  or after;
+- an amount in today's prices is paid, for something used up or for something that keeps its value;
+- a loan is taken: the amount, the number of monthly installments and the monthly rate, with the plan of §16 and the
+  taxes of a consumer loan; it is paid out into cash, its installments leave it, and what is left of it is a debt;
+- prices rise by a rate a year from now on (the central path); the dollar and the euro cost a share more in a month;
+  gold, in dollars, changes by a share in a month; the policy rate is a level from a month on.
+
+Each scenario is drawn next to the same futures without its events (the same seed), so that the difference shown is
+the events', not the draws'. On the expected path the events do exactly what they say: a jump of the dollar by 30 %
+adds 30 % of what the dollars and the gold are worth at each month's end after it, and nothing before (a test checks
+it to the lira). A jump of the dollar does not raise prices here: a surprise drawn from the past brings the
+inflation that followed it, a what-if does not, so that it is the jump alone. With an inflation event as well it is
+both.
+
+### 35.8 Past crises
+
+Eight periods are replayed:
+
+| From | What happened |
+|---|---|
+| May 2006 | the sell-off of emerging markets |
+| September 2008 | the global financial crisis |
+| May 2013 | the taper tantrum |
+| July 2016 | the coup attempt |
+| May 2018 | the currency crisis |
+| March 2020 | the pandemic |
+| September 2021 | the rate cuts |
+| June 2023 | the turn of policy |
+
+Each is the surprises of the months from its first, in their order, as one stretch measured against the twelve
+months before it (§35.1), laid from the first whole month after the origin's. Stress tests of households' balance
+sheets put them through shocks to income, interest rates and the prices of what they hold (Albacete & Fessler 2010;
+Ampudia et al. 2016); here the shocks are those of past crises, as they came one after another, and the what-ifs of
+§35.7 are the ones made up. A period that runs past the end of the history goes on as the central path, and the
+table says how many of its months are known. The flows are the expected ones (§35.6), so each row differs from "as
+expected" only by what the markets did. Next to them come **every past start**: every stretch of the horizon's
+length that the history has, one after another, from February 2006 on, which is the historical-sequence method of
+Bengen (1994), and the range of the net worth at the end over all of them, with the worst and the best and when they
+began.
+
+### 35.9 What matters most
+
+Six assumptions are uncertain, and each is drawn on its own:
+
+| Assumption | Drawn as |
+|---|---|
+| Inflation | the mean monthly CPI surprise of a past period of the horizon's length, every month |
+| The dollar and the euro beyond prices | the same of the dollar's surprise over the CPI's, added to both |
+| Gold in dollars | the same of gold's |
+| The policy rate | the same of the rate's change, so that it drifts as it did over a past period |
+| Raises | which quantile of the past raises every likely raise is |
+| Spending without a schedule | how far the mean of the past weeks could be from the truth: the mean of the weeks drawn again in blocks (§33.4) over the mean itself |
+
+A uniform $u_i$ is turned into each by the quantiles of its sample, read between its sorted values; the periods are
+every stretch of the horizon's length in the history (225 of 24 months). The outcomes are the net worth at the
+horizon and the lowest cash on the way, both in the origin's prices, with the expected flows (§35.6). The lira is
+taken beyond prices because the method needs independent inputs: over the periods of two years the mean surprises of
+prices and of the dollar had a correlation of 0.49, those of prices and of the dollar beyond them −0.08 (and of
+prices and the rate 0.25, of the dollar beyond prices and gold −0.01).
+
+The share of the variance of an outcome $Y$ that an input $X_i$ explains is Sobol's (Sobol' 1993, 2001; Homma &
+Saltelli 1996 for the second; Saltelli et al. 2008 for the whole method): alone, the first-order index, and with
+everything it interacts with, the total index,
+
+$$S_i = \frac{V \bigl( E(Y \mid X_i) \bigr)}{V(Y)}, \qquad S_{Ti} = \frac{E \bigl( V(Y \mid X_{\sim i}) \bigr)}{V(Y)},$$
+
+with $X_{\sim i}$ all the inputs but $X_i$. $S_i$ is how much the variance would shrink on average if $X_i$ were
+known; $S_{Ti}$ how much would be left if all the others were. They are estimated from two samples $A$ and $B$ of
+$n$ rows of the $d = 6$ inputs and the $d$ samples $A_B^{(i)}$ that take column $i$ from $B$ and the rest from $A$
+(Saltelli 2002), with $f$ the model:
+
+$$V_i = \frac{1}{n} \sum_{j=1}^{n} f(B)_j \bigl( f(A_B^{(i)})_j - f(A)_j \bigr), \qquad V_{Ti} = \frac{1}{2n} \sum_{j=1}^{n} \bigl( f(A)_j - f(A_B^{(i)})_j \bigr)^2 ,$$
+
+the first of Saltelli et al. (2010, their estimator b), the second of Jansen (1999), both divided by the variance of
+all $2n$ outcomes of $A$ and $B$. The outcomes are first taken from their mean: the first estimator is not moved by
+it, but its noise grows with it. With 1,024 rows the model runs $n (d + 2)$ = 8,192 times. The ranges are the 5 and
+95 % quantiles of 200 bootstrap samples of the rows (Archer, Saltelli & Sobol 1997).
+
+$A$ and $B$ are the two halves of the first 1,024 points of a Sobol sequence of $2d = 12$ dimensions, with the
+direction numbers of Joe & Kuo (2008), generated in Gray-code order (Antonov & Saleev 1979) and shifted digitally,
+each coordinate by a random string of bits, which keeps how evenly they are spread (L'Ecuyer & Lemieux 2002). On the
+function of Ishigami & Homma (1990), whose indices are known ($S = 0.3139, 0.4424, 0$ and
+$S_T = 0.5576, 0.4424, 0.2437$), with 1,024 rows over 40 seeds, the error of the first-order indices was about half
+of what as many random points gave (a twentieth for the second input), and that of the total ones a tenth to a
+twentieth; the tests find all six to within 0.01 with 4,096 rows. The bootstrap treats the rows as random, so for
+these its ranges are wider than the error is: a safe bound.
+
+An outcome whose spread is under 1 % of the net worth on the origin (or of itself, when that is larger) hardly
+depends on the assumptions, and its shares, being shares of noise, are not shown: the lowest cash of a household
+that saves moves by a few thousand lira. The inputs are drawn independently of each other, which the markets of the
+past were not: in a crisis they go together, which is what §35.8 shows. Over five years they went together more
+(prices and the rate a correlation of 0.84, prices and the dollar beyond them −0.33), and the shares of a horizon so
+long are less separate than they look.
+
+### 35.10 What the checks showed
+
+The tests check every part against figures worked out apart: a surprise against the median of the year before; the
+blocks laid whole and the chain's trend; the grid and its months; the central path's real values; prices between the
+middles of months; the rate's floor at zero and its real bounds, with an event's rate not cut; each holding moving
+its own way; a stop of income that ends when its months do, with the interest lost; a loan's installments against
+§16's plan; something bought that keeps its value against as much spent; the replays from the next month; the Sobol
+sequence (one point in every 1/1024 of each of 13 dimensions, and each polynomial primitive), the Ishigami function,
+and a sum, whose shares are those of its terms' variances.
+
+*How often the markets fell inside the ranges.* `tests/scenario_bench.py` stands on every month from January 2010,
+knowing only the history up to it, draws 2,000 paths as a scenario does, and counts how often what came next (the
+CPI, the dollar and gold in lira, 6 to 60 months later) fell inside the 80 % range of the paths:
+
+| Months ahead | 6 | 12 | 24 | 36 | 60 |
+|---|---|---|---|---|---|
+| Prices | 65 % | 56 % | 56 % | 59 % | 51 % |
+| … before 2020, from 2020 | 77 %, 45 % | 73 %, 25 % | 76 %, 16 % | 78 %, 11 % | 60 %, 0 % |
+| The dollar | 87 % | 85 % | 72 % | 72 % | 68 % |
+| … before 2020, from 2020 | 91 %, 80 % | 96 %, 65 % | 96 %, 21 % | 93 %, 16 % | 75 %, 29 % |
+| Gold in lira | 88 % | 86 % | 81 % | 68 % | 31 % |
+| … before 2020, from 2020 | 92 %, 81 % | 88 %, 83 % | 90 %, 63 % | 76 %, 49 % | 37 %, 0 % |
+| Prices, blocks not chained | 65 % | 56 % | 50 % | 42 % | 23 % |
+| Prices, single months | 58 % | 53 % | 41 % | 38 % | 18 % |
+
+The 80 % range of prices is 6, 9, 21, 38 and 84 % wide at those horizons (from its low to its high), the dollar's
+42, 76, 120, 162 and 262 %. The origins overlap (a two-year horizon from consecutive months shares 23 of them), so a
+few hundred origins are a dozen or so independent periods, and one crisis weighs on many: the shares are rough.
+
+What they say: a year ahead the ranges of the dollar and gold hold about as often as they say (85 to 88 %), two
+years ahead gold's still does (81 %) and the dollar's less (72 %), and until 2020 so did those of prices (73 to 78 %
+at every horizon up to three years). What came after, an inflation that rose from 12 % a year to 85 % in 2022 and
+was still about 30 % in 2026, the history before had never seen, and from those origins the ranges of prices held in
+11 to 45 % of the cases; the ranges are a floor on the uncertainty, the more so the further away. Single months,
+which forget that a bad month tends to be followed by another, hold less often still, and unchained blocks forget
+that an inflation that rose stays risen. At five years gold rose above its range two times in three: it rose 11 % a
+year in dollars from 2005 to 2026, and the central path takes 2 %.
+
+*What it does not know.* A jump of the dollar in a what-if does not raise prices, nor does a crisis touch the income
+(a salary rises as its raises do, whatever the markets do). Deposits earn the policy rate before the tax withheld on
+interest, and cash earns and pays it too. The installments of a loan in foreign currency are taken at the origin's
+rate. The household does not sell dollars or gold to cover lira that runs out: the cash goes under zero and pays the
+rate. Funds, shares, pensions and property keep their value in today's prices: their own ups and downs are not
+drawn. Gold drifts as the central path says, not as it did. The markets do not depend on the household, and in a
+future the household's draws do not depend on its markets but through prices. The inputs of §35.9 are independent,
+and in a crisis they are not.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
+- Albacete, N., & Fessler, P. (2010). Stress testing Austrian households. *Financial Stability Report*, 19, 72–91. Oesterreichische Nationalbank.
 - Amar, M., Ariely, D., Ayal, S., Cryder, C. E., & Rick, S. I. (2011). Winning the battle but losing the war: The psychology of debt management. *Journal of Marketing Research*, 48(SPL), S38–S50.
+- Ampudia, M., van Vlokhoven, H., & Żochowski, D. (2016). Financial fragility of euro area households. *Journal of Financial Stability*, 27, 250–262.
 - Andrews, D. W. K. (1991). Heteroskedasticity and autocorrelation consistent covariance matrix estimation. *Econometrica*, 59(3), 817–858.
+- Antonov, I. A., & Saleev, V. M. (1979). An economic method of computing LPτ-sequences. *USSR Computational Mathematics and Mathematical Physics*, 19(1), 252–256.
 - Apple (2020). About upcoming limits on trusted certificates (398 days for TLS server certificates). https://support.apple.com/en-us/102028
+- Archer, G. E. B., Saltelli, A., & Sobol, I. M. (1997). Sensitivity measures, ANOVA-like techniques and the use of bootstrap. *Journal of Statistical Computation and Simulation*, 58(2), 99–120.
 - Bacon, C. R. (2008). *Practical Portfolio Performance Measurement and Attribution* (2nd ed.). Wiley.
+- Bengen, W. P. (1994). Determining withdrawal rates using historical data. *Journal of Financial Planning*, 7(4), 171–180.
 - Bishop, M., Barth, A., & West, M. (eds.). Cookies: HTTP State Management Mechanism (RFC 6265bis; the 400-day limit on a cookie's lifetime). IETF HTTP Working Group draft.
 - Black, F., & Litterman, R. (1992). Global portfolio optimization. *Financial Analysts Journal*, 48(5), 28–43.
 - Brown, A. L., & Lahey, J. N. (2015). Small victories: Creating intrinsic motivation in task completion and debt repayment. *Journal of Marketing Research*, 52(6), 768–783.
@@ -1619,20 +1916,25 @@ What this cannot see: a payment that did not come (a salary that is late, a bill
 - Hahn, G. J., & Meeker, W. Q. (1991). *Statistical Intervals: A Guide for Practitioners*. Wiley.
 - He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
 - Hirschman, A. O. (1964). The paternity of an index. *American Economic Review*, 54(5), 761.
+- Homma, T., & Saltelli, A. (1996). Importance measures in global sensitivity analysis of nonlinear models. *Reliability Engineering & System Safety*, 52(1), 1–17.
 - Hyndman, R. J., & Athanasopoulos, G. (2021). *Forecasting: Principles and Practice* (3rd ed.). OTexts. https://otexts.com/fpp3/
 - IFRS Foundation. IAS 7 *Statement of Cash Flows* (classification into operating, investing and financing activities; §28, the effect of exchange rate changes on cash).
 - Iglewicz, B., & Hoaglin, D. C. (1993). *How to Detect and Handle Outliers*. ASQC Basic References in Quality Control: Statistical Techniques, vol. 16. ASQC Quality Press.
+- Ishigami, T., & Homma, T. (1990). An importance quantification technique in uncertainty analysis for computer models. *Proceedings of the First International Symposium on Uncertainty Modeling and Analysis (ISUMA '90)*, 398–403. IEEE.
 - Israelsen, C. L. (2005). A refinement to the Sharpe ratio and information ratio. *Journal of Asset Management*, 5(6), 423–427.
 - Jaccard, P. (1912). The distribution of the flora in the alpine zone. *New Phytologist*, 11(2), 37–50.
 - Jackson, C., Barth, A., Bortz, A., Shao, W., & Boneh, D. (2009). Protecting browsers from DNS rebinding attacks. *ACM Transactions on the Web*, 3(1), article 2.
 - Jagannathan, R., & Ma, T. (2003). Risk reduction in large portfolios: Why imposing the wrong constraints helps. *Journal of Finance*, 58(4), 1651–1683.
+- Jansen, M. J. W. (1999). Analysis of variance designs for model output. *Computer Physics Communications*, 117(1–2), 35–43.
 - Jobson, J. D., & Korkie, B. M. (1981). Performance hypothesis testing with the Sharpe and Treynor measures. *Journal of Finance*, 36(4), 889–908.
+- Joe, S., & Kuo, F. Y. (2008). Constructing Sobol sequences with better two-dimensional projections. *SIAM Journal on Scientific Computing*, 30(5), 2635–2654.
 - Jorion, P. (1986). Bayes–Stein estimation for portfolio analysis. *Journal of Financial and Quantitative Analysis*, 21(3), 279–292.
 - Jorion, P. (2007). *Value at Risk: The New Benchmark for Managing Financial Risk* (3rd ed.). McGraw-Hill.
 - Juster, F. T., Lupton, J. P., Smith, J. P., & Stafford, F. (2006). The decline in household saving and the wealth effect. *Review of Economics and Statistics*, 88(1), 20–27.
 - Kellison, S. G. (2009). *The Theory of Interest* (3rd ed.). McGraw-Hill/Irwin.
 - Künsch, H. R. (1989). The jackknife and the bootstrap for general stationary observations. *Annals of Statistics*, 17(3), 1217–1241.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73–84.
+- L'Ecuyer, P., & Lemieux, C. (2002). Recent advances in randomized quasi-Monte Carlo methods. In M. Dror, P. L'Ecuyer, & F. Szidarovszky (eds.), *Modeling Uncertainty: An Examination of Stochastic Theory, Methods, and Applications*, 419–474. Kluwer.
 - Ledoit, O., & Wolf, M. (2004a). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*, 88(2), 365–411.
 - Ledoit, O., & Wolf, M. (2004b). Honey, I shrunk the sample covariance matrix. *Journal of Portfolio Management*, 30(4), 110–119.
 - Ledoit, O., & Wolf, M. (2008). Robust performance hypothesis testing with the Sharpe ratio. *Journal of Empirical Finance*, 15(5), 850–859.
@@ -1659,12 +1961,18 @@ What this cannot see: a payment that did not come (a salary that is late, a bill
 - Portfolio Performance. Time-weighted rate of return (TTWROR). https://help.portfolio-performance.info/en/concepts/performance/time-weighted
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (1992). *Numerical Recipes in C: The Art of Scientific Computing* (2nd ed.). Cambridge University Press.
 - Rekhter, Y., Moskowitz, B., Karrenberg, D., de Groot, G. J., & Lear, E. (1996). Address Allocation for Private Internets. RFC 1918. IETF.
+- Rogoff, K. (1996). The purchasing power parity puzzle. *Journal of Economic Literature*, 34(2), 647–668.
 - Romano, Y., Patterson, E., & Candès, E. (2019). Conformalized quantile regression. *Advances in Neural Information Processing Systems*, 32.
 - Rousseeuw, P. J., & Croux, C. (1993). Alternatives to the median absolute deviation. *Journal of the American Statistical Association*, 88(424), 1273–1283.
+- Saltelli, A. (2002). Making best use of model evaluations to compute sensitivity indices. *Computer Physics Communications*, 145(2), 280–297.
+- Saltelli, A., Annoni, P., Azzini, I., Campolongo, F., Ratto, M., & Tarantola, S. (2010). Variance based sensitivity analysis of model output. Design and estimator for the total sensitivity index. *Computer Physics Communications*, 181(2), 259–270.
+- Saltelli, A., Ratto, M., Andres, T., Campolongo, F., Cariboni, J., Gatelli, D., Saisana, M., & Tarantola, S. (2008). *Global Sensitivity Analysis: The Primer*. Wiley.
 - Schmidt, M. (2008). The Sankey diagram in energy and material flow management, Part I: History. *Journal of Industrial Ecology*, 12(1), 82–94.
 - Selinger, P. *Tutorial on multiple currency accounting*. https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html
 - Sharpe, W. F. (1966). Mutual fund performance. *Journal of Business*, 39(1), 119–138.
 - Sharpe, W. F. (1994). The Sharpe ratio. *Journal of Portfolio Management*, 21(1), 49–58.
+- Sobol', I. M. (1993). Sensitivity estimates for nonlinear mathematical models. *Mathematical Modelling and Computational Experiments*, 1(4), 407–414.
+- Sobol', I. M. (2001). Global sensitivity indices for nonlinear mathematical models and their Monte Carlo estimates. *Mathematics and Computers in Simulation*, 55(1–3), 271–280.
 - Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN 2297383.
 - Tasarruf Mevduatı Sigorta Fonu (TMSF). Decisions of the Fund Board on the insured amount of deposits and participation funds, for 2025 and 2026 (Resmî Gazete, December 2024 and December 2025).
 - Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. *International Journal of Forecasting*, 16(4), 437–450.

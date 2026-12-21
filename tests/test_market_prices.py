@@ -1,12 +1,14 @@
 """Fund prices (TEFAS) and share prices (Yahoo Finance), against mocked answers."""
 
 import json
+import math
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import httpx
 import pytest
 
+from financeproject.core.dates import add_months
 from financeproject.errors import FinanceError, SourceError
 from financeproject.ledger.accounts import create_account
 from financeproject.ledger.models import Commodity
@@ -17,7 +19,7 @@ from financeproject.ledger.transactions import (
 )
 from financeproject.prices import tefas, update, yahoo
 from financeproject.prices.http import make_client
-from financeproject.prices.store import load_pricebook
+from financeproject.prices.store import bundled_market, bundled_rates, load_pricebook
 
 D = Decimal
 
@@ -178,3 +180,22 @@ def test_record_split_rules(market):
         record_split(s, "TESTA", D(1), date(2026, 5, 5))
     assert record_split(s, "TESTA", D("1.37"), date(2026, 5, 5)).note == "105 → 143"  # 143.85: fractions dropped
     assert record_split(s, "TESTA", D("0.1"), date(2026, 5, 8)).note == "143 → 14"
+
+
+# --------------------------------------------------------------------------- the markets month by month (08)
+
+
+def test_the_markets_shipped_are_the_end_of_every_month_since_2005():
+    m = bundled_market()
+    months = sorted(m["usd_try"])
+    assert months[0] == date(2005, 1, 1) and months[-1] == date(2026, 11, 1) and len(months) == 263
+    assert months == [add_months(date(2005, 1, 1), k) for k in range(263)]
+    assert set(m["eur_try"]) == set(m["xau_usd"]) == set(months)
+    assert m["usd_try"][date(2005, 1, 1)] == 1.3295 and m["usd_try"][date(2018, 8, 1)] == 6.5498
+    assert math.log(m["xau_usd"][date(2008, 10, 1)] / m["xau_usd"][date(2008, 9, 1)]) == pytest.approx(-0.163, abs=0.001)
+    assert all(1.1 < m["usd_try"][k] < 60 and 1.4 < m["eur_try"][k] < 70 and 400 < m["xau_usd"][k] < 6000 for k in months)
+    rates = bundled_rates()
+    days = list(rates)
+    assert days == sorted(days) and days[0] == date(2004, 12, 20) and rates[days[0]] == 18.0 and len(days) == 94
+    assert rates[date(2009, 11, 20)] == 6.5 and rates[date(2010, 5, 20)] == 7.0  # overnight, then one-week repo
+    assert all(rates[a] != rates[b] for a, b in zip(days, days[1:]))  # a row only where it changed

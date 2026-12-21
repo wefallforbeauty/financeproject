@@ -3,7 +3,7 @@
 Which data come from where, why that source was chosen, and what to watch
 out for. Prices and the CPI as of 2026-10-09, bank statements as of
 2026-10-12, fund and share prices and card lists as of 2026-10-17, the policy
-rate as of 2026-11-10.
+rate as of 2026-11-10, the month-end history of the markets as of 2026-12-21.
 
 ## In use
 
@@ -16,7 +16,8 @@ rate as of 2026-11-10.
 | CPI (changes) | TCMB "Tüketici Fiyatları" (consumer prices) page | not needed | monthly | `prices/tcmb_cpi.py` |
 | CPI (copy) | The same table, shipped with the package | — | up to 2026-09 | `financeproject/data/` |
 | Policy rate | TCMB "1 Hafta Repo" (one-week repo) page | not needed | when the rate changes | `prices/tcmb_rates.py` |
-| Policy rate (copy) | The same table, shipped with the package | — | up to 2026-10-23 | `financeproject/data/` |
+| Policy rate (copy) | The same table, and before May 2010 the overnight borrowing rate, shipped with the package | — | 2004-12-20 to 2026-10-23 | `financeproject/data/` |
+| Markets, month-end (copy) | TCMB bulletins (USD, EUR) and Frankfurter (gold), the last day of each month, shipped with the package | — | 2005-01 to 2026-11 | `financeproject/data/` |
 | Fund prices | TEFAS, the site's JSON API | not needed | business days | `prices/tefas.py` |
 | Share prices (BIST) | Yahoo Finance chart API (unofficial) | not needed | trading days | `prices/yahoo.py` |
 
@@ -150,11 +151,29 @@ the program stops with a clear error.
   lending), `DD.MM.YYYY`, the rate in per cent a year with a decimal point.
   Only the lending column is filled; that is the rate stored (series
   `POLICY_RATE`, each rate from its day on).
-- **Use:** what lira cash earns in the investment reports (METHOD §29). A
-  copy of the table ships with the package, so the reports work before the
-  first update and offline; an update adds the changes since.
+- **Use:** what lira cash earns in the investment reports (METHOD §29) and
+  in the scenarios (§35). A copy of the table ships with the package, so the
+  reports work before the first update and offline; an update adds the
+  changes since.
+- **Before May 2010** the policy rate was the overnight borrowing rate. Its
+  page ("Gecelik (O/N)", `…/Merkez+Bankasi+Faiz+Oranlari/faiz-oranlari`) has
+  the columns `Tarih | Borç Alma | Borç Verme` with dates `DD.MM.YY`; the
+  copy keeps the borrowing column from 2004-12-20 to 2010-05-19, a row where
+  it changed. The program does not fetch this page: the past does not change.
 - **If the page changes** so that no row can be read, the update says so and
   the copy is used.
+
+### Month-end history of the markets
+
+The scenarios (METHOD §35) draw from what prices, the dollar, the euro, gold
+and the policy rate did month by month since 2005. A copy ships with the
+package (`market_monthly.csv`): the forex buying rates of the last TCMB
+bulletin of each month, and the Frankfurter gold price of the last day of each
+month that has one. It was built from the same sources the program updates
+from, asked for once: the bulletins one a day, gold in five-year requests with
+a pause between them (Frankfurter answers 429, too many requests, to quick
+yearly ones). After the copy's last month the ledger's own month-end prices
+extend it, when one was stored within five days of the month's end.
 
 ## Bank statements
 

@@ -34,8 +34,8 @@ closes; :func:`cycles` lays out the statements and payments to come. Methods and
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from statistics import median
 from typing import NamedTuple, Protocol
@@ -216,6 +216,17 @@ def offsets_from(dates: Sequence[date], day: int) -> tuple[int, ...]:
 # --------------------------------------------------------------------------- the size of a payment
 
 
+def quantile_of(values: Sequence[float] | np.ndarray, u: np.ndarray | float) -> np.ndarray:
+    """The ``u`` quantiles of a sample (``u`` in [0, 1]): its inverse distribution, read between the sorted values."""
+    v = np.sort(np.asarray(values, dtype=float))
+    if len(v) == 1:
+        return np.full(np.shape(u), v[0])
+    return np.interp(np.asarray(u, dtype=float) * (len(v) - 1), np.arange(len(v)), v)
+
+
+_quantile = quantile_of
+
+
 class Amounts(Protocol):
     """The sizes of the payments of one stream, one after another (positive, in the money of their day)."""
 
@@ -225,6 +236,11 @@ class Amounts(Protocol):
 
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         """What each is in every draw: (draws, payments), as ``levels`` is, the price level drawn for its day."""
+        ...
+
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        """What each is most likely to be for every row of price levels (rows, payments); ``u``: how generous a raise
+        is, as a quantile of the past ones, per row."""
         ...
 
 
@@ -239,6 +255,9 @@ class Exact:
 
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         return np.broadcast_to(np.array(self.amounts), levels.shape)
+
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        return np.broadcast_to(np.array(self.amounts, dtype=float), levels.shape)
 
 
 @dataclass(frozen=True)
@@ -259,6 +278,33 @@ class Fixed:
     odd_chance: float = 0.0
     odd: tuple[float, ...] = (1.0,)
     """The payments out of line, over the amount that held."""
+    year_before: tuple[int, ...] = ()
+    """For each payment, the one due a year before it if that is still to come (:func:`raise_chain`), else −1."""
+    again: float = 0.0
+    otherwise: float = 0.0
+    """The chance of a raise a year after one, and otherwise: for the payments that have one a year before them."""
+    given: tuple[int, float] | None = None
+    """A raise that is known: the payment it comes with, and what it is over the amount before. No other raise comes in
+    the year before it or the year after."""
+
+    def chance(self, j: int, raised: np.ndarray | Sequence[bool]) -> np.ndarray | float:
+        """The chance that payment ``j`` comes with a raise, given which of those before it did (per draw or not)."""
+        if self.given is not None:
+            g = self.given[0]
+            if j == g:
+                return 1.0
+            k = self.year_before[g] if self.year_before else -1
+            if (j < g and j > k) or (j > g and (self.year_before[j] if self.year_before else -1) < g):
+                return 0.0
+        k = self.year_before[j] if self.year_before else -1
+        if k < 0:
+            return self.chances[j]
+        hit = raised[..., k] if isinstance(raised, np.ndarray) else raised[k]
+        return np.where(hit, self.again, self.otherwise) if isinstance(raised, np.ndarray) else (self.again if hit else self.otherwise)
+
+    def with_raise(self, payment: int, ratio: float) -> Fixed:
+        """The same amount with a raise of ``ratio`` known to come with ``payment``."""
+        return replace(self, given=(payment, ratio))
 
     @classmethod
     def of(
@@ -269,7 +315,7 @@ class Fixed:
         steps_of`), the price level on each date (``None``: not known), the dates to come and the days between two."""
         raised = [s for s in steps if s.holds]
         odd = [s for s in steps if not s.holds]
-        chances = raise_chances(dates, {s.at for s in raised}, due, gap)
+        chances, year_before, again, otherwise = raise_chain(dates, {s.at for s in raised}, due, gap)
         last = raised[-1].at if raised else 0
         if prices is None:
             # with no prices to compare with, a raise is what the past ones were
@@ -279,26 +325,50 @@ class Fixed:
             over = [b.ratio / (prices[b.at] / prices[a.at]) for a, b in zip(raised, raised[1:])]
             raises = (*over, *RAISE_SPREAD)
         share = len(odd) / (len(dates) - 1) if len(dates) > 1 else 0.0
-        return cls(level, chances, since, raises, share, tuple(s.ratio for s in odd) or (1.0,))
+        return cls(
+            level, chances, since, raises, share, tuple(s.ratio for s in odd) or (1.0,), year_before, again, otherwise
+        )
+
+    def raised_when(self) -> list[bool]:
+        """Which payments come with a raise when each likely one does (a chance of a half or more)."""
+        raised: list[bool] = []
+        for j in range(len(self.chances)):
+            raised.append(bool(self.chance(j, raised) >= 0.5))
+        return raised
 
     def expected(self, rises: Sequence[float]) -> list[float]:
-        level, since, out = self.level, self.since, []
-        usual = median(self.raises)
-        for chance, rise in zip(self.chances, rises, strict=True):
-            if chance >= 0.5:
-                level, since = level * max(rise / since * usual, 1.0), rise
-            out.append(level)
+        return [float(v) for v in self.expected_rows(np.asarray(rises, dtype=float)[None, :])[0]]
+
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        """What each payment is most likely to be for every row of price levels (rows, payments): a likely raise
+        comes, and is the median of ``raises``, or their ``u`` quantile in each row."""
+        rows, payments = levels.shape
+        usual = np.full(rows, median(self.raises)) if u is None else _quantile(self.raises, u)
+        level, since = np.full(rows, self.level), np.full(rows, self.since)
+        out = np.empty((rows, payments))
+        for j, hit in enumerate(self.raised_when()):
+            if self.given is not None and j == self.given[0]:
+                level, since = level * self.given[1], levels[:, j]
+            elif hit:
+                level, since = level * np.maximum(levels[:, j] / since * usual, 1.0), levels[:, j]
+            out[:, j] = level
         return out
 
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         out = np.empty(levels.shape)
         draws, payments = levels.shape
         level, since = np.full(draws, self.level), np.full(draws, self.since)
+        raised = np.zeros((draws, payments), dtype=bool)
         for j in range(payments):
-            raised = rng.random(draws) < self.chances[j]
-            risen = np.maximum(levels[:, j] / since * _draw(self.raises, draws, rng), 1.0)
-            level = np.where(raised, level * risen, level)
-            since = np.where(raised, levels[:, j], since)
+            hit = rng.random(draws) < self.chance(j, raised)
+            if self.given is not None and j == self.given[0]:
+                risen = np.full(draws, self.given[1])
+                _draw(self.raises, draws, rng)
+            else:
+                risen = np.maximum(levels[:, j] / since * _draw(self.raises, draws, rng), 1.0)
+            level = np.where(hit, level * risen, level)
+            since = np.where(hit, levels[:, j], since)
+            raised[:, j] = hit
             is_odd = rng.random(draws) < self.odd_chance
             out[:, j] = np.where(is_odd, level * _draw(self.odd, draws, rng), level)
         return out
@@ -331,6 +401,9 @@ class Varying:
     def expected(self, rises: Sequence[float]) -> list[float]:
         return [self.usual * rise for rise in rises]
 
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        return self.usual * levels
+
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         draws, payments = levels.shape
         n = len(self.past)
@@ -357,6 +430,9 @@ class Seasonal:
         usual = median(self.ratios)
         return [amount * usual * rise for amount, rise in zip(self.before, rises, strict=True)]
 
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        return np.array(self.before) * median(self.ratios) * levels
+
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         draws, payments = levels.shape
         start = rng.integers(0, len(self.ratios), size=draws)
@@ -364,16 +440,16 @@ class Seasonal:
         return np.array(self.before) * np.array(self.ratios)[index] * levels
 
 
-def raise_chances(dates: Sequence[date], raised: set[int], due: Sequence[date], gap: float) -> tuple[float, ...]:
-    """The chance that each of the payments ``due`` comes with a raise, from which of the past ones (``dates``) did.
+def _year_before(day: date) -> date:
+    return on_day(add_months(day, -12), day.day)
 
-    An amount that holds for months changes on dates of its own: a rent in the month of the contract, a salary in
-    January. So the payment of the year before tells most: when it came with a raise, another is likely. The chance is
-    the share of the past payments that came with one, counted apart for those a year after a raise and for all the
-    others, and started from a guess (:data:`RAISE_AGAIN`, :data:`RAISE_ELSE`) that a few payments outweigh."""
+
+def _raise_rates(dates: Sequence[date], raised: set[int], gap: float) -> tuple[dict[bool, float], Callable[[date], bool]]:
+    """The chance of a raise a year after one (``True``) and otherwise (``False``), and whether a day is a year after
+    a past payment that came with a raise."""
 
     def after_one(on: date) -> bool:
-        day = on_day(add_months(on, -12), on.day)
+        day = _year_before(on)
         k = min(range(len(dates)), key=lambda i: abs((dates[i] - day).days))
         return k in raised and abs((dates[k] - day).days) <= gap / 2
 
@@ -384,7 +460,38 @@ def raise_chances(dates: Sequence[date], raised: set[int], due: Sequence[date], 
             again = after_one(on)
             hits[again] += i in raised
             trials[again] += 1
-    return tuple(hits[again] / trials[again] for again in map(after_one, due))
+    return {k: hits[k] / trials[k] for k in (True, False)}, after_one
+
+
+def raise_chances(dates: Sequence[date], raised: set[int], due: Sequence[date], gap: float) -> tuple[float, ...]:
+    """The chance that each of the payments ``due`` comes with a raise, from which of the past ones (``dates``) did.
+
+    An amount that holds for months changes on dates of its own: a rent in the month of the contract, a salary in
+    January. So the payment of the year before tells most: when it came with a raise, another is likely. The chance is
+    the share of the past payments that came with one, counted apart for those a year after a raise and for all the
+    others, and started from a guess (:data:`RAISE_AGAIN`, :data:`RAISE_ELSE`) that a few payments outweigh."""
+    rates, after_one = _raise_rates(dates, raised, gap)
+    return tuple(rates[after_one(on)] for on in due)
+
+
+def raise_chain(
+    dates: Sequence[date], raised: set[int], due: Sequence[date], gap: float
+) -> tuple[tuple[float, ...], tuple[int, ...], float, float]:
+    """:func:`raise_chances`, and for a payment due a year after another payment still to come, the index of that one
+    (−1 for the others): its chance is the chance after a raise if that one came with a raise, and the other chance if
+    not. Without it a forecast of more than a year would see no raise in its second year. Also the two chances."""
+    rates, after_one = _raise_rates(dates, raised, gap)
+    last = dates[-1] if dates else None
+    chances, before = [], []
+    for j, on in enumerate(due):
+        day = _year_before(on)
+        k = -1
+        if last is not None and (day - last).days > gap / 2:
+            near = [i for i in range(j) if abs((due[i] - day).days) <= gap / 2]
+            k = min(near, key=lambda i: abs((due[i] - day).days)) if near else -1
+        before.append(k)
+        chances.append(rates[after_one(on)])
+    return tuple(chances), tuple(before), rates[True], rates[False]
 
 
 # --------------------------------------------------------------------------- the parts of a plan
@@ -407,10 +514,28 @@ class Stream:
     offsets: tuple[int, ...] = (0,)
     left: float | None = None
     """What is still owed: the payments end with it, the last one being what is left."""
+    factors: tuple[float, ...] | None = None
+    """What a scenario makes of each payment: 0 for one that does not come, 1.1 for one ten per cent larger."""
+    account: int | None = None
+    """The account the payments go to or come from, for a debt that they pay back."""
+
+    def _sized(self, sizes: np.ndarray) -> np.ndarray:
+        if self.factors is not None:
+            sizes = sizes * np.array(self.factors)
+        if self.left is not None:
+            paid = np.cumsum(sizes, axis=1)
+            sizes = np.clip(self.left - (paid - sizes), 0.0, sizes)
+        return self.direction * sizes
+
+    def expected_rows(self, levels: np.ndarray, u: np.ndarray | None = None) -> np.ndarray:
+        """:meth:`expected` for every row of price levels at the payments' days: (rows, payments)."""
+        return self._sized(np.asarray(self.amounts.expected_rows(levels, u), dtype=float))
 
     def expected(self, rises: Sequence[float]) -> list[float]:
         """What each payment is most likely to be, + into cash and − out of it."""
         sizes = self.amounts.expected(rises)
+        if self.factors is not None:
+            sizes = [size * factor for size, factor in zip(sizes, self.factors, strict=True)]
         if self.left is not None:
             left = self.left
             for k, size in enumerate(sizes):
@@ -419,11 +544,7 @@ class Stream:
         return [self.direction * size for size in sizes]
 
     def draw(self, levels: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-        sizes = self.amounts.draw(levels, rng)
-        if self.left is not None:
-            paid = np.cumsum(sizes, axis=1)
-            sizes = np.clip(self.left - (paid - sizes), 0.0, sizes)
-        return self.direction * sizes
+        return self._sized(self.amounts.draw(levels, rng))
 
 
 @dataclass(frozen=True, eq=False)
@@ -477,6 +598,26 @@ class Plan:
     """The monthly rates of inflation that every month's is drawn from."""
     lead: float = 0.0
     """Days from the prices that amounts are expressed in to the origin; inflation in them is drawn too."""
+    changes: tuple[Change, ...] = ()
+    """A scenario's changes of what flows with no schedule."""
+
+    def spends(self, pool: Pool) -> bool:
+        """Whether a pool is spending: what is paid without a schedule, and what the cards buy."""
+        return pool.line == "expenses" or pool in self.purchases
+
+    def touches(self, change: Change, pool: Pool) -> bool:
+        return self.spends(pool) if change.what == "spending" else pool.line == change.what
+
+
+@dataclass(frozen=True)
+class Change:
+    """What flows with no schedule on a line (``spending``: what is spent so, and what the cards buy), times
+    ``factor`` from day ``first`` to day ``last`` (``None``: to the end)."""
+
+    what: str
+    first: int
+    factor: float
+    last: int | None = None
 
 
 @dataclass
@@ -547,16 +688,22 @@ def draw_weeks(
     return out
 
 
-def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None = None) -> Simulation:
+def simulate(
+    plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None = None, levels: np.ndarray | None = None
+) -> Simulation:
     """Draw the future ``draws`` times.
 
     The pools and the card purchases are drawn together (:func:`draw_weeks`); the amounts and the days of the
     scheduled flows independently of those and of each other, but for the prices, which are the same for all in a
-    draw. A given ``seed`` gives the same figures every time."""
+    draw. A given ``seed`` gives the same figures every time. ``levels`` (draws, days) are the price levels to use
+    instead of drawing them (a scenario's)."""
     rng = np.random.default_rng(seed)
     days = plan.days
     rows = np.arange(draws)
-    levels = price_levels(plan.rates, days, draws, rng, plan.lead)
+    if levels is None:
+        levels = price_levels(plan.rates, days, draws, rng, plan.lead)
+    elif levels.shape != (draws, days):
+        raise ValueError("The price levels must be given for every draw and day.")
     flows: dict[str, np.ndarray] = {}
 
     def line(name: str) -> np.ndarray:
@@ -577,6 +724,7 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
         name: np.repeat(weekly / WEEK, WEEK, axis=1)[:, :days] * levels
         for name, weekly in draw_weeks([*plan.pools, *plan.purchases], -(-days // WEEK), draws, rng, block).items()
     }
+    _change(plan, daily)
     for pool in plan.pools:
         line(pool.line)[:] += daily[pool.name]
 
@@ -589,6 +737,78 @@ def simulate(plan: Plan, draws: int = 2000, seed: int = SEED, block: int | None 
         amount += _draw(bill.misses, draws, rng) * levels[rows, np.minimum(day, days) - 1]
         place(CARD_LINE, day, -np.maximum(amount, 0.0))
     return Simulation(days, draws, flows)
+
+
+def _change(plan: Plan, daily: dict[str, np.ndarray]) -> None:
+    for change in plan.changes:
+        first, last = max(change.first, 1) - 1, change.last
+        for pool in [*plan.pools, *plan.purchases]:
+            if plan.touches(change, pool) and pool.name in daily:
+                daily[pool.name][:, first:last] *= change.factor
+
+
+def expected_flows(
+    plan: Plan, levels: np.ndarray, raises: np.ndarray | None = None, spending: np.ndarray | None = None
+) -> dict[str, np.ndarray]:
+    """What is most likely to flow on each day, line by line, for every row of price levels (rows, days): no draw.
+
+    A scheduled payment comes on its day with its expected amount (:meth:`Stream.expected_rows`); a pool brings its
+    mean week, spread over the days, in the prices of each day; a card bill is what is known of it, the mean of what is
+    still to be bought and the mean of what payments were over their statements. ``raises`` (rows,): how generous the
+    raises are, as a quantile of the past ones; ``spending`` (rows,): what is spent with no schedule, over the mean of
+    the past weeks."""
+    rows, days = levels.shape
+    flows: dict[str, np.ndarray] = {}
+
+    def line(name: str) -> np.ndarray:
+        if name not in flows:
+            flows[name] = np.zeros((rows, days))
+        return flows[name]
+
+    for s in plan.streams:
+        due = np.array(s.days)
+        sizes = s.expected_rows(levels[:, np.clip(due, 1, days) - 1], raises)
+        for j, day in enumerate(due):
+            if 1 <= day <= days:
+                line(s.line)[:, day - 1] += sizes[:, j]
+            elif day < 1:
+                line(s.line)[:, 0] += sizes[:, j]
+    daily: dict[str, np.ndarray] = {}
+    for pool in [*plan.pools, *plan.purchases]:
+        mean = float(np.mean(pool.weeks)) / WEEK if len(pool.weeks) else 0.0
+        scale = 1.0 if spending is None or not plan.spends(pool) else spending[:, None]
+        daily[pool.name] = mean * levels * scale
+    _change(plan, daily)
+    for pool in plan.pools:
+        line(pool.line)[:] += daily[pool.name]
+    for bill in plan.bills:
+        amount = np.full(rows, bill.known + bill.parts)
+        for pool, first, last in bill.windows:
+            if pool in daily:
+                amount = amount + daily[pool][:, max(first, 1) - 1 : max(last, 0)].sum(axis=1)
+        day = min(max(bill.day, 1), days)
+        amount = amount + float(np.mean(bill.misses)) * levels[:, day - 1]
+        if bill.day <= days:
+            line(CARD_LINE)[:, day - 1] -= np.maximum(amount, 0.0)
+    return flows
+
+
+def spending_spread(plan: Plan, draws: int = 1000, seed: int = SEED, block: int | None = None) -> np.ndarray:
+    """How far what is spent with no schedule could be from the mean of the past weeks: the means of the past drawn
+    again in blocks (:func:`draw_weeks`), over the mean itself, ``draws`` of them, sorted."""
+    pools = [p for p in [*plan.pools, *plan.purchases] if plan.spends(p)]
+    if not pools:
+        return np.ones(1)
+    total = np.sum([p.weeks for p in pools], axis=0)
+    mean = float(np.mean(total))
+    if abs(mean) < 1e-9:
+        return np.ones(1)
+    n = len(total)
+    block = block or block_length(n)
+    rng = np.random.default_rng(seed)
+    again = block_indices(n, n, block, draws, rng)
+    wider = math.sqrt(n / (n - block)) if n > block else 1.0
+    return np.sort(1.0 + wider * (total[again].mean(axis=1) - mean) / mean)
 
 
 # --------------------------------------------------------------------------- reading a simulation

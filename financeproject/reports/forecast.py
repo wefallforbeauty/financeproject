@@ -485,7 +485,11 @@ def _amounts(s: Series, line: str, prices: Prices, due: list[date]) -> fc.Amount
             by_month[(d.year, d.month)] += amount
         ratios = fc.seasonal_ratios(by_month)
         if ratios is not None:
-            return fc.Seasonal(tuple(by_month.get((d.year - 1, d.month), varying.usual) for d in due), ratios)
+            # the same month a year before, or of the last year that had it when that is still to come
+            def before(d: date) -> float:
+                return next((by_month[y, d.month] for y in range(d.year - 1, d.year - 6, -1) if (y, d.month) in by_month), varying.usual)
+
+            return fc.Seasonal(tuple(before(d) for d in due), ratios)
     return varying
 
 
@@ -636,6 +640,7 @@ def build_plan(
             tuple((d - origin).days for d in due), line, _amounts(s, line, prices, due), s.direction, s.label, offsets,
             # what is still owed ends a repayment
             hist.owed(key[1], origin) if line == "loans" and s.direction < 0 else None,
+            account=key[1] if line == "loans" else None,
         )
         streams.append(stream)
         sizes = stream.expected([prices.rise(max((d - origin).days, 1)) for d in due])

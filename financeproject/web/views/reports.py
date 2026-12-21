@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
+import numpy as np
 from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
@@ -39,6 +40,14 @@ from financeproject.reports.income import IncomeStatement, income_statement
 from financeproject.reports.ratios import BELOW, DANGER, OK, household_ratios
 from financeproject.reports.recurring import recurring, upcoming
 from financeproject.reports.sankey import build as build_sankey
+from financeproject.reports.scenario import DRAWS as SCENARIO_DRAWS
+from financeproject.reports.scenario import EPISODE_NAMES
+from financeproject.reports.scenario import INTEREST as SCENARIO_INTEREST
+from financeproject.reports.scenario import NOTES as SCENARIO_NOTES
+from financeproject.reports.scenario import Event as ScenarioEvent
+from financeproject.reports.scenario import scenario as run_scenario
+from financeproject.reports.scenario import sensitivity as run_sensitivity
+from financeproject.reports.scenario import stress as run_stress
 from financeproject.web.app import (
     ledger_session,
     money,
@@ -47,6 +56,7 @@ from financeproject.web.app import (
     redirect,
     render,
     short,
+    signed,
 )
 from financeproject.web.forms import (
     amount_value,
@@ -56,6 +66,7 @@ from financeproject.web.forms import (
     month_value,
     optional,
     percent_value,
+    whole_value,
 )
 from financeproject.web.i18n import translator
 from financeproject.web.views.dashboard import coming_text
@@ -71,8 +82,24 @@ TABS = (
     ("ratios", "Ratios"),
     ("recurring", "Recurring payments"),
     ("forecast", "Forecast"),
+    ("scenarios", "Scenarios"),
     ("anomalies", "Unusual"),
 )
+SCENARIO_LINE_LABELS = {"interest": "Interest on cash"}
+SCENARIO_TABS = (
+    ("scenarios", "What if", "/reports/scenarios"),
+    ("stress", "Past crises", "/reports/scenarios/stress"),
+    ("sensitivity", "What matters most", "/reports/scenarios/sensitivity"),
+)
+FACTOR_LABELS = {
+    "inflation": "Inflation",
+    "lira": "The dollar and the euro beyond prices",
+    "gold": "Gold in dollars",
+    "rate": "The policy rate",
+    "raises": "Raises",
+    "spending": "Spending without a schedule",
+}
+
 CHANGE_LABELS = {"try": "TRY", "real": "Real TRY", "usd": "USD", "gold": "Gold (g)"}
 CHANGE_LINES = (
     ("exchange", "Exchange results (buying and selling currency or gold)"),
@@ -121,7 +148,8 @@ TEXTS = (
     *(label for _, label in STATUS.values()), *SERIES_STATUS.values(), *(label for label, _ in RATIO_INPUTS),
     *(label for _, label, _parts in LINES), *TIERS.values(), *TERMS.values(), "Income", "Expenses",
     *FORECAST_NOTES.values(), *FORECAST_LABELS.values(), *PRICE_SOURCES.values(), *ANOMALY_WHAT.values(),
-    *ANOMALY_KINDS.values(), *ANOMALY_SENSITIVITY_LABELS.values(),
+    *ANOMALY_KINDS.values(), *ANOMALY_SENSITIVITY_LABELS.values(), *SCENARIO_LINE_LABELS.values(),
+    *(label for _, label, _url in SCENARIO_TABS), *FACTOR_LABELS.values(), *SCENARIO_NOTES.values(), *EPISODE_NAMES.values(),
 )
 """Texts this module translates through a variable (the translation test reads them)."""
 
@@ -532,4 +560,279 @@ def forecast_backtest_page(request: Request, days: int | None = None, step: int 
     return _page(
         request, "reports_forecast_backtest.html", "forecast", bt=bt, error=None, form=form, shares=tuple(FORECAST_INTERVALS),
         first=bt.origins[0], last=bt.origins[-1],
+    )
+
+
+# --------------------------------------------------------------------------- scenarios (08)
+
+SCENARIO_BANDS = ((0.9, 0.05, 0.95), (0.8, 0.1, 0.9), (0.5, 0.25, 0.75))
+"""The ranges the scenario's chart shades, widest first: the share, its low and its high level."""
+SCENARIO_FIELDS = (
+    "months", "buffer", "date", "inflation", "draws",
+    "stop", "stop_from", "stop_of", "dollar", "dollar_in", "spending", "spending_from", "pay", "pay_on", "pay_keep",
+    "income", "income_from", "raise_of", "raise_by", "raise_in", "loan", "loan_count", "loan_rate", "loan_on",
+    "gold", "gold_in", "rate", "rate_from",
+)
+WHAT_IF_FIELDS = ("stop", "dollar", "spending", "pay")
+"""The what-if options in sight: a fold opens when one of them is used."""
+MORE_FIELDS = ("date", "inflation", "draws", "income", "raise_by", "loan", "gold", "rate")
+
+
+def _scenario_form(request: Request) -> dict:
+    form = {key: request.query_params.get(key, "").strip() for key in SCENARIO_FIELDS}
+    form["months"] = str(bounded(_int(form["months"]), 24, 1, 60))
+    return form
+
+
+def _int(text: str) -> int | None:
+    return int(text) if text.lstrip("-").isdecimal() else None
+
+
+def _when(text: str, field: str, day: bool = False) -> date | None:
+    if not optional(text):
+        return None
+    return day_value(text, field) if day else month_value(text, field)
+
+
+def _scenario_events(form: dict) -> list[ScenarioEvent]:
+    """The what-if options of the form as events; a bad value is a ``FinanceError``."""
+    events: list[ScenarioEvent] = []
+    if optional(form["inflation"]):
+        events.append(ScenarioEvent("inflation", None, float(percent_value(form["inflation"], "inflation", negative=True))))
+    if optional(form["stop"]):
+        months = whole_value(form["stop"], "months without income")
+        events.append(ScenarioEvent("stop", _when(form["stop_from"], "month the income stops"), count=months, label=form["stop_of"]))
+    if optional(form["income"]):
+        change = float(percent_value(form["income"], "change of the income", negative=True))
+        events.append(ScenarioEvent("income", _when(form["income_from"], "month the income changes"), change, label=form["stop_of"]))
+    for kind, value, when, name in (
+        ("lira", "dollar", "dollar_in", "jump of the dollar"),
+        ("spending", "spending", "spending_from", "change of spending"),
+        ("gold", "gold", "gold_in", "change of gold"),
+    ):
+        if optional(form[value]):
+            events.append(ScenarioEvent(kind, _when(form[when], "month"), float(percent_value(form[value], name, negative=True))))
+    if optional(form["rate"]):
+        events.append(ScenarioEvent("rate", _when(form["rate_from"], "month"), float(percent_value(form["rate"], "policy rate"))))
+    if optional(form["raise_by"]):
+        if not optional(form["raise_of"]):
+            raise FinanceError("Choose the amount that is raised.")
+        events.append(
+            ScenarioEvent("raise", _when(form["raise_in"], "month of the raise"), float(percent_value(form["raise_by"], "raise")),
+                          label=form["raise_of"])
+        )
+    if optional(form["pay"]):
+        amount = float(amount_value(form["pay"], "payment"))
+        events.append(ScenarioEvent("payment", _when(form["pay_on"], "day of the payment", day=True), amount, keep=form["pay_keep"] == "keep",
+                                    label="purchase" if form["pay_keep"] == "keep" else "payment"))
+    if optional(form["loan"]):
+        events.append(
+            ScenarioEvent(
+                "loan", _when(form["loan_on"], "day of the loan", day=True), float(amount_value(form["loan"], "loan")),
+                count=whole_value(form["loan_count"], "number of installments", least=1),
+                rate=float(percent_value(form["loan_rate"], "monthly rate")),
+            )
+        )
+    return events
+
+
+def _event_line(e: ScenarioEvent, first: date, _) -> str:
+    """What an event says, in the interface's language; ``first``: the month of an event that does not say one."""
+    month = (e.on or first).strftime("%Y-%m")
+    if e.kind == "inflation":
+        return _("prices rise {rate} a year", rate=percent(e.value, 1))
+    if e.kind == "lira":
+        return _("the dollar and the euro cost {change} more in {month}", change=percent(e.value, 0), month=month)
+    if e.kind == "gold":
+        return _("gold changes by {change} in dollars in {month}", change=percent(e.value, 0, sign=True), month=month)
+    if e.kind == "rate":
+        return _("the policy rate is {rate} from {month} on", rate=percent(e.value, 1), month=month)
+    if e.kind == "stop":
+        whose = e.label or _("all of it")
+        if not e.count:
+            return _("the income ({whose}) stops for good from {month}", whose=whose, month=month)
+        return _.n("the income ({whose}) stops for {n} month from {month}", "the income ({whose}) stops for {n} months from {month}",
+                   e.count, whose=whose, month=month)
+    if e.kind == "income":
+        return _("the income ({whose}) changes by {change} from {month} on", whose=e.label or _("all of it"),
+                 change=percent(e.value, 0, sign=True), month=month)
+    if e.kind == "spending":
+        return _("spending without a schedule changes by {change} from {month} on", change=percent(e.value, 0, sign=True), month=month)
+    if e.kind == "raise":
+        return _("{name} is raised by {change} in {month}", name=e.label, change=percent(e.value, 0), month=month)
+    day = (e.on or first).isoformat()
+    if e.kind == "payment":
+        if e.keep:
+            return _("{amount} in today's prices paid on {day} for something that keeps its value", amount=money(e.value, 0), day=day)
+        return _("{amount} in today's prices spent on {day}", amount=money(e.value, 0), day=day)
+    return _("a loan of {amount} on {day}, {n} installments at {rate} a month", amount=money(e.value, 0), day=day, n=e.count,
+             rate=percent(e.rate, 2))
+
+
+def first_month(setup) -> date:
+    """The month an event happens in when it does not say: the first whole month after the origin."""
+    grid = setup.grid
+    return grid.months[min(grid.first + 1, len(grid.months) - 1)]
+
+
+def _scenario_notes(notes, _) -> list[dict]:
+    out = []
+    for n in notes:
+        text = SCENARIO_NOTES.get(n.code) or FORECAST_NOTES[n.code]
+        out.append({"text": _(text, **n.args), "tone": "info" if n.code in ("kept_real", "deposit_interest", "other_fx") else "warning"})
+    return out
+
+
+def _worth_chart(r, _) -> dict:
+    """Net worth in today's prices month by month: the middle of the futures, three ranges, today's dashed, and the
+    futures without the what-if."""
+    o = r.outcome
+    dates = [m.end.isoformat() for m in o.months]
+    bands = [
+        {"share": percent(share, 0), "low": [round(m.worth[lo], 2) for m in o.months], "high": [round(m.worth[hi], 2) for m in o.months]}
+        for share, lo, hi in SCENARIO_BANDS
+    ]
+    median = [round(m.worth[0.5], 2) for m in o.months]
+    chart = {
+        "dates": dates, "median": median, "bands": bands, "monthly": True, "decimals": 0, "suffix": "TRY",
+        "threshold": {"value": o.start_worth, "label": _("Today")},
+        "labels": {"expected": _("Middle of the futures"), "range": _("{share} range")},
+        "extent": [min(bands[0]["low"]), max(bands[0]["high"])],
+        "summary": _(
+            "Net worth in today's prices from {first} to {last}: {start} now, {end} in the middle of the futures at the end ({share} range {low} – {high}).",
+            first=dates[0], last=dates[-1], start=money(o.start_worth, 0), end=money(o.end_worth[0.5], 0), share=percent(0.8, 0),
+            low=money(o.end_worth[0.1], 0), high=money(o.end_worth[0.9], 0),
+        ),
+    }
+    if r.baseline is not None:
+        chart["other"] = {"label": _("Without the what-if"), "values": [round(m.worth[0.5], 2) for m in r.baseline.months]}
+        chart["extent"] = [min(chart["extent"][0], *chart["other"]["values"]), max(chart["extent"][1], *chart["other"]["values"])]
+    return chart
+
+
+def _cash_chart(r, buffer: float | None, _) -> dict:
+    o = r.outcome
+    dates = [m.end.isoformat() for m in o.months]
+    bands = [
+        {"share": percent(share, 0), "low": [round(m.cash[lo], 2) for m in o.months], "high": [round(m.cash[hi], 2) for m in o.months]}
+        for share, lo, hi in SCENARIO_BANDS
+    ]
+    threshold = {"value": buffer, "label": _("Amount to keep")} if buffer else {"value": 0.0, "label": _("Zero")}
+    return {
+        "dates": dates, "median": [round(m.cash[0.5], 2) for m in o.months], "bands": bands, "monthly": True, "decimals": 0,
+        "suffix": "TRY", "threshold": threshold, "labels": {"expected": _("Middle of the futures"), "range": _("{share} range")},
+        "extent": [min(bands[0]["low"]), max(bands[0]["high"])],
+        "summary": _("Cash in today's prices at the end of each month, from {first} to {last}.", first=dates[0], last=dates[-1]),
+    }
+
+
+def _scenario_page(request: Request, template: str, page: str, **context):
+    return _page(request, template, "scenarios", scenario_tabs=SCENARIO_TABS, scenario_tab=page, **context)
+
+
+@router.get("/reports/scenarios")
+def scenarios_page(request: Request):
+    _ = translator(config.language())
+    form = _scenario_form(request)
+    common = {
+        "form": form, "what_if_active": sum(1 for key in WHAT_IF_FIELDS if optional(form[key])),
+        "more_active": sum(1 for key in MORE_FIELDS if optional(form[key])), "incomes": [], "raisable": [],
+    }
+    try:
+        events = _scenario_events(form)
+        buffer = None
+        if optional(form["buffer"]):
+            keep = amount_value(form["buffer"], "amount to keep", positive=False)
+            if keep < 0:
+                raise FinanceError("The amount to keep cannot be negative.")
+            buffer = float(keep)
+        draws = bounded(_int(form["draws"]), SCENARIO_DRAWS, 100, 5000)
+        origin = day_value(form["date"]) if optional(form["date"]) else date.today()
+        with ledger_session(request) as s:
+            r = run_scenario(s, origin, int(form["months"]), events, draws=draws, buffer=buffer or 0.0)
+    except FinanceError as exc:
+        return _scenario_page(request, "reports_scenarios.html", "scenarios", r=None, error=str(exc), **common)
+    common.update(incomes=r.setup.incomes, raisable=r.setup.raisable)
+    o = r.outcome
+    months = int(form["months"])
+    step = 3 if months <= 24 else 6
+    marks = sorted({k for k in range(step, months + 1, step)} | {1, months})
+    lines = [line for line in (*FORECAST_LINES, SCENARIO_INTEREST) if any(abs(m.flows.get(line, 0.0)) >= 0.5 for m in o.months)]
+    return _scenario_page(
+        request, "reports_scenarios.html", "scenarios", r=r, o=o, error=None, events=[_event_line(e, first_month(r.setup), _) for e in r.events],
+        chart=_worth_chart(r, _), cash_chart=_cash_chart(r, buffer, _), keep=buffer, marks=marks,
+        lines=[(line, SCENARIO_LINE_LABELS.get(line) or FORECAST_LABELS[line]) for line in lines],
+        notes=_scenario_notes(r.notes, _), **common,
+    )
+
+
+@router.get("/reports/scenarios/stress")
+def stress_page(request: Request):
+    _ = translator(config.language())
+    form = _scenario_form(request)
+    common = {"form": form, "more_active": sum(1 for key in ("date",) if optional(form[key]))}
+    try:
+        origin = day_value(form["date"]) if optional(form["date"]) else date.today()
+        with ledger_session(request) as s:
+            r = run_stress(s, origin, int(form["months"]))
+    except FinanceError as exc:
+        return _scenario_page(request, "reports_scenarios_stress.html", "stress", r=None, error=str(exc), **common)
+    episodes = sorted(r.episodes, key=lambda e: e.end_worth)
+    worst = min([r.central.end_worth, *(e.end_worth for e in episodes)])
+    best = max([r.central.end_worth, *(e.end_worth for e in episodes)])
+    chart = None
+    if len(r.starts) >= 2:
+        values = [round(float(v), 2) for v in r.every_worth]
+        chart = {
+            "dates": [m.isoformat() for m in r.starts], "median": values, "bands": [], "monthly": True, "decimals": 0, "suffix": "TRY",
+            "threshold": {"value": r.central.end_worth, "label": _("As expected")},
+            "labels": {"expected": _("Net worth at the end, starting as in"), "range": _("{share} range")},
+            "extent": [min(values + [r.central.end_worth]), max(values + [r.central.end_worth])],
+            "summary": _("Net worth at the end in today's prices, for every past start from {first} to {last}.",
+                         first=r.starts[0].strftime("%Y-%m"), last=r.starts[-1].strftime("%Y-%m")),
+        }
+    q = np.quantile(r.every_worth, [0.1, 0.5, 0.9]) if len(r.starts) else None
+    return _scenario_page(
+        request, "reports_scenarios_stress.html", "stress", r=r, error=None, episodes=episodes, chart=chart, quantiles=q,
+        span=(worst, best), names={key: EPISODE_NAMES[key] for key in EPISODE_NAMES}, notes=_scenario_notes(r.notes, _),
+        worst_start=r.starts[int(np.argmin(r.every_worth))] if len(r.starts) else None,
+        best_start=r.starts[int(np.argmax(r.every_worth))] if len(r.starts) else None, **common,
+    )
+
+
+@router.get("/reports/scenarios/sensitivity")
+def sensitivity_page(request: Request):
+    _ = translator(config.language())
+    form = _scenario_form(request)
+    common = {"form": form, "more_active": sum(1 for key in ("date",) if optional(form[key]))}
+    try:
+        origin = day_value(form["date"]) if optional(form["date"]) else date.today()
+        with ledger_session(request) as s:
+            r = run_sensitivity(s, origin, int(form["months"]))
+    except FinanceError as exc:
+        return _scenario_page(request, "reports_scenarios_sensitivity.html", "sensitivity", r=None, error=str(exc), **common)
+
+    def assumed(factor: str) -> str:
+        lo, hi = r.ranges[factor]
+        if factor == "rate":
+            return _("{low} to {high} points by the end", low=signed(lo * 100, 0), high=signed(hi * 100, 0))
+        if factor == "raises":
+            return _("from the smallest of the past to the largest")
+        if factor == "spending":
+            return _("{low} to {high}", low=percent(lo, 0, sign=True), high=percent(hi, 0, sign=True))
+        return _("{low} to {high} a year", low=percent(lo, 0, sign=True), high=percent(hi, 0, sign=True))
+
+    tables = []
+    for outcome, ix in r.indices.items():
+        order = sorted(range(len(ix.names)), key=lambda i: -ix.total[i])
+        rows = [
+            {"name": FACTOR_LABELS[ix.names[i]], "assumed": assumed(ix.names[i]), "first": max(float(ix.first[i]), 0.0),
+             "total": max(float(ix.total[i]), 0.0), "low": max(float(ix.total_range[i][0]), 0.0), "high": max(float(ix.total_range[i][1]), 0.0)}
+            for i in order
+        ]
+        tables.append({"outcome": outcome, "ix": ix, "rows": [] if r.steady(outcome) else rows})
+    return _scenario_page(
+        request, "reports_scenarios_sensitivity.html", "sensitivity", r=r, error=None, tables=tables,
+        horizon=r.setup.grid.ends[-1], notes=_scenario_notes(r.notes, _), runs=r.runs,
+        **common,
     )

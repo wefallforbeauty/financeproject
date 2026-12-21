@@ -278,6 +278,46 @@ def test_the_forecast_commands(demo_db):
     assert result.exit_code == 1 and "too short for a backtest of 300 days" in result.output
 
 
+def test_the_scenario_commands(demo_db):
+    db = demo_db
+    when = ("--date", "2026-09-30", "--months", "12")
+    out = ok(db, "scenario", *when, "--draws", "200")
+    assert "Scenario · 2026-09-30 – 2027-09-30 · 200 futures" in out and "Net worth at the end: " in out
+    assert "Lowest the cash gets on the way" in out and "In USD" in out and "Gold g" in out and "What if" not in out
+    assert ok(db, "scenario", *when, "--draws", "200", "--seed", "3") == ok(db, "scenario", *when, "--draws", "200", "--seed", "3")
+    out = ok(db, "scenario", *when, "--draws", "200", "--no-income", "3@2026-11", "--dollar", "20", "--buffer", "50,000")
+    assert "What if: the dollar and the euro cost 20 % more in the first month; the income stops for 3 months from 2026-11." in out
+    assert "Without" in out and "without the what-if" in out and "going under 50,000 at some point" in out
+    out = ok(db, "scenario", *when, "--draws", "200", "--loan", "100000:12:3.2@2026-11-02", "--buy", "50000@2027-01-01",
+             "--raise", "INTERNET PROVIDER:20@2027-01", "--rate", "30@2027-01", "--inflation", "25", "--pay", "20000@2027-02-01")
+    out = " ".join(out.split())  # long lines wrap
+    assert "a loan of 100,000 in 12 installments at 3.20 % a month on 2026-11-02" in out
+    assert "50,000 (today's prices) paid for something that keeps its value on 2027-01-01" in out
+    assert "20,000 (today's prices) spent on 2027-02-01" in out and "the policy rate is 30.0 % from 2027-01" in out
+    assert "INTERNET PROVIDER is raised by 20 % in 2027-01" in out and "prices rise 25.0 % a year" in out
+    for args, text in (
+        (("--months", "0"), "between 1 and 60 months"),
+        (("--months", "61"), "between 1 and 60 months"),
+        (("--draws", "50"), "between 100 and 5,000"),
+        (("--raise", "50@2027-01"), "Give a raise as NAME:PER CENT@MONTH"),
+        (("--loan", "1000:12"), "Give a loan as AMOUNT:INSTALLMENTS:MONTHLY RATE"),
+        (("--dollar", "10@2030-01"), "not in the scenario's months"),
+        (("--raise", "NOBODY:10@2027-01"), "No amount 'NOBODY'"),
+    ):
+        result = run(db, "scenario", "--date", "2026-09-30", *args)
+        assert result.exit_code == 1 and text in result.output, (args, result.output)
+    out = ok(db, "stress", *when)
+    assert "Stress test · 2026-09-30 – 2027-09-30" in out and "May 2018: the currency crisis" in out and "as expected" in out
+    assert "Every past start from 2006-02 to " in out and "Against expected" in out
+    out = ok(db, "stress", *when, "--no-income", "2")
+    assert "What if, in every row: the income stops for 2 months." in out
+    out = ok(db, "sensitivity", *when, "--samples", "256")
+    assert "What matters most · 2026-09-30 – 2027-09-30 · 2,048 runs" in out and "Dollar and euro beyond prices" in out
+    assert "Net worth on 2027-09-30" in out and "Lowest cash on the way" in out and "Spending without a schedule" in out
+    result = run(db, "sensitivity", "--samples", "100")
+    assert result.exit_code == 1 and "between 256 and 8,192" in result.output
+
+
 def test_unusual_payments(demo_db):
     db = demo_db
     when = ("--date", "2026-09-30", "--days", "30")

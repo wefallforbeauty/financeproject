@@ -122,6 +122,23 @@ def bundled_rates() -> dict[date, float]:
     return {date.fromisoformat(row["from"]): float(row["rate_pct"]) for row in csv.DictReader(text.splitlines())}
 
 
+BUNDLED_MARKET = "market_monthly.csv"
+
+
+def bundled_market() -> dict[str, dict[date, float]]:
+    """The month-end prices shipped with the package: ``usd_try``, ``eur_try`` and ``xau_usd`` (per ounce), by month."""
+    import csv
+    from importlib import resources
+
+    text = resources.files("financeproject.data").joinpath(BUNDLED_MARKET).read_text(encoding="utf-8")
+    out: dict[str, dict[date, float]] = {"usd_try": {}, "eur_try": {}, "xau_usd": {}}
+    for row in csv.DictReader(text.splitlines()):
+        month = date.fromisoformat(row["month"] + "-01")
+        for key in out:
+            out[key][month] = float(row[key])
+    return out
+
+
 def load_rates(session: Session) -> tuple[RateSteps, str]:
     """The policy rate steps and where the latest come from: the snapshot shipped with the package,
     with the ledger's own (``finance price update``) on top."""
