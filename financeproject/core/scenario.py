@@ -581,8 +581,8 @@ def saltelli(n: int, d: int, rng: np.random.Generator) -> tuple[np.ndarray, np.n
     from B and the rest from A: (n, d), (n, d), (d, n, d).
 
     A and B are the two halves of a quasi-random Sobol sequence of 2d dimensions, as Saltelli (2002) proposes: spread
-    more evenly than random points, they give the indices about three times as closely with a thousand rows, and the
-    more so with more. With more than six inputs they are random."""
+    more evenly than random points, with a thousand rows they give the first-order indices about twice as closely and
+    the total ones ten to twenty times, and the more so with more. With more than six inputs they are random."""
     if 2 * d <= len(SOBOL_DIRECTIONS) + 1:
         both = sobol_points(n, 2 * d, rng)
         a, b = both[:, :d], both[:, d:]

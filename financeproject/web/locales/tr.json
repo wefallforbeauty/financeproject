@@ -315,7 +315,7 @@
   "due in {month}": "{month} ayında ödenecek",
   "due this month": "bu ay ödenecek",
   "Each band holds that share of the futures simulated, day by day.": "Her bant, simüle edilen geleceklerin o oranını gün gün içerir.",
-  "Each band holds that share of the futures simulated. The dashed line is today's net worth: above it the household is better off than now, in today's money.": "Her bant, simüle edilen geleceklerin o oranını içerir. Kesikli çizgi bugünkü net varlıktır: üstünde hane, bugünün parasıyla şimdikinden daha iyi durumdadır.",
+  "Each band holds that share of the futures simulated. The line marked Today is today's net worth: above it the household is better off than now, in today's money.": "Her bant, simüle edilen geleceklerin o oranını içerir. Bugün yazan çizgi bugünkü net varlıktır: üstünde hane, bugünün parasıyla şimdikinden daha iyi durumdadır.",
   "each day's VaR from the {n} days before it, against that day's return": "her günün RMD'si önceki {n} günden; o günün getirisiyle karşılaştırılır",
   "Each forecast used the ledger as it was on its day and nothing after. The forecasts overlap, so they are not independent: read the shares as a rough guide, not a precise one.": "Her tahmin defteri kendi gününde olduğu gibi kullandı, sonrasından hiçbir şey kullanmadı. Tahminler birbirinin üstüne bindiğinden bağımsız değildir: oranları kesin değil, kaba bir kılavuz olarak okuyun.",
   "Each portfolio is chosen from the past only, held, and chosen again: how it did afterwards, against simply holding equal weights. A description of the past, not advice.": "Her portföy yalnızca geçmişe bakılarak seçilir, tutulur ve yeniden seçilir: sonrasında, yalnızca eşit ağırlık tutmaya karşı nasıl gitti. Geçmişin bir tarifidir, tavsiye değildir.",

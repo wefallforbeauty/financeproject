@@ -1,4 +1,4 @@
-# financeproject 07b
+# financeproject 08
 
 A personal finance program for a household in Türkiye. The goal covers the
 personal balance sheet and net worth, transactions and cash flow, cash-flow
@@ -60,8 +60,16 @@ the scenario engine comes: a transfer that two statements show is booked once
 whichever comes first, an amount that can be read two ways is refused, a rent or
 a salary keeps its amount until a raise is due, the ranges of the forecast hold
 about as often as they say, and the list of unusual payments is about half as
-long with nearly the same finds. All of it describes the past, or what the past
-suggests; none of it is advice. What changed in this version:
+long with nearly the same finds. **08** asks what could come: `finance
+scenario` follows the household's cash and net worth month by month, two years
+ahead or up to five, through a thousand futures of the markets, each drawn a
+year at a time from what prices, the lira, gold and the policy rate did since
+2005, and through the same futures with a what-if (the income stops, the dollar
+jumps, a loan is taken); `finance stress` puts the household through eight past
+crises, each as if it began now, and through every past start; `finance
+sensitivity` says which of six uncertain assumptions the outcome depends on
+most. All of it describes the past, or what the past suggests; none of it is
+advice. What changed in this version:
 [UPDATE_LOG.md](UPDATE_LOG.md).
 Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -143,17 +151,38 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   payments and 3 for the others; fewer or more if you like). What is too small
   to matter is left out, and a change is told once. The overview says when
   something in the last 30 days stands out.
+- **Scenarios:** the household's cash and net worth at the end of every month,
+  two years ahead (up to five), in today's prices and also in dollars and grams
+  of gold, as ranges over a thousand futures. Each future draws the markets from
+  their past a year at a time (prices, the dollar, the euro, gold and the policy
+  rate since 2005, as far as they went beyond what was to be expected then)
+  around a central path on which prices go on as in the last twelve months and
+  the lira keeps its real value, and it draws the household's own flows as the
+  forecast does, in its own prices. Deposits and cash earn the policy rate,
+  which stays within the real rates of the past; dollars and gold follow their
+  path; loans fall as their plans have it; funds and property keep their value
+  in today's prices. What-ifs on top, next to the same futures without them: the
+  income stops for some months or changes, spending changes, a rent or a salary
+  is raised, a payment, a purchase that keeps its value, a new loan, another
+  inflation, a jump of the dollar or of gold, another policy rate. **Past
+  crises:** the household through eight of them (2006, 2008, 2013, 2016, 2018,
+  2020, 2021, 2023), each as if it began next month, and through every past
+  start of the same length. **What matters most:** the share of the outcome's
+  ups and downs that each of six uncertain assumptions explains, alone and with
+  the others (Sobol indices, from 8,192 runs).
 - **Reports:** balance sheet, net worth over time, income statement, cash flow
   statement, Sankey diagram, change in net worth split into saving, exchange
   results and revaluation, household ratios against published benchmarks,
   recurring and upcoming payments, debts, returns, risk, concentration,
   portfolios and their out-of-sample test, the cash forecast and its
-  backtest, unusual payments.
+  backtest, unusual payments, scenarios with what-ifs, past crises and what
+  matters most.
 - **Data sources:** the daily exchange rate bulletin of the Central Bank of the
   Republic of Türkiye (TCMB), Frankfurter XAU/USD for gold, the Turkish CPI
   from EVDS3 (with a key) or the TCMB inflation table, the TCMB's policy rate,
   TEFAS for funds, Yahoo Finance for Borsa İstanbul shares, and copies of the
-  CPI and the policy rate shipped with the package.
+  CPI, the policy rate and the markets month by month since 2005 shipped with
+  the package.
 - **Tests:** 549 pytest tests, among them property tests on random ledgers
   (Hypothesis), a check of the CPI against TurkStat's real series, a bank's
   published example of the annual cost rate, the spreadsheet function XIRR's
@@ -175,7 +204,11 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   households with habits of their own; the two sides of a transfer in either
   order; and the unusual payments: Student's t against its tables, closed forms
   and draws, households with planted anomalies and households with none, and a
-  ledger looked at month by month against a single look at the end.
+  ledger looked at month by month against a single look at the end; and the
+  scenarios: Sobol indices against the known ones of the Ishigami function, the
+  Sobol sequence's spread and its primitive polynomials, each holding moving its
+  own way, the what-ifs against figures worked out apart, and the policy rate
+  kept within the real rates of the past.
 
 ![The interface: the overview of the demo household (made-up household, real exchange rates and gold prices)](docs/interface_overview.png)
 
@@ -190,6 +223,8 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 ![The interface: the demo household's cash over the 90 days after its year, with the ranges of the forecast (made-up household and prices)](docs/interface_forecast.png)
 
 ![The interface: the payments of the demo household's year that stand out, and why (made-up household)](docs/interface_anomalies.png)
+
+![The interface: the demo household's net worth over the two years after its year, with the ranges of a thousand futures and with a what-if (made-up household, real prices of the past)](docs/interface_scenarios.png)
 
 ## Quick start
 
@@ -247,7 +282,7 @@ instead of starting another one.
 | Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories, or the account at the other end of a transfer, can be chosen right there. Every import is recorded and can be undone, all its transactions at once |
 | Categorize | The transactions without a category, each with a suggestion from a rule or the learned model (with its probability): save them one by one, accept all confident ones, or make a rule from a line. A transfer between your own accounts is chosen the same way, and joined with the other account's line when the ledger has it. The rules in the order they are tried: add, delete, apply them to the transactions without a category |
 | Accounts | Balances by kind, in their own unit and in TRY; a new account or category with its balance today; closing an account |
-| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it |
+| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it; scenarios: the cash and net worth at the end of every month for up to five years, with their ranges over a thousand futures and what-ifs folded under "What if" and "More options", next to the same futures without them, the past crises one by one and every past start, and what the outcome depends on most |
 | Debts | Every debt with its monthly rate, annual cost rate, real rate and what is left to pay in today's money. A loan added from its papers (the rate or the installment; new, taken before the ledger, or already in the ledger), with its payment plan, its payments (also early repayments) and deleting its terms. Card installments by month and each card's balance split; paying several debts off (avalanche or snowball); the annual cost rate of a credit offer; cash or installments |
 | Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. Both pages fold the rest away: "More options" (unit, a cap per holding, other estimates of the means, holdings not held, trading costs) and "More details" (equal risk contribution, where each portfolio's risk comes from, the robust test). For every investment account or the ones chosen |
 | History | What was edited, recategorized, deleted, imported or undone, newest first |
@@ -615,6 +650,11 @@ finance forecast --payments             # also the payments and receipts it expe
 finance forecast-backtest               # how often earlier forecasts held; --days 60, --step 14
 finance anomalies                       # the payments of the last 60 days that stand out, and why; --days, --date
 finance anomalies --sensitivity low     # a shorter list with fewer false alarms; high: a longer one that misses less
+finance scenario                        # cash and net worth for 24 months over 1,000 futures; --months, --buffer, --draws
+finance scenario --no-income 6@2027-01 --dollar 30@2027-01
+                                        # what if; also --income, --spending, --raise, --pay, --buy, --loan, --inflation, --gold, --rate
+finance stress                          # the past crises, each as if it began next month, and every past start
+finance sensitivity                     # which assumption the outcome depends on most (Sobol indices)
 finance installments                    # installment purchases and their schedule
 finance debt                            # debts: cost, real rate, what is left in today's money
 finance returns                         # returns of the investments in four units
@@ -972,20 +1012,195 @@ A bill that triples is found; a purchase that triples mostly is not, because
 purchases at one shop differ by that much anyway. The second row is the one to
 remember on a real ledger, where it has not been tried yet.
 
+### Scenarios
+
+The same household, two years from the end of its year: `finance scenario
+--date 2026-09-30 --buffer 200000`
+
+```
+Scenario · 2026-09-30 – 2028-09-30 · 1,000 futures · cash and net worth in TRY at the prices of 2026-09-30
+On 2026-09-30: cash 203,993, net worth 689,778.
+┏━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┓
+┃ Month  ┃    Cash ┃        80 % range ┃ Net worth ┃            80 % range ┃ In USD ┃ Gold g ┃
+┡━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━┩
+│ Oct 26 │ 200,163 │ 194,613 – 205,989 │   723,547 │     707,289 – 739,622 │ 15,841 │    160 │
+│ Dec 26 │ 226,389 │ 212,038 – 241,890 │   789,120 │     760,104 – 820,975 │ 17,235 │    172 │
+│ Mar 27 │ 261,199 │ 229,984 – 291,159 │   889,924 │     839,034 – 942,797 │ 19,345 │    191 │
+│ Jun 27 │ 295,787 │ 241,625 – 343,647 │   990,310 │   910,333 – 1,065,928 │ 21,341 │    208 │
+│ Sep 27 │ 340,924 │ 268,922 – 407,021 │ 1,089,732 │   983,099 – 1,187,597 │ 23,238 │    224 │
+│ Dec 27 │ 377,113 │ 287,655 – 462,793 │ 1,186,892 │ 1,060,761 – 1,311,348 │ 25,221 │    242 │
+│ Mar 28 │ 426,722 │ 319,691 – 534,355 │ 1,284,399 │ 1,133,801 – 1,439,789 │ 27,198 │    257 │
+│ Jun 28 │ 464,939 │ 337,234 – 592,026 │ 1,386,951 │ 1,212,212 – 1,570,250 │ 29,248 │    280 │
+│ Sep 28 │ 511,767 │ 368,967 – 665,554 │ 1,486,959 │ 1,287,071 – 1,689,888 │ 31,196 │    295 │
+└────────┴─────────┴───────────────────┴───────────┴───────────────────────┴────────┴────────┘
+Net worth at the end: 1,486,959 (80 % range 1,287,071 – 1,689,888; 90 % 1,226,969 – 1,748,843).
+If the markets went exactly as expected: 1,478,713. In dollars 31,196, in grams of gold 295 (medians).
+Lowest the cash gets on the way: about 199,962 (80 % range 193,209 – 205,823). Chance of it going under 200,000 at some
+point: 50.3 %.
+Note: Funds, shares, pensions, property and vehicles keep their value in today's prices: their own ups and downs are not
+modeled.
+Note: Time deposits earn the policy rate here, before tax. If the ledger books their interest into a cash account, that
+interest is in the flows as well and is counted twice.
+Prices rise 31.5 % a year as expected, and as much more or less as they did in the past years drawn (259 months to
+2026-08); the dollar and the euro keep their real value, gold its value in dollars, the policy rate (37.0 %) stays, but
+for what those years did beyond what was expected then. 'finance stress' shows the past crises one by one, 'finance
+sensitivity' what the outcome depends on most. This describes what the past suggests; it is not advice.
+```
+
+Every amount is in lira of 30 September 2026, so that a figure two years away
+can be set next to one of today. In the middle of the thousand futures the net
+worth more than doubles, from 689,778 to 1,486,959, most of it from what the
+household saves; four futures in five end between 1,287,071 and 1,689,888. The
+cash is known closely for the first months, when the salary, the rent, the
+card's statements and the loan's installments are all on the calendar, and less
+closely the further away, as what is bought without a schedule and the markets
+are drawn. Its lowest point is in October, about 200,000, under it in half of the
+futures. What if
+the income stopped for six months from January, and the dollar cost 30 % more in
+the same month? `finance scenario --date 2026-09-30 --no-income 6@2027-01
+--dollar 30@2027-01` (without the notes):
+
+```
+Scenario · 2026-09-30 – 2028-09-30 · 1,000 futures · cash and net worth in TRY at the prices of 2026-09-30
+On 2026-09-30: cash 203,993, net worth 689,778.
+What if: the dollar and the euro cost 30 % more in 2027-01; the income stops for 6 months from 2027-01.
+┏━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┓
+┃ Month  ┃     Cash ┃          80 % range ┃ Net worth ┃          80 % range ┃   Without ┃ In USD ┃ Gold g ┃
+┡━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━┩
+│ Oct 26 │  200,163 │   194,613 – 205,989 │   723,547 │   707,289 – 739,622 │   723,547 │ 15,841 │    160 │
+│ Dec 26 │  226,389 │   212,038 – 241,890 │   789,120 │   760,104 – 820,975 │   789,120 │ 17,235 │    172 │
+│ Mar 27 │   23,072 │    -12,520 – 61,167 │   700,491 │   636,553 – 766,489 │   889,924 │ 11,597 │    116 │
+│ Jun 27 │ -222,393 │ -285,207 – -163,072 │   520,851 │   420,706 – 612,881 │   990,310 │  8,543 │     84 │
+│ Sep 27 │ -186,940 │ -268,858 – -106,952 │   616,629 │   487,255 – 720,699 │ 1,089,732 │ 10,011 │     97 │
+│ Dec 27 │ -160,228 │  -258,031 – -58,001 │   704,118 │   565,269 – 834,096 │ 1,186,892 │ 11,433 │    110 │
+│ Mar 28 │ -121,439 │    -236,177 – 3,035 │   790,467 │   640,287 – 956,269 │ 1,284,399 │ 12,887 │    122 │
+│ Jun 28 │  -92,216 │   -229,436 – 56,695 │   880,058 │ 709,001 – 1,071,131 │ 1,386,951 │ 14,213 │    136 │
+│ Sep 28 │  -52,527 │  -210,128 – 107,747 │   976,014 │ 776,146 – 1,196,761 │ 1,486,959 │ 15,652 │    149 │
+└────────┴──────────┴─────────────────────┴───────────┴─────────────────────┴───────────┴────────┴────────┘
+Net worth at the end: 976,014 (80 % range 776,146 – 1,196,761; 90 % 727,465 – 1,245,281); without the what-if 1,486,959.
+If the markets went exactly as expected: 928,883. In dollars 15,652, in grams of gold 149 (medians).
+Lowest the cash gets on the way: about -225,716 (80 % range -302,209 – -165,402). Chance of it going under zero at some
+point: all of the 1,000 futures (without the what-if none of the 1,000 futures).
+```
+
+Six months without income cost about 510,000 of net worth by the end, in
+today's prices: the income that did not come and what it would have earned. The
+cash goes under zero by the summer of 2027 in every future, and in more than half
+of them it is still under zero two years on: the program does not sell the
+dollars or the gold to cover it (they are still there), it lets the cash run
+into debt at the policy rate. "Without" is the same thousand futures with no
+what-if. The jump of the dollar alone adds 84,357 on the expected path, 30 % of
+what the dollars and the gold are worth at the end. `finance stress --date
+2026-09-30` puts the household through the past crises, each as if it began in
+October 2026:
+
+```
+Stress test · 2026-09-30 – 2028-09-30 · net worth and cash in TRY at the prices of 2026-09-30
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┓
+┃ As if it were                              ┃ Dollar ┃ Prices ┃ Lowest cash ┃ Net worth at the end ┃ Against expected ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━┩
+│ as expected                                │   66 % │   73 % │     200,084 │            1,478,713 │                  │
+│ March 2020: the pandemic                   │  201 % │  150 % │     206,608 │            1,380,095 │          -98,619 │
+│ July 2016: the coup attempt                │  155 % │   96 % │     205,871 │            1,459,462 │          -19,251 │
+│ September 2021: the rate cuts              │  465 % │  262 % │     208,679 │            1,470,754 │           -7,959 │
+│ May 2006: the sell-off of emerging markets │   96 % │   73 % │     224,912 │            1,471,682 │           -7,031 │
+│ May 2013: the taper tantrum                │  159 % │   87 % │     206,648 │            1,534,939 │           56,226 │
+│ September 2008: the global financial       │  144 % │   56 % │     206,127 │            1,561,516 │           82,803 │
+│ crisis                                     │        │        │             │                      │                  │
+│ May 2018: the currency crisis              │  143 % │   93 % │     210,442 │            1,685,095 │          206,382 │
+│ June 2023: the turn of policy              │  121 % │  118 % │     222,234 │            1,873,895 │          395,182 │
+└────────────────────────────────────────────┴────────┴────────┴─────────────┴──────────────────────┴──────────────────┘
+Every past start from 2006-02 to 2024-09 (224 of them): net worth at the end from 1,080,882 (as if from 2020-12) to
+1,944,337 (from 2023-04); 80 % of them 1,309,973 – 1,711,544, half below 1,495,653. Lowest cash on the way: 179,463 at
+worst.
+Note: Funds, shares, pensions, property and vehicles keep their value in today's prices: their own ups and downs are not
+modeled.
+Note: Time deposits earn the policy rate here, before tax. If the ledger books their interest into a cash account, that
+interest is in the flows as well and is counted twice.
+Dollar, prices: how much more they cost at the end than now. A crisis is added to what is expected now: one that came
+when prices rose slowly is as much faster now as it was then. The past is no forecast; it shows what has happened. Not
+advice.
+```
+
+A crisis is what it did beyond what was expected then, added to what is expected
+now. The pandemic is the worst for this household, 98,619 under what is expected:
+prices rose faster, and its lira in cash and in the deposit lost more than its
+dollars and gold gained. In the rate cuts of 2021 the dollar ended up costing
+465 % more and prices 262 % more, and the household ends near where it would
+have: the dollars and the gold gained about 290,000 in today's prices, and the
+lira lost about as much at a rate far under prices. The turn of policy in 2023 is
+the best: gold rose more than prices, and the rate stayed above them. Over every
+past start of two years the end lies between 1,080,882 and 1,944,337.
+`finance sensitivity --date 2026-09-30` asks which of the uncertain assumptions
+the outcome depends on most:
+
+```
+What matters most · 2026-09-30 – 2028-09-30 · 8,192 runs · TRY at the prices of 2026-09-30
+
+Net worth on 2028-09-30  1,511,461 on average, give or take 185,480
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━┓
+┃ Assumption                    ┃       Beyond expected, 90 % of the past ┃ Alone ┃  With the others ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━┩
+│ Dollar and euro beyond prices │                    -21 % to 34 % a year │  31 % │ 33 % (31 %–36 %) │
+│ Spending without a schedule   │                           -23 % to 31 % │  29 % │ 29 % (27 %–32 %) │
+│ Gold in dollars               │                    -29 % to 47 % a year │  20 % │ 22 % (21 %–24 %) │
+│ Inflation                     │                     -6 % to 35 % a year │   9 % │ 11 % (10 %–12 %) │
+│ Policy rate                   │         -10 % to 36 % points by the end │   5 % │    7 % (6 %–7 %) │
+│ Raises                        │ the smallest to the largest of the past │   0 % │    0 % (0 %–0 %) │
+└───────────────────────────────┴─────────────────────────────────────────┴───────┴──────────────────┘
+
+Lowest cash on the way  200,082 on average, give or take 4,024
+It hardly depends on these assumptions: none of them moves it by much.
+Note: Funds, shares, pensions, property and vehicles keep their value in today's prices: their own ups and downs are not
+modeled.
+Note: Time deposits earn the policy rate here, before tax. If the ledger books their interest into a cash account, that
+interest is in the flows as well and is counted twice.
+Alone: the share of the outcome's ups and downs that knowing this one assumption would take away. With the others: the
+share it has a part in, alone or together with others (Sobol indices; Saltelli et al. 2010, Jansen 1999). The
+assumptions are drawn independently of each other, which the past markets were not: in a crisis they go together, as
+'finance stress' shows. Not advice.
+```
+
+Of the ups and downs of the net worth in two years a third comes from what the
+dollar does beyond prices, nearly as much from what is spent without a schedule,
+a fifth from gold, a tenth from inflation and a little from the policy rate. The
+raises do not matter here, because the demo's rent and salary follow prices
+every month. The shares alone add up to nearly one, so the assumptions hardly act
+together. The lowest cash moves by a few thousand lira whatever they are, and the
+command says so instead of giving shares of so little.
+
+How far to trust the ranges of the markets: `tests/scenario_bench.py` stands on
+every month since 2010, with only the history before it, and counts how often
+what prices, the dollar and gold in lira did came inside the 80 % range of the
+paths (METHOD §35.10):
+
+| Months ahead | 6 | 12 | 24 | 36 | 60 |
+|---|---|---|---|---|---|
+| Prices | 65 % | 56 % | 56 % | 59 % | 51 % |
+| The dollar | 87 % | 85 % | 72 % | 72 % | 68 % |
+| Gold in lira | 88 % | 86 % | 81 % | 68 % | 31 % |
+
+A year ahead the ranges of the dollar and gold hold about as often as they say.
+Those of prices held as often until 2020; the inflation of 2021 to 2024 was new
+to the history before it, and from those years on they held far less often. Five
+years ahead all of them are too narrow, gold's most: it rose 11 % a year in
+dollars, and the central path takes 2 %. Take the ranges as a floor on the
+uncertainty, the more so the further away.
+
 ## Layout
 
 | Module | Contents |
 |---|---|
-| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), HTML tables (`htmltable`) |
+| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), the paths of the markets, the household along them and Sobol indices (`scenario`), HTML tables (`htmltable`) |
 | `financeproject/ledger/` | SQLAlchemy models, database and backups, accounts, transaction rules, splits and edits (`transactions`), the change history (`history`), installments, loans and their payments (`loans`), balance queries and the transaction search (`queries`) |
 | `financeproject/prices/` | Clients for the TCMB XML, Frankfurter, EVDS3, the TCMB CPI table, the TCMB policy rate page (`tcmb_rates`), TEFAS and Yahoo Finance; storing and updating, also the splits a price source reports |
 | `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), the two sides of a transfer (`transfers`), rules, the learned categorizer (`learn`), the category review (`review`) |
-| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), what needs attention (`alerts`) |
+| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), the scenarios, past crises and what matters most (`scenario`), what needs attention (`alerts`) |
 | `financeproject/web/` | The interface: the application (`app`), its security checks (`security`), the pages (`views/`, `templates/`), styles, scripts, icons and the bundled HTMX and ECharts (`static/`), the Turkish texts (`locales/`), the server (`server`), the home network (`lan`), paired devices and pairing codes (`devices`), the certificates (`tls`), background tasks (`jobs`), the desktop shortcut (`shortcut`) |
 | `financeproject/cli.py` | Command line (`finance`) |
 | `financeproject/demo.py` | The made-up demo household |
-| `financeproject/data/` | Public data shipped with the package: the copies of the CPI and of the policy rate ([description](financeproject/data/README.md)) |
-| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold |
+| `financeproject/data/` | Public data shipped with the package: the copies of the CPI, of the policy rate and of the markets month by month ([description](financeproject/data/README.md)) |
+| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold, `scenario_bench.py` how often the markets fell inside the ranges of the scenarios |
 | `docs/` | Method, data sources, example figures, pictures of the interface |
 
 ## Data and privacy
@@ -1119,8 +1334,8 @@ them:
 | **05b** | The rest of it, folded under "More": other units (dollars, gold, real lira), holdings not held, a cap per holding, Bayes-Stein and Black-Litterman means, equal risk contribution and shares of risk, trading costs, a robust test of the Sharpe ratios | ✅ |
 | **06** | Cash-flow forecasting: the known flows on their days (loan installments, recurring payments, card statements and their installments), the rest drawn again from the past weeks, prediction intervals, a backtest against a forecast with no calendar and against "the balance stays" | ✅ |
 | **07** | Anomaly detection: a fixed amount that changed, a bill, a salary or a purchase far from its usual (or from its season), an amount charged twice, a large first payment to somebody new; a budget of false alarms, measured on made-up households with planted anomalies | ✅ |
-| **07b** | A second look at all of the above: transfers booked once whichever statement comes first, amounts that can be read two ways, raises in the expected payments and the forecast, forecast ranges that hold about as often as they say, half as many false alarms, ratios over whole months, price sources that fail one by one, faster pages | ✅ this version |
-| **08** | Scenario engine: scenarios, sensitivity (Sobol), Monte Carlo, historical stress tests | |
+| **07b** | A second look at all of the above: transfers booked once whichever statement comes first, amounts that can be read two ways, raises in the expected payments and the forecast, forecast ranges that hold about as often as they say, half as many false alarms, ratios over whole months, price sources that fail one by one, faster pages | ✅ |
+| **08** | Scenario engine: the household month by month for up to five years over a thousand futures of the markets, drawn a year at a time from their past since 2005 (Monte Carlo); what-ifs next to the same futures without them; eight past crises and every past start (historical stress tests); which of six assumptions matters most (Sobol indices); a bench of how often the markets fell inside the ranges | ✅ this version |
 | **09** | Personal inflation, goals, budgets | |
 | **10** | AI: MCP server, weekly summary, reading PDF statements | ⏸ deferred for now (card lists in PDF came in 03) |
 
@@ -1167,10 +1382,67 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | | Receipt scanning (OCR), MCP | 10 | ⏸ |
 | Rotki | Encrypted ledger (SQLCipher) | later | ☐ for now disk encryption and owner-only files |
 | | Keeping non-sensitive price data apart | later | ☐ |
-| ProjectionLab | Monte Carlo and historical backtests | 08 | ☐ |
-| | Inspecting single runs, probability of reaching a goal | 08 / 09 | ☐ |
+| ProjectionLab | Monte Carlo and historical backtests | 08 | ✅ `finance scenario`, `finance stress`, and in the interface (Reports → Scenarios) |
+| | Inspecting single runs, probability of reaching a goal | 08 / 09 | ◐ every past crisis and every past start one by one, the chance of the cash going under an amount; goals in 09 |
 
 ## Not done in this version
+
+### Not done in 08
+
+- **Funds, shares and property keep their value in today's prices.** Their own
+  ups and downs are not drawn, so for a household that holds mostly shares the
+  ranges are too narrow, and a note says so.
+- **A what-if moves only what it names.** A jump of the dollar raises no prices
+  (one drawn from the past does: add an inflation of your own for both), a
+  crisis does not touch the income, and when the lira runs out the household
+  does not sell its dollars or gold: the cash runs into debt at the policy rate.
+- **Cash earns the policy rate, before tax,** and a debt in cash pays the same.
+  A checking account earns less, a deposit is taxed, an overdraft costs more.
+- **The ranges of the markets are a floor.** Of what prices did, 51 to 65 % came
+  inside the 80 % range (METHOD §35.10); the inflation of 2021 to 2024 was new
+  to the history before it. Gold drifts as the central path says, 2 % a year in
+  dollars, while it rose 11 %.
+- **The assumptions of "what matters most" are independent,** as the method
+  needs; in a crisis they go together (the past crises show that), and over
+  five years prices and the rate went together closely.
+- **A loan in foreign currency** pays its installments at the origin's rate;
+  only what is left of it follows the currency.
+- **No goals yet:** the chance of reaching an amount by a day comes with the
+  goals of 09. A scenario is not saved either; the page's address keeps it.
+- **Not tried on a real ledger of years,** as 05, 06 and 07.
+
+### Found while building 08
+
+- **A crisis replayed on today's rate gave a real rate never seen.** The rises
+  of 2023 (from 8.5 to 50 %) added to a rate of 37 % made it 78.5 % while prices
+  rose 31 %, a real rate of +34 %, more than three times the most the past had,
+  and the demo household's deposits earned 441,000 more in two years from that
+  alone. The rate now stays within the real rates of the past, measured along
+  each path (METHOD §35.4).
+- **Inflation forgot where it had come to.** A year of the past was measured
+  against the year before it, but laid after today's: an inflation that rose in
+  one block started from today's again in the next. The 80 % range of prices
+  held what came in 23 % of the cases five years ahead; going on from the path's
+  own inflation, in 51 %. Doing the same with gold and the dollar's own
+  surprises made a range 32,000 % wide, and is not done.
+- **Lira kept at no interest made saving look poor.** The first version left
+  the cash that collected at no interest, which at 31 % inflation loses a quarter
+  of its value a year; no household that saves keeps it so for long. Cash now
+  earns the policy rate, and pays it while under zero (METHOD §35.6).
+- **Prices and the dollar went together** (a correlation of 0.49 over periods of
+  two years), and Sobol's method needs inputs that do not. The dollar is taken
+  beyond prices instead (−0.08).
+- **Random samples were noisy.** With a thousand random rows the shares of a
+  function whose shares are known came out about three points off; the two
+  halves of a Sobol sequence (one point in every slice) bring that to about half
+  for the shares alone and to a tenth or less for the shares with the others
+  (METHOD §35.9).
+- **Shares of nothing.** The lowest cash of a household that saves moves by a
+  few thousand lira whatever the markets do, and Sobol's shares of so little
+  were noise (84 % "alone", 75 % "with the others"). Under 1 % of the net worth
+  an outcome is now said to hardly depend on the assumptions.
+- **A chart in a closed fold stayed empty:** it was drawn at no width. Charts
+  are now drawn again when their fold opens.
 
 ### Not done in 07b
 
@@ -1396,13 +1668,17 @@ test (see the next part). What is left:
 3. **The unusual payments, if using them shows the need:** "this one is
    fine"; a badge in the list of transactions; payees with few payments judged
    with the help of the others; money that comes in from somebody new.
-4. **08, the scenario engine:** what-if scenarios on the household's own
-   numbers, which assumption matters most (sensitivity), Monte Carlo,
-   stress tests from the past.
-5. **Bills and scheduled transactions:** confirm a detected recurring payment
+4. **09, personal inflation, goals and budgets:** prices as the household's
+   own spending weighs them, goals with the chance of reaching them over the
+   futures of 08, and budgets.
+5. **The scenarios, if using them shows the need:** funds and shares drawn from
+   their own past; scenarios saved by name; the household selling dollars or
+   gold when the lira runs out; an overdraft at its own cost; gold drifting as it
+   did.
+6. **Bills and scheduled transactions:** confirm a detected recurring payment
    as a bill, get warned when it is late (that its amount changed is told
    since 07).
-6. **More in portfolio theory, only if it proves useful:** limits per kind,
+7. **More in portfolio theory, only if it proves useful:** limits per kind,
    views of your own in Black-Litterman, tax on gains in the costs.
-7. **Turkish for the messages of the program's core** (an import's errors, an
+8. **Turkish for the messages of the program's core** (an import's errors, an
    amount that is refused), which the Turkish interface shows in English.

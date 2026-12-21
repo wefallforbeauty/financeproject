@@ -1,5 +1,121 @@
 # Update log
 
+## 08 (2026-12-22)
+
+Pull request #15. Version 08 asks what could come: the household's cash and net
+worth month by month, two years ahead or up to five, over a thousand futures of
+the markets, with what-ifs on top; the household through the crises of the
+past; and which assumption the outcome depends on most. Each describes what the
+past suggests; none of it is advice.
+
+### Scenarios (`finance scenario`, Reports → Scenarios → What if)
+
+- **A thousand futures.** Each draws the markets from their past a year at a
+  time: what prices, the dollar, the euro, gold and the policy rate did in
+  twelve consecutive months beyond what was to be expected then, added to a
+  central path on which prices rise as in the last twelve months, the lira
+  keeps its real value against the dollar and the euro, gold keeps its value in
+  dollars and the rate stays. Each year goes on from the inflation the one
+  before it came to. The household's own flows are drawn as the forecast draws
+  them, in the prices of each future.
+- **What the household holds moves its own way:** lira cash and time deposits
+  earn the policy rate, which stays within the real rates of the past; dollars,
+  euros and gold follow their path; loans fall as their plans have it; funds,
+  shares, pensions and property keep their value in today's prices.
+- **The figures:** the cash and the net worth at the end of every month in
+  today's prices, with their 50, 80 and 90 % ranges; the net worth also in
+  dollars and in grams of gold; the lowest cash on the way and the chance of
+  going under an amount; and what comes if the markets go exactly as expected.
+- **What if:** the income stops for some months or for good (all of it or one
+  series), or it changes; spending changes; a fixed amount is raised in a
+  month; a payment, or the purchase of something that keeps its value; a new
+  loan with its plan and taxes; another inflation; the dollar and the euro, or
+  gold, jumping in a month; another policy rate. Each is shown next to the same
+  futures without it.
+
+### Past crises (`finance stress`, Reports → Scenarios → Past crises)
+
+- **Eight periods,** each as if it began next month: May 2006, September 2008,
+  May 2013, July 2016, May 2018, March 2020, September 2021 and June 2023. What
+  each did beyond what was expected then is added to what is expected now, with
+  the household's expected flows, so that a row differs from "as expected" only
+  by the markets.
+- **Every past start** of the same length since 2006: the range of the net
+  worth at the end over all of them, the worst and the best, and when they
+  began.
+
+### What matters most (`finance sensitivity`, Reports → Scenarios → What matters most)
+
+- **Six assumptions:** inflation, the dollar and the euro beyond prices, gold,
+  the policy rate (each as far as past periods as long went), how generous the
+  raises are, and how much is spent without a schedule. For the net worth at
+  the end and for the lowest cash: the share of their ups and downs that each
+  explains alone and with the others (Sobol indices), with their ranges. An
+  outcome that hardly moves is said to, without shares.
+
+### In the interface
+
+- **Reports → Scenarios**, with three tabs. The what-ifs used most are under
+  "What if", the rest under "More options"; a chart of the net worth with its
+  ranges and, with a what-if, the line without it; the month table; and under
+  "More details" the cash chart, the flows month by month and how it is made.
+  Turkish translations for every new text (124).
+- A chart in a closed fold is drawn when the fold opens.
+
+### The mathematics (`core/scenario.py`, `reports/scenario.py`)
+
+- The moving block bootstrap of the markets' surprises (Künsch 1989), each year
+  chained to the inflation of the one before; the past periods replayed, and
+  every past start (Bengen 1994); the policy rate within the real rates of the
+  past; lira cash at the policy rate, in closed form.
+- Sobol indices: the first order of Saltelli et al. (2010), the total of Jansen
+  (1999), from the two halves of a Sobol sequence (direction numbers of Joe &
+  Kuo 2008, Gray-code order, a random digital shift), with bootstrap ranges.
+  METHOD §35, with 16 new references, the bench's tables and what the scenarios
+  do not know.
+
+### The data
+
+- **The markets month by month since 2005** ship with the package
+  (`market_monthly.csv`): the dollar and the euro of the TCMB's last bulletin
+  of each month, and gold from Frankfurter. The ledger's own month-end prices
+  extend it.
+- **The policy rate before May 2010,** the overnight borrowing rate from
+  December 2004, is in the copy of the policy rate as well.
+
+### How well it works (`tests/scenario_bench.py`)
+
+- Standing on every month since 2010 with only the history before it, the 80 %
+  range of the dollar held what came in 85 to 87 % of the cases up to a year
+  ahead, that of gold in 86 to 88 % and that of prices in 56 to 65 %; five
+  years ahead in 68, 31 and 51 %. Until 2020 the ranges of prices held in 73 to
+  78 % of the cases up to three years ahead: the inflation of 2021 to 2024 was
+  new to the history before it.
+
+### Also
+
+- **The forecast beyond a year:** a raise due a year after one still to come
+  depends on whether that one came, and a bill with a season takes the last
+  year that had its month when the year before is still to come. Both matter
+  for the long horizons of the scenarios, and for the last days of a forecast
+  of 366.
+- The expected flows of a plan without a draw, and how far the mean of the past
+  weeks could be from the truth (`core.forecast.expected_flows`,
+  `spending_spread`), for the past crises and the sensitivity.
+
+### Tests
+
+- 592 tests (549 before). New: a surprise against the median of the year
+  before, the blocks laid whole and chained, the grid and the price level
+  between the middles of months, the central path's real values, the policy
+  rate's floor and its real bounds; each holding moving its own way; the
+  what-ifs against figures worked out apart (a jump of the dollar to the lira,
+  a stop of income with the interest lost, a loan against its plan); every
+  crisis from the next month; Sobol indices of the Ishigami function and of a
+  sum, and the Sobol sequence (one point in every slice, primitive
+  polynomials); the expected flows against draws that do not vary; the commands
+  and the three pages in English and Turkish.
+
 ## 07b (2026-12-20)
 
 Pull request #14. No new features: the whole program read again from the start

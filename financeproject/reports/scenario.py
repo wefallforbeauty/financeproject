@@ -83,8 +83,10 @@ EPISODE_NAMES = {
 FACTORS = ("inflation", "lira", "gold", "rate", "raises", "spending")
 """The uncertain assumptions of a sensitivity analysis."""
 OUTCOMES = ("worth", "lowest")
-STEADY = 0.01
 """Net worth at the horizon and the lowest cash on the way, both in the origin's prices."""
+STEADY = 0.01
+"""An outcome whose spread is under this share of the net worth on the origin (or of itself) hardly depends on the
+assumptions: its shares are noise and are not shown."""
 EVENTS = ("stop", "income", "spending", "raise", "payment", "loan", "inflation", "lira", "gold", "rate")
 INTEREST = "interest"
 """The line of the interest on lira cash: earned at the policy rate while it is above zero, paid while below."""
