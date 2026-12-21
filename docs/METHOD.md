@@ -1625,8 +1625,10 @@ What is expected when the months to come are like the last ones:
   changes, or a rate given), a log change $c = \ln(1 + \pi)$;
 - **the dollar and the euro** cost $c - \ln(1.02)/12$ more each month: the lira keeps its real value against them,
   when prices rise 2 % a year where they are spent (relative purchasing power parity, with the central banks' target
-  as inflation abroad; it holds over long periods, not from year to year, Rogoff 1996: from February 2005 to
-  September 2026 the dollar cost 18.1 % more a year and prices rose 18.3 % a year);
+  as inflation abroad). It holds only roughly, and over long periods rather than from year to year (Rogoff 1996):
+  from February 2005 to September 2026 prices rose 18.3 % a year, so parity would have had the dollar cost
+  about 16 % more a year, and it cost 18.1 % more: the lira lost about 2 % a year of its real value against the
+  dollar, and the central path takes the dollar that much too low (§35.10);
 - **gold** in dollars rises by $\ln(1.02)/12$ a month: it keeps its value in dollars of constant prices;
 - **the policy rate** stays where it is on the origin.
 
@@ -1862,16 +1864,18 @@ was still about 30 % in 2026, the history before had never seen, and from those 
 11 to 45 % of the cases; the ranges are a floor on the uncertainty, the more so the further away. Single months,
 which forget that a bad month tends to be followed by another, hold less often still, and unchained blocks forget
 that an inflation that rose stays risen. At five years gold rose above its range two times in three: it rose 11 % a
-year in dollars from 2005 to 2026, and the central path takes 2 %.
+year in dollars from 2005 to 2026, and the central path takes 2 %. The dollar rose above its range one time in
+three and never fell under it: the lira lost about 2 % a year of its real value against the dollar, and the central
+path takes none of it (§35.2).
 
 *What it does not know.* A jump of the dollar in a what-if does not raise prices, nor does a crisis touch the income
 (a salary rises as its raises do, whatever the markets do). Deposits earn the policy rate before the tax withheld on
 interest, and cash earns and pays it too. The installments of a loan in foreign currency are taken at the origin's
 rate. The household does not sell dollars or gold to cover lira that runs out: the cash goes under zero and pays the
 rate. Funds, shares, pensions and property keep their value in today's prices: their own ups and downs are not
-drawn. Gold drifts as the central path says, not as it did. The markets do not depend on the household, and in a
-future the household's draws do not depend on its markets but through prices. The inputs of §35.9 are independent,
-and in a crisis they are not.
+drawn. Gold and the dollar drift as the central path says, not as they did. The markets do not depend on the
+household, and in a future the household's draws do not depend on its markets but through prices. The inputs of
+§35.9 are independent, and in a crisis they are not.
 
 ## References
 
