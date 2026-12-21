@@ -525,7 +525,7 @@ def run_draws(setup: Setup, applied: Applied, draws: int, seed: int = sc.SEED) -
         raise FinanceError(f"The number of draws is between {MIN_DRAWS:,} and {MAX_DRAWS:,}.")
     grid, days = setup.grid, setup.days
     rng = np.random.default_rng(seed)
-    surprises = sc.bootstrap(setup.history, len(grid.months), draws, rng)
+    surprises = sc.chain(sc.bootstrap(setup.history, len(grid.months), draws, rng))
     paths = sc.make_paths(grid, applied.central, surprises, setup.built.prices.lead, applied.shocks, setup.bounds, setup.past)
     household = replace(setup.household, loans=(*setup.household.loans, *applied.loans))
     flows = {line: np.zeros((draws, len(grid.ends))) for line in (*LINES, INTEREST)}

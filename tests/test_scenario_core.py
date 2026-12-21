@@ -77,6 +77,21 @@ def test_the_bootstrap_lays_whole_blocks_of_the_past_one_after_another():
         assert any(np.array_equal(row[24:], block[:6]) for block in blocks)  # and the beginning of one
 
 
+def test_a_block_goes_on_from_the_inflation_its_path_came_to():
+    s = np.zeros((2, 36, 5))
+    s[0, :12, sc.CPI] = 0.01  # a year of prices rising 1 % a month faster than expected
+    s[0, :12, sc.GOLD] = 0.02
+    s[0, 12:24, sc.USD] = 0.005
+    s[0, 13, sc.RATE] = 0.1
+    s[1, 5, sc.CPI] = 0.3  # one month alone does not move the median
+    out = sc.chain(s)
+    assert out[0, :, sc.CPI] == pytest.approx([0.01] * 36)  # and it goes on: not back to the central path
+    assert out[0, :, sc.USD] == pytest.approx([0.0] * 12 + [0.015] * 12 + [0.01] * 12)  # the dollar moves with it
+    assert out[0, :, sc.EUR] == pytest.approx([0.0] * 12 + [0.01] * 24)
+    assert out[0, :, sc.GOLD] == pytest.approx([0.02] * 12 + [0.0] * 24) and out[0, :, sc.RATE].tolist() == s[0, :, sc.RATE].tolist()
+    assert out[1].tolist() == s[1].tolist() and s[0, 12, sc.CPI] == 0.0  # what it was given is left as it was
+
+
 def test_every_start_is_every_past_period_and_a_replay_runs_out_with_the_history():
     h, _ = history(40)
     firsts, every = sc.every_start(h, 24)

@@ -161,6 +161,22 @@ def bootstrap(
     return table[pick].reshape(draws, count * block, 5)[:, :months]
 
 
+def chain(surprises: np.ndarray, block: int = BLOCK) -> np.ndarray:
+    """Blocks drawn one after another, each over the inflation its path has come to.
+
+    In the past a block's surprises are measured against the median of the twelve months before it, so in a path the
+    prices of a block rise by the median of the path's own twelve months before it (for the first block, the central
+    path's) plus the block's surprises: an inflation that rose in one block goes on from there in the next, as it did
+    in the past. The dollar and the euro move with that inflation, keeping their value in today's prices but for their
+    own surprises; gold, in dollars, and the rate are left as they are."""
+    out = np.array(surprises, dtype=float, copy=True)
+    for first in range(block, out.shape[1], block):
+        trend = np.median(out[:, max(first - TREND, 0) : first, CPI], axis=1)[:, None]
+        for column in (CPI, USD, EUR):
+            out[:, first : first + block, column] += trend
+    return out
+
+
 def every_start(history: MarketHistory, months: int) -> tuple[list[date], np.ndarray]:
     """The first month of every past period of ``months`` months, and its surprises: (periods, months, 5)."""
     possible = starts(history, months)
