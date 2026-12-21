@@ -1054,11 +1054,10 @@ household saves; four futures in five end between 1,287,071 and 1,689,888. The
 cash is known closely for the first months, when the salary, the rent, the
 card's statements and the loan's installments are all on the calendar, and less
 closely the further away, as what is bought without a schedule and the markets
-are drawn. Its lowest point is in October, about 200,000, under it in half of the
-futures. What if
-the income stopped for six months from January, and the dollar cost 30 % more in
-the same month? `finance scenario --date 2026-09-30 --no-income 6@2027-01
---dollar 30@2027-01` (without the notes):
+are drawn. Its lowest point is in October, about 200,000, under it in half of
+the futures. What if the income stopped for six months from January, and the
+dollar cost 30 % more in the same month? `finance scenario --date 2026-09-30
+--no-income 6@2027-01 --dollar 30@2027-01` (without the notes):
 
 ```
 Scenario · 2026-09-30 – 2028-09-30 · 1,000 futures · cash and net worth in TRY at the prices of 2026-09-30
@@ -1083,14 +1082,15 @@ Lowest the cash gets on the way: about -225,716 (80 % range -302,209 – -165,40
 point: all of the 1,000 futures (without the what-if none of the 1,000 futures).
 ```
 
-Six months without income cost about 510,000 of net worth by the end, in
-today's prices: the income that did not come and what it would have earned. The
-cash goes under zero by the summer of 2027 in every future, and in more than half
-of them it is still under zero two years on: the program does not sell the
-dollars or the gold to cover it (they are still there), it lets the cash run
-into debt at the policy rate. "Without" is the same thousand futures with no
-what-if. The jump of the dollar alone adds 84,357 on the expected path, 30 % of
-what the dollars and the gold are worth at the end. `finance stress --date
+In the middle of the futures the two together leave the net worth about 510,000
+lower at the end, in today's prices. On the expected path the six months without
+income alone cost 634,188, the income that did not come and what it would have
+earned, and the jump of the dollar alone adds 84,357, 30 % of what the dollars
+and the gold are worth at the end. The cash goes under zero by the summer of
+2027 in every future, and in more than half of them it is still under zero two
+years on: the program does not sell the dollars or the gold to cover it (they
+are still there), it lets the cash run into debt at the policy rate. "Without"
+is the same thousand futures with no what-if. `finance stress --date
 2026-09-30` puts the household through the past crises, each as if it began in
 October 2026:
 
