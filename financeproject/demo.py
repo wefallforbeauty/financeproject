@@ -339,18 +339,18 @@ def build_demo(
 
 DEMO_BUDGETS = (
     # category, a month in the prices of the first month, carries over
-    ("Expenses:Food", 8500, False),
-    ("Expenses:Food:Restaurants", 2000, True),
-    ("Expenses:Bills", 4000, True),
-    ("Expenses:Clothing", 3000, True),
-    ("Expenses:Transport", 1500, False),
+    ("Expenses:Food", 6000, False),
+    ("Expenses:Food:Restaurants", 1200, True),
+    ("Expenses:Bills", 3700, True),
+    ("Expenses:Clothing", 2800, True),
+    ("Expenses:Transport", 1100, False),
 )
 """The demo household's budgets, from its first month on, following their prices."""
 
 DEMO_GOALS = (
     # name, amount in the prices of the last day, months after the last day's
     ("Summer holiday", 90000, 7),
-    ("New car", 1150000, 24),
+    ("New car", 1300000, 24),
 )
 """The demo household's goals."""
 

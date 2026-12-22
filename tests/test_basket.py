@@ -181,8 +181,8 @@ def test_the_inflation_and_basket_commands(tmp_path):
         return out.output
 
     out = run("inflation", "--months", "3")
-    assert "Your inflation over the 12 months to November 2026" in out and "04 Housing, water" in out
-    assert "Moves with the CPI as a whole" in out and "September 2026" in out and "Note: Your weights of 2026" in out
+    assert "Your inflation over the 12 months to November 2026" in out and "04 Housing and utilities" in out
+    assert "With the CPI" in out and "September 2026" in out and "Note: Your weights of 2026" in out
     out = run("basket")
     assert "Your basket of 2026 · spending of 2025-01 – 2025-12 (12 months)" in out
     assert "Not in the basket" in out and "not known" in out and "from its name" in out

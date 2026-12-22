@@ -3622,9 +3622,9 @@ def sensitivity(
 
 
 def _group_name(code: str) -> str:
-    from financeproject.core.coicop import CHOICE_NAMES
+    from financeproject.core.coicop import SHORT_NAMES
 
-    return f"{code} {CHOICE_NAMES[code]}" if code[0].isdigit() else CHOICE_NAMES[code]
+    return f"{code} {SHORT_NAMES[code]}" if code[0].isdigit() else SHORT_NAMES[code]
 
 
 def _points(value: float | None, sign: bool = False) -> str:
@@ -3652,7 +3652,7 @@ def inflation(
         f"[bold]Your inflation[/] over the 12 months to {month_label(r.month)}: [bold]{_pct(r.change)}[/]; the CPI's "
         f"{_pct(r.cpi_change)} ({_points(gap, True)} points)"
     )
-    t = table("Group", "Your weight>", "CPI's weight>", "Prices, 12 months>", "Your part, points>", "CPI's part, points>")
+    t = table("Group", "Your weight>", "CPI's weight>", "Prices>", "Your part>", "CPI's part>")
     for row in r.rows:
         t.add_row(
             _group_name(row.group), _pct(row.yours), _pct(row.cpi), _pct(row.change), _points(row.yours_part),
@@ -3676,9 +3676,10 @@ def inflation(
     source = "the copy shipped with the program" if r.source == "bundled" else "finance price update"
     console.print(
         "[dim]* Over months before the ledger's first: your basket priced back. Weights: shares of spending carried to "
-        "the prices of the December before; the index is chained every December, as TÜİK's (docs/METHOD.md §36). The "
-        f"parts add up to the change. Prices of the groups: TÜİK, through the Ministry of Treasury and Finance ({source}), "
-        f"to {r.last:%Y-%m}. See the categories: finance basket.[/]"
+        "the prices of the December before; the index is chained every December, as TÜİK's (docs/METHOD.md §36). "
+        "Prices: the change of the group's prices over the 12 months. Parts: points of the change, adding up to it. "
+        f"Prices of the groups: TÜİK, through the Ministry of Treasury and Finance ({source}), to {r.last:%Y-%m}. See "
+        "the categories: finance basket.[/]"
     )
 
 
@@ -3772,22 +3773,24 @@ def budget(
     else:
         title = f"{month_label(r.month)}, to {r.today}" if r.current else month_label(r.month)
         console.print(f"[bold]Budgets[/] · {title}")
-        t = table("Category", "Budget>", "Carried>", "Spent>", "Left>", "To come>", "Status")
+        carried = any(line.row.carry for line in r.lines)
+        coming = any(line.coming for line in r.lines)
+        heads = ["Category", "Budget>", *(["Carried>"] if carried else []), "Spent>", "Left>"]
+        t = table(*heads, *(["To come>"] if coming else []), "Status")
         for line in r.lines:
             follows = "" if line.row.follows == "prices" else " [dim](fixed)[/]"
             t.add_row(
-                escape(line.path) + follows, money(line.budget, 0), money(line.carried, 0) if line.row.carry else "",
-                money(line.spent, 0), money(line.left, 0), money(line.still_to_come, 0) if line.coming else "",
-                STATUS_MARKS[line.status],
+                escape(line.path) + follows, money(line.budget, 0),
+                *([money(line.carried, 0) if line.row.carry else ""] if carried else []),
+                money(line.spent, 0), money(line.left, 0),
+                *([money(line.still_to_come, 0) if line.coming else ""] if coming else []), STATUS_MARKS[line.status],
             )
         t.add_section()
-        carried = any(line.row.carry for line in r.lines)
         t.add_row(
             "[bold]Total[/]", f"[bold]{money(sum(line.budget for line in r.lines), 0)}[/]",
-            f"[bold]{money(sum(line.carried for line in r.lines), 0)}[/]" if carried else "",
+            *([f"[bold]{money(sum(line.carried for line in r.lines), 0)}[/]"] if carried else []),
             f"[bold]{money(r.spent, 0)}[/]", f"[bold]{money(r.left, 0)}[/]",
-            f"[bold]{money(sum(line.still_to_come for line in r.lines), 0)}[/]" if any(line.coming for line in r.lines) else "",
-            "",
+            *([f"[bold]{money(sum(line.still_to_come for line in r.lines), 0)}[/]"] if coming else []), "",
         )
         console.print(t)
     if r.unbudgeted:
@@ -3800,7 +3803,7 @@ def budget(
     console.print(
         "[dim]A budget follows the prices of its category's group of the CPI (finance basket), held at "
         f"{r.prices_last:%Y-%m}, unless it is fixed. Spending counts toward the budget of its deepest category that has "
-        "one. To come: recurring payments still expected this month. docs/METHOD.md §37.[/]"
+        "one." + (" To come: recurring payments still expected this month." if r.current else "") + " docs/METHOD.md §37.[/]"
     )
 
 
@@ -3881,7 +3884,7 @@ def budget_suggest(
     if not found:
         console.print("No whole month of spending yet.")
         return
-    t = table("Category", "Average>", "Typical month>", "Months with spending>", "Suggested>", "", "Budget now>")
+    t = table("Category", "Average>", "Typical>", "Months>", "Suggested>", "", "Now>")
     for g in found:
         t.add_row(
             escape(g.path), money(g.mean, 0), money(g.median, 0), f"{g.spent_in} of {g.months}", money(g.suggested, 0),
@@ -3889,10 +3892,10 @@ def budget_suggest(
         )
     console.print(t)
     console.print(
-        "[dim]A month's spending in today's prices of the category's group; typical month: the median. Suggested: the "
-        "average rounded up, so that a year of budgets covers a year of spending. Spending that comes in lumps (the "
-        "typical month under half the average) is best budgeted with --carry. Set one: finance budget set CATEGORY "
-        "AMOUNT.[/]"
+        "[dim]A month's spending in today's prices of the category's group. Typical: the median month. Months: those "
+        "with spending, of the whole months looked at. Suggested: the average rounded up, so that a year of budgets "
+        "covers a year of spending. Spending that comes in lumps (the typical month under half the average) is best "
+        "budgeted with --carry. Now: this month's budget. Set one: finance budget set CATEGORY AMOUNT.[/]"
     )
 
 
@@ -3906,6 +3909,7 @@ GOAL_MARKS = {
 @guarded
 def goal(
     ctx: typer.Context,
+    on: OnOption = None,
     draws: Annotated[int, typer.Option(help="Futures simulated (100 to 5,000)")] = 1000,
 ) -> None:
     """The goals: what is there for each now, what each needs a month, and the chance of reaching it by its month."""
@@ -3915,7 +3919,7 @@ def goal(
     from financeproject.reports.scenario import note_text
 
     with ledger(ctx) as s:
-        r = goal_report(s, draws=draws)
+        r = goal_report(s, day(on), draws=draws)
     if not r.lines:
         console.print("No goals yet. Add one: finance goal add NAME AMOUNT --by YYYY-MM")
         return

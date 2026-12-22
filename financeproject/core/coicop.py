@@ -25,22 +25,24 @@ from financeproject.core.text import fold
 class Group:
     code: str
     name: str
+    short: str
+    """For narrow tables (the command line)."""
 
 
 GROUPS: tuple[Group, ...] = (
-    Group("01", "Food and non-alcoholic beverages"),
-    Group("02", "Alcoholic beverages and tobacco"),
-    Group("03", "Clothing and footwear"),
-    Group("04", "Housing, water, electricity, gas and other fuels"),
-    Group("05", "Furnishings and household equipment"),
-    Group("06", "Health"),
-    Group("07", "Transport"),
-    Group("08", "Information and communication"),
-    Group("09", "Recreation, sport and culture"),
-    Group("10", "Education"),
-    Group("11", "Restaurants and accommodation"),
-    Group("12", "Insurance and financial services"),
-    Group("13", "Personal care and miscellaneous"),
+    Group("01", "Food and non-alcoholic beverages", "Food"),
+    Group("02", "Alcoholic beverages and tobacco", "Alcohol and tobacco"),
+    Group("03", "Clothing and footwear", "Clothing"),
+    Group("04", "Housing, water, electricity, gas and other fuels", "Housing and utilities"),
+    Group("05", "Furnishings and household equipment", "Furnishings"),
+    Group("06", "Health", "Health"),
+    Group("07", "Transport", "Transport"),
+    Group("08", "Information and communication", "Communication"),
+    Group("09", "Recreation, sport and culture", "Recreation"),
+    Group("10", "Education", "Education"),
+    Group("11", "Restaurants and accommodation", "Restaurants and hotels"),
+    Group("12", "Insurance and financial services", "Insurance and finance"),
+    Group("13", "Personal care and miscellaneous", "Personal care and other"),
 )
 CODES: tuple[str, ...] = tuple(g.code for g in GROUPS)
 _TURKISH = {
@@ -59,6 +61,7 @@ NONE = "none"
 """A category that is not in the basket: interest, taxes, money given away."""
 CHOICES: tuple[str, ...] = (*CODES, CPI, NONE)
 CHOICE_NAMES: dict[str, str] = {**NAMES, CPI: "Moves with the CPI as a whole", NONE: "Not in the basket"}
+SHORT_NAMES: dict[str, str] = {**{g.code: g.short for g in GROUPS}, CPI: "With the CPI", NONE: "Not in the basket"}
 
 # Words of category names (folded: lower case, no Turkish letters), checked in this order on the last part of the
 # name first, then on the parts above it. A word ending in "*" also matches longer words (plurals, suffixes).
@@ -170,7 +173,7 @@ def parse_choice(text: str) -> str:
         return t
     if t.isdigit() and 1 <= int(t) <= len(GROUPS):
         return f"{int(t):02d}"
-    found = [g.code for g in GROUPS if t and (t in fold(g.name) or t in _TURKISH[g.code])]
+    found = [g.code for g in GROUPS if t and (t in fold(g.name) or t in fold(g.short) or t in _TURKISH[g.code])]
     if len(found) == 1:
         return found[0]
     choices = ", ".join(f"{g.code} {g.name}" for g in GROUPS)

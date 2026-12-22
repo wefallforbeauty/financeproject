@@ -264,6 +264,8 @@ def test_chosen_groups_and_typed_choices():
     assert [coicop.parse_choice(t) for t in ("04", "4", " 13 ", "health", "Ulaştırma", "CPI", "none")] == [
         "04", "04", "13", "06", "07", "cpi", "none",
     ]
+    # the short names of the command line can be typed too
+    assert [coicop.parse_choice(coicop.SHORT_NAMES[code]) for code in coicop.CODES] == list(coicop.CODES)
     for text in ("14", "0", "e", "x"):
         with pytest.raises(ValueError, match="Unknown group"):
             coicop.parse_choice(text)

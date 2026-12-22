@@ -167,6 +167,7 @@ def test_the_goal_commands(tmp_path):
     assert "a week" in out and "worth" in out and "65,000" in out
     out = run("goal", "--draws", "100")
     assert "Goals ·" in out and "Worth (net worth)" in out and "docs/METHOD.md §38" in out
+    assert "Goals · 2031-07-01 ·" in run("goal", "--date", "2031-07-01", "--draws", "100")
     assert "Goal removed: Worth." in run("goal", "remove", "wor")
     assert "No goal is named" in run("goal", "remove", "boat", code=1)
     assert "has passed" in run("goal", "add", "Old", "5", "--by", "2020-01", code=1)
