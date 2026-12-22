@@ -1339,13 +1339,14 @@ def interface_texts() -> tuple[set[str], set[str]]:
         budgets,
         debts,
         devices,
+        goals,
         investments,
         pairing,
         reports,
         rules,
     )
 
-    for module in (reports, debts, investments, rules, devices, pairing, budgets):
+    for module in (reports, debts, investments, rules, devices, pairing, budgets, goals):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
@@ -1420,6 +1421,29 @@ def test_the_budgets_page(demo_web):
     assert "has no budget" in demo_web.get("/budgets").text
     config.save_setting("display", "language", "tr")
     assert "Bütçeler" in demo_web.get("/budgets").text
+
+
+def test_the_goals_page(demo_web):
+    page = demo_web.get("/goals").text
+    assert "Summer holiday" in page and "New car" in page and "Savings now" in page and "Half the futures by" in page
+    assert '<a href="/goals" aria-current="page">' in page and "No goals yet" not in page
+    due = add_months(month_start(TODAY), 30).strftime("%Y-%m")
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "500,000", "due": due, "counts": "worth", "note": "small"})
+    assert answer.status_code == 303 and answer.headers["location"] == "/goals"
+    page = demo_web.get("/goals").text
+    assert f"Goal added: Boat, 500,000 by {due}." in page and "counts the net worth" in page and "small" in page
+    assert post(demo_web, "/goals", {"name": "boat", "amount": "1", "due": due}).status_code == 303
+    assert "Goal changed: boat, 1 by" in demo_web.get("/goals").text
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "0", "due": due})
+    assert answer.status_code == 400 and "The amount must be more than zero." in answer.text
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "5", "due": "2020-01"})
+    assert answer.status_code == 400 and "2020-01 has passed" in answer.text and 'value="Boat"' in answer.text
+    assert post(demo_web, "/goals/remove", {"name": "boat"}).status_code == 303
+    assert "Goal removed: boat." in demo_web.get("/goals").text
+    assert post(demo_web, "/goals/remove", {"name": "boat"}).status_code == 303
+    assert "No goal is named" in demo_web.get("/goals").text
+    config.save_setting("display", "language", "tr")
+    assert "Hedefler" in demo_web.get("/goals").text
 
 
 def test_the_forecast_pages(demo_web):

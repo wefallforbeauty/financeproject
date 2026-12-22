@@ -122,6 +122,7 @@ basket_app = typer.Typer(
     help="The groups of the CPI your spending is priced by in your inflation: list them, choose one for a category."
 )
 budget_app = typer.Typer(help="Monthly budgets of categories: this month's, set one, remove one, suggestions.")
+goal_app = typer.Typer(help="Goals: an amount by a month, what is there for it, and the chance of reaching it.")
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -134,6 +135,7 @@ for sub, name in (
     (imports_app, "imports"),
     (basket_app, "basket"),
     (budget_app, "budget"),
+    (goal_app, "goal"),
 ):
     app.add_typer(sub, name=name)
 
@@ -3892,6 +3894,118 @@ def budget_suggest(
         "typical month under half the average) is best budgeted with --carry. Set one: finance budget set CATEGORY "
         "AMOUNT.[/]"
     )
+
+
+GOAL_MARKS = {
+    "likely": "[green]likely[/]", "possible": "[yellow]possible[/]", "unlikely": "[red]unlikely[/]",
+    "reached": "[green]reached[/]", "missed": "[red]missed[/]", "covered": "[green]covered[/]", "": "",
+}
+
+
+@goal_app.callback(invoke_without_command=True)
+@guarded
+def goal(
+    ctx: typer.Context,
+    draws: Annotated[int, typer.Option(help="Futures simulated (100 to 5,000)")] = 1000,
+) -> None:
+    """The goals: what is there for each now, what each needs a month, and the chance of reaching it by its month."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.reports.goals import NOTES, SAVINGS, goal_report
+    from financeproject.reports.scenario import note_text
+
+    with ledger(ctx) as s:
+        r = goal_report(s, draws=draws)
+    if not r.lines:
+        console.print("No goals yet. Add one: finance goal add NAME AMOUNT --by YYYY-MM")
+        return
+    console.print(
+        f"[bold]Goals[/] · {r.today} · savings {money(r.now['savings'], 0)} TRY, net worth {money(r.now['worth'], 0)} TRY"
+    )
+    t = table("Goal", "By", "Amount>", "There now>", "", "A month>", "Chance>", "Half reach it by", "")
+    for line in r.lines:
+        g = line.goal
+        name = escape(g.name) + ("" if g.counts == SAVINGS else " [dim](net worth)[/]")
+        t.add_row(
+            name, f"{g.due:%Y-%m}", money(line.amount, 0), money(line.have, 0), _pct(line.share, 0),
+            money(line.needed, 0) if line.months >= 0 else "", _pct(line.chance, 0) if line.chance is not None else "",
+            f"{line.when:%Y-%m}" if line.when else ("later" if line.chance is not None else ""), GOAL_MARKS[line.status],
+        )
+    console.print(t)
+    if r.error:
+        console.print(f"[yellow]No futures: {escape(r.error)}[/]")
+    else:
+        growth = r.growth["savings"]
+        console.print(
+            f"A steady {money(r.steady, 0)} a month in today's prices reaches every goal by its month. In the middle of "
+            f"the {r.draws:,} futures savings {'grow' if growth >= 0 else 'fall'} {money(abs(growth), 0)} a month, to "
+            f"{r.last:%Y-%m}."
+        )
+    for n in r.warnings:
+        console.print(f"[yellow]{escape(note_text(n.code, n.args))}[/]")
+    for code in r.notes:
+        console.print(f"[dim]{NOTES[code].format(months=r.months)}[/]")
+    console.print(
+        "[dim]Amounts are in today's prices: they grow with the CPI from the day they were set. Goals "
+        "are reached in the order of their months: the money of an earlier goal is not counted again for a later one. "
+        "Savings: cash, deposits, foreign currency, gold, funds and shares, less the debt of cards. The futures are "
+        "those of finance scenario. docs/METHOD.md §38.[/]"
+    )
+
+
+@goal_app.command("add")
+@guarded
+def goal_add(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Its name; a goal of the same name is changed")],
+    amount_text: Annotated[str, typer.Argument(metavar="AMOUNT", help="In today's prices")],
+    by: Annotated[str, typer.Option("--by", help="YYYY-MM: it is due by the month's end")],
+    worth: Annotated[bool, typer.Option("--worth", help="Count the net worth, not the savings")] = False,
+    note: Annotated[Optional[str], typer.Option(help="A note")] = None,
+) -> None:
+    """Add a goal, or change the one of that name."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.goals import SAVINGS, WORTH, set_goal
+
+    with ledger(ctx) as s:
+        row, new = set_goal(s, name, amount(amount_text), parse_month(by), WORTH if worth else SAVINGS, note)
+        console.print(
+            f"[green]Goal {'added' if new else 'changed'}: {escape(row.name)}, {money(row.amount, 0)} in today's "
+            f"prices by {row.due:%Y-%m}.[/]"
+        )
+
+
+@goal_app.command("remove")
+@guarded
+def goal_remove(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Its name, or a part of it no other goal has")],
+) -> None:
+    """Remove a goal."""
+    from financeproject.reports.goals import remove_goal
+
+    with ledger(ctx) as s:
+        removed = remove_goal(s, name)
+    console.print(f"[green]Goal removed: {escape(removed)}.[/]")
+
+
+@goal_app.command("list")
+@guarded
+def goal_list(ctx: typer.Context) -> None:
+    """Every goal as it was set."""
+    from financeproject.reports.goals import goal_rows
+
+    with ledger(ctx) as s:
+        rows = goal_rows(s)
+        t = table("Goal", "By", "Amount>", "In prices of", "Counts", "Note")
+        for g in rows:
+            t.add_row(
+                escape(g.name), f"{g.due:%Y-%m}", money(g.amount, 0), str(g.priced), g.counts, escape(g.note or ""),
+            )
+    if not rows:
+        console.print("No goals yet.")
+        return
+    console.print(t)
 
 
 def main() -> None:

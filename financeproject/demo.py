@@ -333,7 +333,7 @@ def build_demo(
             count += 1
         month = add_months(month, 1)
         index += 1
-    add_demo_plans(session, start)
+    add_demo_plans(session, start, end)
     return DemoSummary(start, end, count, skipped)
 
 
@@ -347,13 +347,23 @@ DEMO_BUDGETS = (
 )
 """The demo household's budgets, from its first month on, following their prices."""
 
+DEMO_GOALS = (
+    # name, amount in the prices of the last day, months after the last day's
+    ("Summer holiday", 90000, 7),
+    ("New car", 1150000, 24),
+)
+"""The demo household's goals."""
 
-def add_demo_plans(session: Session, start: date) -> None:
-    """The demo household's budgets."""
+
+def add_demo_plans(session: Session, start: date, end: date) -> None:
+    """The demo household's budgets and goals."""
     from financeproject.reports.budgets import PRICES, set_budget
+    from financeproject.reports.goals import set_goal
 
     for path, amount, carry in DEMO_BUDGETS:
         set_budget(session, path, Decimal(amount), month_start(start), PRICES, carry)
+    for name, amount, months in DEMO_GOALS:
+        set_goal(session, name, Decimal(amount), add_months(month_start(end), months), today=end)
 
 
 @dataclass

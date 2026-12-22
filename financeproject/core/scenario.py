@@ -406,6 +406,9 @@ class Holding:
     liquid: bool = False
     """Usable the same day: it counts as cash."""
     label: str = ""
+    ready: bool = False
+    """Within reach in days (liquidity tier 1, or the debt of a card or an overdraft): it counts toward savings with
+    the cash."""
 
 
 @dataclass(frozen=True)
@@ -431,6 +434,11 @@ class Household:
     loans: tuple[LoanPath, ...] = ()
 
     @property
+    def savings(self) -> float:
+        """The cash and the holdings within reach in days on the origin."""
+        return self.cash + sum(h.value for h in self.holdings if h.liquid or h.ready)
+
+    @property
     def worth(self) -> float:
         """Net worth on the origin."""
         owed = sum(loan.owed * loan.rate_on_origin for loan in self.loans)
@@ -453,6 +461,9 @@ class Projection:
     """Line → what flowed in each month: (draws, months)."""
     start_cash: float = 0.0
     start_worth: float = 0.0
+    savings: np.ndarray | None = None
+    """The cash, the holdings within reach in days and what was invested: what goals count."""
+    start_savings: float = 0.0
 
     @property
     def real_worth(self) -> np.ndarray:
@@ -461,6 +472,10 @@ class Projection:
     @property
     def real_cash(self) -> np.ndarray:
         return self.cash / self.prices
+
+    @property
+    def real_savings(self) -> np.ndarray:
+        return (self.cash if self.savings is None else self.savings) / self.prices
 
 
 def project(
@@ -492,14 +507,19 @@ def project(
     }
     cash = cash_lira.copy()
     worth = cash_lira.copy()
+    savings = cash_lira.copy()
     for h in household.holdings:
         value = h.value * moves[h.moves]
         worth = worth + value
         if h.liquid:
             cash = cash + value
+        if h.liquid or h.ready:
+            savings = savings + value
     if investing is not None:
         # every month's purchases keep their value in today's prices from that month on
-        worth = worth + prices * np.cumsum(investing / prices, axis=1)
+        bought = prices * np.cumsum(investing / prices, axis=1)
+        worth = worth + bought
+        savings = savings + bought
     for loan in household.loans:
         left = np.broadcast_to(np.array(loan.left, dtype=float), (n, months)) * loan.rate_on_origin
         if loan.unit in ("USD", "EUR"):
@@ -507,7 +527,8 @@ def project(
         worth = worth - left
     return Projection(
         g, cash, worth, prices, usd, moves["gold"], {k: np.broadcast_to(v, (n, months)) for k, v in flows.items()},
-        household.cash + sum(h.value for h in household.holdings if h.liquid), household.worth,
+        household.cash + sum(h.value for h in household.holdings if h.liquid), household.worth, savings,
+        household.savings,
     )
 
 

@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_macros.html" import error_box, share_bar with context %}
+{% block title %}{{ _("Goals") }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Goals") }}</h1><p>{{ _("An amount to have by a month: what is there for it now, what it needs a month and the chance of reaching it.") }}</p></div></header>
+{{ error_box(error) }}
+
+{% if lines %}
+<section class="grid three">
+  <article class="card stat">
+    <h2 class="label">{{ _("Savings now") }}</h2>
+    <p class="stat-value">{{ money(r.now[SAVINGS], 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("net worth {amount}", amount=money(r.now[WORTH], 0)) }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("A month for every goal") }}</h2>
+    <p class="stat-value">{{ money(r.steady, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("in today's prices, from now to each goal's month") }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Savings a month") }}</h2>
+    {% if growth is not none %}
+    <p class="stat-value">{{ signed(growth, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("in the middle of {n} futures, to {month}", n=money(r.draws, 0), month=r.last.strftime("%Y-%m")) }}</p>
+    {% else %}
+    <p class="stat-value">—</p>
+    <p class="delta">{{ r.error or _("no goal in the months the futures run") }}</p>
+    {% endif %}
+  </article>
+</section>
+
+{% for text in notes %}<div class="alert warning mb"><span class="icon" aria-hidden="true">!</span><div class="text">{{ text }}</div></div>{% endfor %}
+
+<article class="card flush mb">
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Goal") }}</th><th>{{ _("By") }}</th><th class="num">{{ _("Amount") }}</th><th class="num">{{ _("There now") }}</th><th class="num">{{ _("A month") }}</th><th class="num">{{ _("Chance") }}</th><th>{{ _("Half the futures by") }}</th></tr></thead>
+    <tbody>
+      {% for item in lines %}{% set line = item.line %}{% set g = line.goal %}
+      <tr>
+        <td><span class="desc">{{ g.name }}</span>
+          {% if g.counts == WORTH %}<span class="sub">{{ _("counts the net worth") }}</span>{% endif %}
+          {% if g.note %}<span class="sub">{{ g.note }}</span>{% endif %}
+        </td>
+        <td>{{ g.due.strftime("%Y-%m") }}</td>
+        <td class="num">{{ money(line.amount, 0) }}</td>
+        <td class="num">{{ money(line.have, 0) }}{{ share_bar(line.share) }}</td>
+        <td class="num">{% if line.months >= 0 %}{{ money(line.needed, 0) }}{% endif %}</td>
+        <td class="num">{% if line.chance is not none %}{{ percent(line.chance, 0) }}{% endif %}
+          {% if item.status %}<span class="badge {{ item.tone }}">{{ item.status }}</span>{% endif %}</td>
+        <td>{% if line.when %}{{ line.when.strftime("%Y-%m") }}{% elif line.chance is not none %}{{ _("later than {month}", month=r.last.strftime("%Y-%m")) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</article>
+{% else %}
+<article class="card mb">
+  <h2>{{ _("No goals yet") }}</h2>
+  <p class="small">{{ _("A goal is an amount in today's prices by a month: a holiday, a car, a fund for bad days. Here you see what is there for each, what each needs a month, and in how many of the futures of the scenarios it is reached.") }}</p>
+</article>
+{% endif %}
+
+<details class="more" {% if error or not lines %}open{% endif %}>
+  <summary>{{ _("Add or change a goal") }}</summary>
+  <form class="filters compact stack" method="post" action="/goals">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="filters compact">
+      <label class="field" title="{{ _('A goal of the same name is changed.') }}"><span>{{ _("Name") }}</span><input type="text" name="name" maxlength="100" value="{{ form.get('name', '') }}" required></label>
+      <label class="field"><span>{{ _("Amount in today's prices") }}</span><input type="text" inputmode="decimal" name="amount" value="{{ form.get('amount', '') }}" required></label>
+      <label class="field"><span>{{ _("By") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="due" min="{{ this_month }}" value="{{ form.get('due', '') }}" required></label>
+    </div>
+    <div class="filters compact">
+      <label class="field"><span>{{ _("What reaches it") }}</span><select name="counts">
+        <option value="{{ SAVINGS }}" {% if form.get('counts') != WORTH %}selected{% endif %}>{{ _("Savings") }}</option>
+        <option value="{{ WORTH }}" {% if form.get('counts') == WORTH %}selected{% endif %}>{{ _("Net worth") }}</option>
+      </select></label>
+      <label class="field"><span>{{ _("Note") }}</span><input type="text" name="note" value="{{ form.get('note', '') }}"></label>
+      <button class="btn primary" type="submit">{{ _("Save") }}</button>
+    </div>
+  </form>
+</details>
+
+{% if rows %}
+<details class="more">
+  <summary>{{ _("All goals as they were set") }}</summary>
+  <article class="card flush mb">
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Goal") }}</th><th>{{ _("By") }}</th><th class="num">{{ _("Amount") }}</th><th>{{ _("In prices of") }}</th><th></th></tr></thead>
+      <tbody>
+        {% for g in rows %}
+        <tr>
+          <td>{{ g.name }}</td>
+          <td>{{ g.due.strftime("%Y-%m") }}</td>
+          <td class="num">{{ money(g.amount, 0) }}</td>
+          <td>{{ g.priced.isoformat() }}</td>
+          <td><form method="post" action="/goals/remove">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="name" value="{{ g.name }}">
+            <button class="btn ghost small" type="submit">{{ _("Remove") }}</button>
+          </form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </article>
+</details>
+{% endif %}
+
+<details class="more">
+  <summary>{{ _("How this is made") }}</summary>
+  <div class="card">
+    <p class="small">{{ _("Amounts are in today's prices: a goal's amount grows with the CPI from the day it was set. Goals are reached in the order of their months: the money of an earlier goal, spent or kept, is not counted again for a later one, so a goal is reached when what it counts covers it and the goals before it. Savings are the cash, deposits, foreign currency, gold, funds and shares, less the debt of cards and overdrafts, with what the plan invests; the net worth adds everything else and takes off the loans.") }}</p>
+    <p class="small">{{ _("A month: what to put aside every month from now, in today's prices, to reach a goal and those before it by its month. Chance: the share of the futures of the scenarios (without any what-if) in which what the goal counts covers it at its month's end. Half the futures by: the month by which half of them reach it.") }}</p>
+  </div>
+</details>
+{% endblock %}
