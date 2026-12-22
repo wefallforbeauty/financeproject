@@ -1,4 +1,4 @@
-# Method (version 08)
+# Method (version 09)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -1709,7 +1709,9 @@ What the household holds and owes on the origin (all owners', valued as in §3) 
 
 What the household puts into other assets with no schedule (the "investing" line of §33: a fund bought, gold put
 aside) leaves cash and keeps its value in today's prices from that month on. Net worth is all of it together, also
-in dollars and in grams of gold at the end of each month.
+in dollars and in grams of gold at the end of each month. The savings that goals count (§38) are the lira cash with
+what is within reach in days (liquidity tiers 0 and 1: foreign currency, deposits, gold, funds, shares) and what was
+invested, less the debts of cards and overdrafts.
 
 **Cash at the policy rate.** The lira that collects in cash is taken to be kept at the policy rate, as §29 takes it:
 left at no interest it would lose a quarter of its value a year at today's inflation, which a household that saves
@@ -1877,6 +1879,217 @@ drawn. Gold and the dollar drift as the central path says, not as they did. The 
 household, and in a future the household's draws do not depend on its markets but through prices. The inputs of
 §35.9 are independent, and in a crisis they are not.
 
+## 36. Your inflation
+
+The CPI is the change in the price of the average household's basket. A household that spends more of its money on
+rent, or on food, than the average one meets another inflation (Hobijn & Lagakos 2005; Kaplan & Schulhofer-Wohl
+2017; Jaravel 2021). `finance inflation` (Reports → Your inflation) weighs the prices of the CPI's groups by the
+household's own spending, as TurkStat weighs them by the spending of all households.
+
+### 36.1 The groups and their prices
+
+From 2026 the CPI has thirteen groups of spending (COICOP 2018, §5.1). Their monthly changes since February 2005 and
+their weights of 2025 and 2026 come from the "Prices" workbook of the Ministry of Treasury and Finance, which copies
+TurkStat's figures (docs/DATA_SOURCES.md). A copy is shipped with the program, and `finance price update` brings the
+latest. The level of each group is chained from its monthly changes, as in §5.2.
+
+TurkStat's index is linked every December: within a year,
+
+$$\frac{I_t}{I_D} = \sum_g w_g \frac{I_{g,t}}{I_{g,D}}$$
+
+with $D$ the December before and $w_g$ the weights of the year. Rebuilt so from the groups, the CPI of 2025 is
+within 0.00001 points of the published one (where the December before is 100), and that of 2026 within 0.016 points:
+the months of 2026 are published with two decimals. The headline column's monthly changes differ from those of the
+TCMB copy (§5.2) by 0.0051 points at most, in all 260 months both have (February 2005 to September 2026). A workbook
+whose groups miss its own headline by more than 0.1 points is not stored.
+
+### 36.2 A group for every category
+
+Each expense category gets a group: the one chosen for it (`finance basket set`, or the fold "Your basket" of
+Reports → Your inflation); else the one chosen for a name above it (a choice for Food holds for Food:Groceries);
+else one guessed from the words of its name, in English or Turkish (groceries and market are food, rent and
+electricity housing, fuel and benzin transport, and so on); else none, and its spending moves with the CPI as a
+whole. Two choices are not groups: "moves with the CPI as a whole", and "not in the basket", for what the CPI does
+not price as consumption: interest and the fees of loans, taxes, fines, money given away (guessed from faiz, kredi,
+vergi, ceza, bağış and their English words). Spending without a category moves with the CPI.
+
+### 36.3 The basket of each year
+
+The share $s_g$ of group $g$ is what the household spent in it in the months of the basket, over all it spent in
+them, what is not in the basket left out. As TurkStat weighs a year by the spending of years before it, the index of
+a year $Y$ weighs prices by the household's spending of the year before when the ledger has all twelve of its
+months; otherwise by the ledger's first twelve whole months, or all of them if there are fewer (three at least). The
+months before the ledger are priced with its first basket, and a note says so.
+
+The shares are carried to the prices of the December the year links at, which makes the index a Lowe index (IMF et
+al. 2020):
+
+$$w_g = \frac{s_g I_{g,D} / \bar I_g}{\sum_h s_h I_{h,D} / \bar I_h}, \qquad \bar I_g = \frac{1}{n} \sum_{m \in B} I_{g,m}$$
+
+with $B$ the $n$ months of the basket. They weigh the groups' prices as in §36.1, from one December to the next, and
+the index is chained across the Decembers. Your inflation in a month is the change over the twelve months to it,
+$I_t / I_{t-12} - 1$, shown with the CPI's month by month from the ledger's first whole month, or from 24 months
+back when that is later, and for 60 months at most. The months not published yet are held at the last one, as
+everywhere in the program (§5.4).
+
+### 36.4 What each group adds
+
+A change of twelve months that crosses a December is split as Eurostat splits the HICP's (Ribe 1999). With $D$ the
+December between, $D'$ the December before the month twelve months back, $w'$ the weights of that month's year, and
+
+$$a_g = \frac{w'_g (I_{g,D} - I_{g,t-12}) / I_{g,D'}}{\sum_h w'_h I_{h,t-12} / I_{h,D'}}, \qquad b_g = w_g \Bigl(\frac{I_{g,t}}{I_{g,D}} - 1\Bigr), \qquad A = 1 + \sum_g a_g$$
+
+the change is $R = \sum_g (a_g + A b_g)$, and $a_g + A b_g$ is what group $g$ adds to it. The same is done for the
+CPI with TurkStat's weights, when the workbook has those of the years the twelve months span (it has the weights of
+2025 and 2026). The table gives each group's share in the household's basket and in the CPI's, its change in prices
+over the twelve months, and what it adds to each.
+
+### 36.5 What the checks showed
+
+The tests rebuild the CPI from the groups shipped with the program; check a chained index and its parts against
+figures worked out by hand across a December; carry shares to a December's prices; compare a whole year's basket
+with an index computed by hand; start a ledger in the middle of a year; read the ministry's workbook from a sample,
+refuse one whose groups do not add up and prefer the shipped copy to a stored one that is older; and guess the
+groups of 29 category names in both languages. In the demo household of the README the rent is half of the basket:
+its inflation over the year to November 2026 was 33.9 %, the CPI's 30.1 %.
+
+### 36.6 What it does not know
+
+The prices are the country's average prices of each group: not those of the household's own shops, brands and city,
+nor of its own basket within a group, where most of what sets households' inflations apart lies (Kaplan &
+Schulhofer-Wohl 2017). A rent rises once a year, when the contract is renewed, while the group's index rises a
+little every month: over twelve months they come closer. The basket is fixed for a year, as the CPI's is: a
+household that buys less of what became dearer meets a little less inflation than the index says (IMF et al. 2020).
+Thirteen groups are coarse: bread and meat are in one.
+
+## 37. Budgets
+
+A budget is what a category may spend in a month (`finance budget`, the Budgets page). People keep such budgets in
+their heads for categories of spending, and once one is used up they buy less of what belongs to it (Heath & Soll
+1996). Written down, a budget can also follow prices and carry what is left over.
+
+### 37.1 A budget and its months
+
+A budget belongs to an expense category, or to a name above categories (Expenses:Food, for groceries and restaurants
+alike), from a month on; a row of a later month changes it from then. The spending is that of the income statement
+(§10): each posting in lira on its own day. It counts toward the budget of its deepest category that has one, and
+only toward it: with budgets on Food and on Food:Restaurants, the restaurants count toward the second and the
+groceries toward the first. What the categories without a budget spent is shown apart.
+
+### 37.2 Prices
+
+Unless it is fixed in lira, a budget grows with the prices of its category's group (§36.2; with the CPI's when the
+category has none). In month $m$ it is
+
+$$B_m = B \frac{I_{g,m}}{I_{g,s}}$$
+
+with $B$ the amount set and $s$ its first month, the months not published yet held at the last one. Set at 10,000 a
+month, it buys in every month what 10,000 bought then. A rent with a contract, or an installment, is better fixed.
+
+### 37.3 Carry-over
+
+With carry-over, what is left at a month's end, or what was overspent, is added to the next month's budget:
+$L_m = B_m + L_{m-1} - S_m$, with $S_m$ the spending of month $m$, from the budget's first month on. A row without
+carry-over starts afresh, and so does every month of a budget without it.
+
+### 37.4 This month
+
+In the current month the recurring payments of §13 still expected before its end count toward their budgets: on the
+days their series give from today on, at their typical amounts, and a payment whose day has passed this month but
+which is not in the ledger yet, unless it is late (§13). A budget is **over** when its spending is more than what it
+has, **tight** when what is still to come does not fit in what is left, and **ok** otherwise.
+
+### 37.5 Suggestions
+
+For every category at depth 2 (Expenses:Food; `--depth 3` for Expenses:Food:Groceries) that spent in the last twelve
+whole months, the spending of each month is carried to today's prices of its group, $x_m I_{g,0} / I_{g,m}$ with $0$
+the current month, and their average is rounded up to two significant digits (2,347 to 2,400): a year of such
+budgets covers a year of the same spending. The typical month, the median, is shown with it. When the typical month
+is under half the average the spending comes in lumps (a laptop, a yearly fee), and the budget is suggested with
+carry-over, so that the months without spending save for the month with it.
+
+### 37.6 What the checks showed
+
+The tests set budgets on a category and on a name above it and count each payment once, toward the deepest; grow a
+budget with its group's index; carry an overspending of 1,000 a month into one of 3,000 by the third month; raise a
+budget from a later month; count a payment still to come before its day and after it; and work the suggestions out
+by hand, the rounding included.
+
+### 37.7 What it does not know
+
+A purchase counts in the month it is recorded: a card purchase when it is made, not when the card is paid, and one
+in installments in full on its day, as §11 books it. A refund lowers the spending of its month. Spending in other
+currencies counts at its value in lira on its day. A budget follows the country's prices of its group, not the
+household's own.
+
+## 38. Goals
+
+A goal is an amount to have by a month: a holiday, a car, a fund for bad days (`finance goal`, the Goals page). Two
+things are asked of it: how much to put aside a month to reach it, and in how many of the futures of the scenarios
+(§35) it is reached. Each goal is then an account of its own, with an amount to reach and a chance of missing it, as
+in investing for goals (Das, Markowitz, Scheid & Statman 2010).
+
+### 38.1 In today's prices
+
+A goal's amount is in the prices of the day it was set, and it grows with the CPI from then (§5.4: held at the last
+month published). In each future it grows with that future's prices.
+
+### 38.2 One after another
+
+The goals are taken in the order of their months, then of their names. The money of an earlier goal, spent or kept,
+is not counted again for a later one: spent, it is not there any more; kept, it is not to be spent. So whether a
+goal is spent (a holiday) or kept (a fund for bad days) does not change the figures, and it is not asked. With $a_j$
+the amounts in today's prices, $C_k = \sum_{j \le k} a_j$ and $M$ what goal $k$ counts on the day, goal $k$ has now
+
+$$h_k = \min\bigl(\max(M - C_{k-1}, 0), a_k\bigr)$$
+
+what is left after the goals before it, up to its own amount. A goal counts the household's **savings**, or its
+**net worth** when it is set so (`--worth`). The savings are the cash and what is within reach in days (foreign
+currency, deposits, gold, funds and shares: liquidity tiers 0 and 1, §6), less the debts of cards and overdrafts;
+the net worth is everything, less every debt.
+
+### 38.3 A month
+
+With $m_k$ the whole months after this one up to the goal's (one at least), reaching goal $k$ on time with the goals
+before it takes
+
+$$\frac{\max(C_k - M, 0)}{m_k}$$
+
+a month in today's prices, if what is put aside keeps its value. A steady amount that reaches every goal on time is
+the largest of these.
+
+### 38.4 The chance
+
+The futures are those of §35 from the day, without any what-if: 1,000 of them (`--draws`), each running a year past
+the last goal's month, 60 months at most. In them the savings also take what the plan invests (§35.6). In a future,
+goal $k$ is reached by its month when, at the end of that month $t_k$,
+
+$$M_k(t_k) \ge C_k \frac{P(t_k)}{P(0)}$$
+
+with $M_k$ the future's savings, or net worth, and $P$ its prices. The chance is the share of the futures in which
+it is; "half the futures by" is the month by which half of them have reached it (the median of the first month, from
+the goal's own on, in which they cover it), or "later" when fewer than half have by the last month. A future that
+misses an earlier goal keeps its money for it, and the later goals wait: as $C_k$ is at least $C_j$ for every
+earlier goal $j$, a future that reaches goal $k$ in a month has reached every earlier goal by then. With the goals
+come the savings on the day and what they grow a month in today's prices in the middle future, to the last month.
+
+### 38.5 What the checks showed
+
+The tests work four made-up futures out by hand: the order of three goals, what there is for each and what each
+needs a month, chances of 1, 1/4 and 1/4, and the months by which half the futures reach them; an amount grown with
+the CPI since it was set, and with the prices of each future; a goal past its month and one beyond the futures. On
+the household of the tests the figures are the same for the same seed, and a dearer car is reached in no more of the
+futures. On the demo household of the README, whose savings grow 32,359 a month in the middle future, a car by
+September 2028 after a holiday needs 23,048, 31,381 or 39,715 a month as it costs 1.1, 1.3 or 1.5 million, and it is
+reached in 90 %, 51 % and 15 % of the futures: about half of them when it needs what the savings grow.
+
+### 38.6 What it does not know
+
+The household does not change as a goal comes near: it neither saves more nor spends less, nor sells anything for
+it; it puts aside what its plan does. What is set aside keeps its value in today's prices, deposits at the policy
+rate (§35.6), and each goal before is taken off at its amount in the prices of the month. Taxes and the costs of
+selling are not counted. A goal more than 60 months away gets no chance.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
@@ -1901,6 +2114,7 @@ household, and in a future the household's draws do not depend on its markets bu
 - Cleveland, W. S., & McGill, R. (1984). Graphical perception: Theory, experimentation, and application to the development of graphical methods. *Journal of the American Statistical Association*, 79(387), 531–554.
 - Cooper, D., Santesson, S., Farrell, S., Boeyen, S., Housley, R., & Polk, W. (2008). Internet X.509 Public Key Infrastructure Certificate and Certificate Revocation List (CRL) Profile. RFC 5280. IETF.
 - Cornuéjols, G., & Tütüncü, R. (2007). *Optimization Methods in Finance*. Cambridge University Press.
+- Das, S., Markowitz, H., Scheid, J., & Statman, M. (2010). Portfolio optimization with mental accounts. *Journal of Financial and Quantitative Analysis*, 45(2), 311–334.
 - Davies, L., & Gather, U. (1993). The identification of multiple outliers. *Journal of the American Statistical Association*, 88(423), 782–792.
 - Dawid, A. P. (1984). Present position and potential developments: Some personal views. Statistical theory: The prequential approach. *Journal of the Royal Statistical Society, Series A*, 147(2), 278–292.
 - DeMiguel, V., Garlappi, L., & Uppal, R. (2009). Optimal versus naive diversification: How inefficient is the 1/N portfolio strategy? *Review of Financial Studies*, 22(5), 1915–1953.
@@ -1919,22 +2133,27 @@ household, and in a future the household's draws do not depend on its markets bu
 - Gümrük ve Ticaret Bakanlığı (2015). Tüketici Kredisi Sözleşmeleri Yönetmeliği. *Resmî Gazete* 29363, 22 May 2015 (the annual cost rate).
 - Hahn, G. J., & Meeker, W. Q. (1991). *Statistical Intervals: A Guide for Practitioners*. Wiley.
 - He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
+- Heath, C., & Soll, J. B. (1996). Mental budgeting and consumer decisions. *Journal of Consumer Research*, 23(1), 40–52.
 - Hirschman, A. O. (1964). The paternity of an index. *American Economic Review*, 54(5), 761.
+- Hobijn, B., & Lagakos, D. (2005). Inflation inequality in the United States. *Review of Income and Wealth*, 51(4), 581–606.
 - Homma, T., & Saltelli, A. (1996). Importance measures in global sensitivity analysis of nonlinear models. *Reliability Engineering & System Safety*, 52(1), 1–17.
 - Hyndman, R. J., & Athanasopoulos, G. (2021). *Forecasting: Principles and Practice* (3rd ed.). OTexts. https://otexts.com/fpp3/
 - IFRS Foundation. IAS 7 *Statement of Cash Flows* (classification into operating, investing and financing activities; §28, the effect of exchange rate changes on cash).
 - Iglewicz, B., & Hoaglin, D. C. (1993). *How to Detect and Handle Outliers*. ASQC Basic References in Quality Control: Statistical Techniques, vol. 16. ASQC Quality Press.
+- IMF, ILO, Eurostat, UNECE, OECD, & World Bank (2020). *Consumer Price Index Manual: Concepts and Methods*. International Monetary Fund.
 - Ishigami, T., & Homma, T. (1990). An importance quantification technique in uncertainty analysis for computer models. *Proceedings of the First International Symposium on Uncertainty Modeling and Analysis (ISUMA '90)*, 398–403. IEEE.
 - Israelsen, C. L. (2005). A refinement to the Sharpe ratio and information ratio. *Journal of Asset Management*, 5(6), 423–427.
 - Jaccard, P. (1912). The distribution of the flora in the alpine zone. *New Phytologist*, 11(2), 37–50.
 - Jackson, C., Barth, A., Bortz, A., Shao, W., & Boneh, D. (2009). Protecting browsers from DNS rebinding attacks. *ACM Transactions on the Web*, 3(1), article 2.
 - Jagannathan, R., & Ma, T. (2003). Risk reduction in large portfolios: Why imposing the wrong constraints helps. *Journal of Finance*, 58(4), 1651–1683.
 - Jansen, M. J. W. (1999). Analysis of variance designs for model output. *Computer Physics Communications*, 117(1–2), 35–43.
+- Jaravel, X. (2021). Inflation inequality: Measurement, causes, and policy implications. *Annual Review of Economics*, 13, 599–629.
 - Jobson, J. D., & Korkie, B. M. (1981). Performance hypothesis testing with the Sharpe and Treynor measures. *Journal of Finance*, 36(4), 889–908.
 - Joe, S., & Kuo, F. Y. (2008). Constructing Sobol sequences with better two-dimensional projections. *SIAM Journal on Scientific Computing*, 30(5), 2635–2654.
 - Jorion, P. (1986). Bayes–Stein estimation for portfolio analysis. *Journal of Financial and Quantitative Analysis*, 21(3), 279–292.
 - Jorion, P. (2007). *Value at Risk: The New Benchmark for Managing Financial Risk* (3rd ed.). McGraw-Hill.
 - Juster, F. T., Lupton, J. P., Smith, J. P., & Stafford, F. (2006). The decline in household saving and the wealth effect. *Review of Economics and Statistics*, 88(1), 20–27.
+- Kaplan, G., & Schulhofer-Wohl, S. (2017). Inflation at the household level. *Journal of Monetary Economics*, 91, 19–38.
 - Kellison, S. G. (2009). *The Theory of Interest* (3rd ed.). McGraw-Hill/Irwin.
 - Künsch, H. R. (1989). The jackknife and the bootstrap for general stationary observations. *Annals of Statistics*, 17(3), 1217–1241.
 - Kupiec, P. H. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*, 3(2), 73–84.
@@ -1965,6 +2184,7 @@ household, and in a future the household's draws do not depend on its markets bu
 - Portfolio Performance. Time-weighted rate of return (TTWROR). https://help.portfolio-performance.info/en/concepts/performance/time-weighted
 - Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (1992). *Numerical Recipes in C: The Art of Scientific Computing* (2nd ed.). Cambridge University Press.
 - Rekhter, Y., Moskowitz, B., Karrenberg, D., de Groot, G. J., & Lear, E. (1996). Address Allocation for Private Internets. RFC 1918. IETF.
+- Ribe, M. (1999). *Effects of subcomponents on chained price indices like the HICPs and the MUICP*. Statistics Sweden.
 - Rogoff, K. (1996). The purchasing power parity puzzle. *Journal of Economic Literature*, 34(2), 647–668.
 - Romano, Y., Patterson, E., & Candès, E. (2019). Conformalized quantile regression. *Advances in Neural Information Processing Systems*, 32.
 - Rousseeuw, P. J., & Croux, C. (1993). Alternatives to the median absolute deviation. *Journal of the American Statistical Association*, 88(424), 1273–1283.

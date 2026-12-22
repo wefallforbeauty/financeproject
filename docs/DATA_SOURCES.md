@@ -185,7 +185,7 @@ the program stops with a clear error.
 - **Check:** within a year, TurkStat's CPI is its groups chained with the
   year's weights from the December before (METHOD §36.1). The program rebuilds
   the CPI so before it stores anything: in the copy shipped the rebuilt CPI
-  is the CPI to 0.0001 points in 2025 and to 0.016 points in 2026, where the
+  is the CPI to 0.00001 points in 2025 and to 0.016 points in 2026, where the
   rounding of the published changes shows. An update whose groups miss it by
   more than 0.1 points (a column moved) is not stored, and the update says so.
 - **Use:** the personal inflation of the household (METHOD §36) and budgets

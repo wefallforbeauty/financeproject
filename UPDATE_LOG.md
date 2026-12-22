@@ -1,5 +1,105 @@
 # Update log
 
+## 09 (2026-12-22)
+
+Pull request #16. Version 09 turns to the household's own prices and plans: its
+inflation, as its own spending weighs the prices of the CPI's groups; budgets
+for its categories that follow those prices; and goals, with what each needs a
+month and the chance of reaching it over the futures of 08.
+
+### Your inflation (`finance inflation`, `finance basket`, Reports → Your inflation)
+
+- **The CPI's thirteen groups** (COICOP 2018) month by month since February
+  2005, and their weights of 2025 and 2026, from the monthly prices workbook of
+  the Ministry of Treasury and Finance, which copies TurkStat's figures. A copy
+  ships with the package; `finance price update` (alone: `--only groups`)
+  brings the newer months. Nothing is stored unless the groups rebuild the
+  workbook's own CPI to 0.1 points.
+- **The household's basket:** each year's index weighs the groups by the
+  household's spending of the year before when the ledger holds all of it, else
+  by its first twelve whole months; the shares are carried to the prices of the
+  December the year links at, and the index is chained every December, as
+  TurkStat's.
+- **The figures:** the household's inflation over twelve months next to the
+  CPI's, month by month; each group's weight in the household's basket and in
+  the CPI's, its change in prices, and what it adds to each change, across the
+  December link (Ribe's contributions).
+- **A group for every category:** the one chosen (`finance basket set`, or the
+  fold "Your basket"), the one of a name above it, or one guessed from the
+  words of its name in English or Turkish. Interest, taxes, fines and donations
+  are left out of the basket; what cannot be told moves with the CPI.
+
+### Budgets (`finance budget`, Budgets)
+
+- **An amount a month** for a category or for a name above categories, from a
+  month on; a row from a later month changes it. Spending counts toward the
+  deepest category that has a budget, and only toward it.
+- **Prices and carry-over:** a budget follows the prices of its category's
+  group unless it is fixed in lira; with carry-over, what is left or overspent
+  goes into the next month.
+- **This month:** the recurring payments still expected before the month's end
+  count toward their budgets, and a budget is ok, tight (what is still to come
+  does not fit in what is left) or over.
+- **Suggestions** from the last twelve whole months in today's prices: the
+  average month rounded up to two significant digits, with carry-over for
+  spending that comes in lumps. In the interface one click takes a suggestion.
+
+### Goals (`finance goal`, Goals)
+
+- **An amount by a month,** in today's prices: it grows with the CPI from the
+  day it was set. Goals take their turn in the order of their months, and the
+  money of an earlier goal is not counted again for a later one.
+- **What is there for each now,** out of the savings (cash, deposits, foreign
+  currency, gold, funds and shares, less the debts of cards and overdrafts) or
+  the net worth, and what each needs a month to be there in time; a steady
+  amount that reaches every goal.
+- **The chance** of reaching each over the thousand futures of the scenarios:
+  in how many of them, at the end of its month, the savings cover it and the
+  goals before it, in that future's prices; and the month by which half of them
+  do. The forecast's warnings come with it (an old ledger, a short one);
+  `--date` looks from another day.
+
+### In the interface
+
+- **Reports → Your inflation**, **Budgets** and **Goals**, with the details
+  folded away: the group of each category, setting a budget, the suggestions,
+  every budget with its changes, adding a goal, and how each is made. Turkish
+  translations for every new text (148).
+
+### The method
+
+- METHOD §36 (your inflation: the chained index, the basket of each year, what
+  each group adds), §37 (budgets) and §38 (goals), with 7 new references.
+- **A correction to 08:** METHOD §35.2 gave the dollar's rise and that of
+  prices since 2005 (18.1 and 18.3 % a year) as support for the central path,
+  on which the lira keeps its real value against the dollar. With inflation
+  abroad at 2 %, parity would have had the dollar rise about 16 % a year: the
+  lira lost about 2 % a year of its real value against it, and the central path
+  takes the dollar that much too low. §35.2 and §35.10 say so now; the program
+  is unchanged.
+
+### Also
+
+- On the command line the groups have short names (Food, Housing and utilities,
+  ...), which can be typed as well, and the new tables fit a terminal.
+- The household of the scenarios tells what is within reach in days (liquidity
+  tiers 0 and 1) from the rest, for the savings of the goals.
+- The demo household has five budgets and two goals.
+
+### Tests
+
+- 649 tests (592 before). New: the copy shipped rebuilds the CPI; a chained
+  index and its parts across a December against figures worked out by hand;
+  shares carried to a December's prices; a whole year's basket against an index
+  computed by hand; a ledger that starts late, too little spending, only
+  interest; the groups of 29 category names guessed in both languages; the
+  ministry's workbook read from a sample, and refused when its groups do not
+  add up; budgets with carry-over, a raise from a later month and payments
+  still to come, worked out by hand; the suggestions and their rounding; goals
+  over made-up futures whose chances are known, amounts growing with prices,
+  goals past and beyond the futures, the same futures for the same seed; the
+  commands and the three pages in English and Turkish.
+
 ## 08 (2026-12-22)
 
 Pull request #15. Version 08 asks what could come: the household's cash and net
