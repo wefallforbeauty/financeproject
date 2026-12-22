@@ -189,14 +189,16 @@ def december(year: int) -> date:
 def price_updated(shares: Mapping[str, float], levels: Mapping[str, Mapping[date, float]], months: Iterable[date],
                   link: date) -> dict[str, float]:
     """Shares of spending over ``months``, carried to the prices of the ``link`` month (a Lowe index's weights):
-    w_g ∝ s_g · I_g,link / mean(I_g over the months). Shares of groups without an index are left out."""
+    w_g ∝ s_g · I_g,link / mean(I_g over the months). Months after an index's last are at its last level (prices
+    not published yet are held, as everywhere in the program); shares of groups without an index are left out."""
     months = list(months)
     out = {}
     for g, s in shares.items():
         index = levels.get(g)
         if s <= 0 or not index or link not in index:
             continue
-        seen = [index[m] for m in months if m in index]
+        last = max(index)
+        seen = [index[min(m, last)] for m in months if min(m, last) in index]
         if not seen:
             continue
         out[g] = s * index[link] / (sum(seen) / len(seen))

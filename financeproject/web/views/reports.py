@@ -1,6 +1,6 @@
 """Reports: the balance sheet, income statement, cash flow, where the money went (Sankey), the change in
-net worth, household ratios, recurring payments, the cash forecast and unusual payments. Each page is the matching
-command of the command line."""
+net worth, household ratios, your inflation, recurring payments, the cash forecast, the scenarios and unusual payments.
+Each page is the matching command of the command line."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select
 
 from financeproject import config
+from financeproject.core import coicop
 from financeproject.core.anomaly import MAX_PAYEE, NEW_LEAST, NEW_MIN_DAYS
 from financeproject.core.anomaly import SENSITIVITY as ANOMALY_SENSITIVITY
 from financeproject.core.dates import add_months, month_end, month_start
@@ -25,6 +26,13 @@ from financeproject.reports.anomalies import label_of as anomaly_label
 from financeproject.reports.anomalies import scan as scan_anomalies
 from financeproject.reports.anomalies import what as anomaly_what
 from financeproject.reports.balance_sheet import build_balance_sheet
+from financeproject.reports.basket import NOTES as BASKET_NOTES
+from financeproject.reports.basket import (
+    choose_group,
+    chosen_groups,
+    note_fields,
+    personal_inflation,
+)
 from financeproject.reports.cashflow import LINES, cash_flow
 from financeproject.reports.change import UNITS as CHANGE_UNITS
 from financeproject.reports.change import networth_change
@@ -49,6 +57,7 @@ from financeproject.reports.scenario import scenario as run_scenario
 from financeproject.reports.scenario import sensitivity as run_sensitivity
 from financeproject.reports.scenario import stress as run_stress
 from financeproject.web.app import (
+    flash,
     ledger_session,
     money,
     percent,
@@ -80,6 +89,7 @@ TABS = (
     ("sankey", "Where the money went"),
     ("change", "Change in net worth"),
     ("ratios", "Ratios"),
+    ("inflation", "Your inflation"),
     ("recurring", "Recurring payments"),
     ("forecast", "Forecast"),
     ("scenarios", "Scenarios"),
@@ -99,6 +109,10 @@ FACTOR_LABELS = {
     "raises": "Raises",
     "spending": "Spending without a schedule",
 }
+
+BASKET_DEFAULTS = ("From its name: {group}", "From the category above: {group}")
+"""The group of a category that has none of its own: told from its name, or the one of a category above it."""
+
 
 CHANGE_LABELS = {"try": "TRY", "real": "Real TRY", "usd": "USD", "gold": "Gold (g)"}
 CHANGE_LINES = (
@@ -150,6 +164,7 @@ TEXTS = (
     *FORECAST_NOTES.values(), *FORECAST_LABELS.values(), *PRICE_SOURCES.values(), *ANOMALY_WHAT.values(),
     *ANOMALY_KINDS.values(), *ANOMALY_SENSITIVITY_LABELS.values(), *SCENARIO_LINE_LABELS.values(),
     *(label for _, label, _url in SCENARIO_TABS), *FACTOR_LABELS.values(), *SCENARIO_NOTES.values(), *EPISODE_NAMES.values(),
+    *coicop.CHOICE_NAMES.values(), *BASKET_NOTES.values(), *BASKET_DEFAULTS,
 )
 """Texts this module translates through a variable (the translation test reads them)."""
 
@@ -392,6 +407,83 @@ def ratios_page(request: Request, on: str = Query("", alias="date"), months: int
         request, "reports_ratios.html", "ratios", report=report, ratios=[ratio_texts(r, _) for r in report.ratios],
         inputs=inputs, at=at, months=months_, covered=money(report.months, 0 if report.months % 1 == 0 else 1),
     )
+
+
+# --------------------------------------------------------------------------- your inflation
+
+
+def _group_label(code: str, _) -> str:
+    name = _(coicop.CHOICE_NAMES[code])
+    return f"{code} {name}" if code[0].isdigit() else name
+
+
+def _inflation_chart(r, _) -> dict:
+    """The changes over twelve months, the household's and the CPI's, month by month; the months whose year starts
+    before the ledger's first whole month are shaded (the basket priced back)."""
+    back = [m for m in r.months if m < add_months(r.first, 12)]
+    return {
+        "months": [m.isoformat() for m in r.months],
+        "series": [
+            {"name": _("Your inflation"), "values": [round(r.yours[m], 5) for m in r.months]},
+            {"name": _("CPI"), "values": [round(r.cpi[m], 5) for m in r.months]},
+        ],
+        "before": back[-1].isoformat() if back else None,
+        "summary": _(
+            "Over the 12 months to {month} your prices rose {yours}, the CPI {cpi}.",
+            month=f"{r.month:%Y-%m}", yours=percent(r.change, 1), cpi=percent(r.cpi_change, 1),
+        ),
+    }
+
+
+@router.get("/reports/inflation")
+def inflation_page(request: Request, month: str = ""):
+    _ = translator(config.language())
+    r, error = None, None
+    with ledger_session(request) as s:
+        try:
+            r = personal_inflation(s, month_value(month) if optional(month) else None)
+        except FinanceError as exc:
+            error = str(exc)
+        chosen = chosen_groups(s)
+    context: dict = {"r": r, "error": error, "form": {"month": month}}
+    if r is not None:
+        context["chart"] = _inflation_chart(r, _)
+        context["groups"] = [(row, _group_label(row.group, _)) for row in r.rows]
+        context["known"] = all(row.cpi_part is not None for row in r.rows if row.group != coicop.CPI)
+        context["cpi_total"] = sum(row.cpi_part or 0.0 for row in r.rows)
+        items = []
+        for c in r.categories:
+            own = chosen.get(c.path)
+            above = {path: group for path, group in chosen.items() if path != c.path}
+            group, inherited = coicop.group_of(c.path, above)
+            text = BASKET_DEFAULTS[inherited]
+            items.append({"c": c, "own": own, "default": _(text, group=_group_label(group, _))})
+        context["categories"] = items
+        context["choices"] = [(code, _group_label(code, _)) for code in coicop.CHOICES]
+        context["notes"] = [_(BASKET_NOTES[code], **note_fields(args, lambda v: percent(v, 1))) for code, args in r.notes]
+        context["back"] = [m for m in r.months if m < add_months(r.first, 12)]
+    return _page(request, "reports_inflation.html", "inflation", **context)
+
+
+@router.post("/reports/inflation/groups")
+async def inflation_groups(request: Request):
+    """The groups chosen for the categories of the basket: a ``path`` and a ``group`` field each, the group empty for
+    "from its name"."""
+    form = await request.form()
+    _ = translator(config.language())
+    paths, groups = form.getlist("path"), form.getlist("group")
+    changed = 0
+    with ledger_session(request) as s:
+        chosen = chosen_groups(s)
+        for path, group in zip(paths, groups):
+            if not isinstance(path, str) or not isinstance(group, str) or (group and group not in coicop.CHOICES):
+                continue
+            if chosen.get(path) != (group or None):
+                choose_group(s, path, group or None)
+                changed += 1
+    flash(request, "ok", _.n("{n} category changed.", "{n} categories changed.", changed) if changed else _("Nothing changed."))
+    month = form.get("month")
+    return redirect("/reports/inflation" + (f"?month={month}" if isinstance(month, str) and optional(month) else ""))
 
 
 # --------------------------------------------------------------------------- recurring payments

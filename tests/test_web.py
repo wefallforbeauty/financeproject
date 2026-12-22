@@ -1112,7 +1112,7 @@ def demo_web(demo_file) -> TestClient:
 REPORT_PAGES = [
     "/reports/balance-sheet", "/reports/income", "/reports/income?real=1&depth=1&months=3", "/reports/cash-flow",
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
-    "/reports/ratios", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
+    "/reports/ratios", "/reports/inflation", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
     "/reports/forecast?days=30&buffer=100000", "/reports/forecast?days=366&inflation=45&date=" + (TODAY - timedelta(days=40)).isoformat(),
     "/reports/forecast/backtest", "/reports/forecast/backtest?days=30&step=30", "/reports/anomalies",
     "/reports/anomalies?days=365&sensitivity=high", "/debts", "/debts/loans/new", "/debts/installments",
@@ -1367,6 +1367,27 @@ def test_the_turkish_translation_is_complete():
         else:
             assert en == tr_, english
     assert set(LANGUAGES) == {"en", "tr"}
+
+
+def test_your_inflation_page(demo_web):
+    page = demo_web.get("/reports/inflation").text
+    assert "Your inflation" in page and "By group, 12 months to" in page and "Your basket: the group of each category" in page
+    chart = json.loads(re.search(r'<script type="application/json" id="inflation-data">(.*?)</script>', page, re.DOTALL).group(1))
+    assert len(chart["months"]) >= 24 and [s["name"] for s in chart["series"]] == ["Your inflation", "CPI"]
+    assert all(-0.5 < v < 1.5 for s in chart["series"] for v in s["values"]) and chart["before"] in chart["months"]
+    paths = re.findall(r'<input type="hidden" name="path" value="([^"]+)">', page)
+    assert "Expenses:Rent" in paths and "Expenses:Interest and Fees" in paths
+    assert "From its name: 04 Housing, water, electricity, gas and other fuels" in page
+    groups = ["none" if path == "Expenses:Rent" else "" for path in paths]
+    answer = post(demo_web, "/reports/inflation/groups", {"path": paths, "group": groups, "month": "2026-06"})
+    assert answer.status_code == 303 and answer.headers["location"] == "/reports/inflation?month=2026-06"
+    page = demo_web.get("/reports/inflation").text
+    assert "1 category changed." in page and '<option value="none" selected>' in page
+    assert post(demo_web, "/reports/inflation/groups", {"path": paths, "group": groups}).status_code == 303
+    assert "Nothing changed." in demo_web.get("/reports/inflation").text
+    config.save_setting("display", "language", "tr")
+    page = demo_web.get("/reports/inflation").text
+    assert "Enflasyonunuz" in page and "Konut, su, elektrik, gaz ve diğer yakıtlar" in page
 
 
 def test_the_forecast_pages(demo_web):

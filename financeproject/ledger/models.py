@@ -262,6 +262,20 @@ class IndexValue(Base):
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 
+class BasketGroup(Base):
+    """The group of the CPI that prices an expense category's spending in the household's own inflation
+    (docs/METHOD.md §36): a code ``01`` … ``13``, ``cpi`` (moves with the CPI as a whole) or ``none`` (not in the
+    basket). Its subcategories follow it unless they have their own; a category without one gets the group its name
+    suggests. ``path`` is a category, or a part of the names of categories above them (``Expenses:Food`` for
+    ``Expenses:Food:Groceries``), which need not be an account of its own."""
+
+    __tablename__ = "basket_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    path: Mapped[str] = mapped_column(String(255), unique=True)
+    group: Mapped[str] = mapped_column(String(8))
+
+
 class Rule(Base):
     """Categorization rule: a description that matches goes to ``account``."""
 

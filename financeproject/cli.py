@@ -118,6 +118,9 @@ person_app = typer.Typer(help="Account owners (household members).", no_args_is_
 config_app = typer.Typer(help="Settings: EVDS key, number format.", no_args_is_help=True)
 loan_app = typer.Typer(help="Loans: terms, payment plans, payments.", no_args_is_help=True)
 imports_app = typer.Typer(help="Imported files: list them, undo one.", no_args_is_help=True)
+basket_app = typer.Typer(
+    help="The groups of the CPI your spending is priced by in your inflation: list them, choose one for a category."
+)
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -128,6 +131,7 @@ for sub, name in (
     (config_app, "config"),
     (loan_app, "loan"),
     (imports_app, "imports"),
+    (basket_app, "basket"),
 ):
     app.add_typer(sub, name=name)
 
@@ -3608,6 +3612,135 @@ def sensitivity(
         "1999). The assumptions are drawn independently of each other, which the past markets were not: in a crisis they go "
         "together, as 'finance stress' shows. Not advice.[/]"
     )
+
+
+# --------------------------------------------------------------------------- 09: your inflation, budgets, goals
+
+
+def _group_name(code: str) -> str:
+    from financeproject.core.coicop import CHOICE_NAMES
+
+    return f"{code} {CHOICE_NAMES[code]}" if code[0].isdigit() else CHOICE_NAMES[code]
+
+
+def _points(value: float | None, sign: bool = False) -> str:
+    """A change in points of a percentage: 0.0123 → '1.2' ('+1.2' with ``sign``)."""
+    if value is None:
+        return "—"
+    return f"{value * 100:+.1f}" if sign else f"{value * 100:.1f}"
+
+
+@app.command("inflation")
+@guarded
+def inflation(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM (default: the last month the CPI's groups reach)")] = None,
+    months: Annotated[int, typer.Option(help="How many months of the change over twelve months to list")] = 12,
+) -> None:
+    """Your inflation: prices as your own spending weighs them, next to the CPI's, and the groups behind the gap."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.basket import NOTES, note_fields, personal_inflation
+
+    with ledger(ctx) as s:
+        r = personal_inflation(s, parse_month(month) if month else None)
+    gap = r.change - r.cpi_change
+    console.print(
+        f"[bold]Your inflation[/] over the 12 months to {month_label(r.month)}: [bold]{_pct(r.change)}[/]; the CPI's "
+        f"{_pct(r.cpi_change)} ({_points(gap, True)} points)"
+    )
+    t = table("Group", "Your weight>", "CPI's weight>", "Prices, 12 months>", "Your part, points>", "CPI's part, points>")
+    for row in r.rows:
+        t.add_row(
+            _group_name(row.group), _pct(row.yours), _pct(row.cpi), _pct(row.change), _points(row.yours_part),
+            _points(row.cpi_part),
+        )
+    t.add_section()
+    known = all(row.cpi_part is not None for row in r.rows if row.group != "cpi")
+    t.add_row(
+        "[bold]Total[/]", "100.0 %", "100.0 %" if known else "", "", f"[bold]{_points(r.change)}[/]",
+        f"[bold]{_points(sum(row.cpi_part or 0.0 for row in r.rows))}[/]" if known else "—",
+    )
+    console.print(t)
+    if months > 0:
+        series = table("Month", "Yours>", "CPI>", "Gap, points>")
+        for m in r.months[-months:]:
+            mark = " [dim]*[/]" if m < add_months(r.first, 12) else ""
+            series.add_row(f"{month_label(m)}{mark}", _pct(r.yours[m]), _pct(r.cpi[m]), _points(r.yours[m] - r.cpi[m], True))
+        console.print(series)
+    for code, args in r.notes:
+        console.print(f"[yellow]Note:[/] {escape(NOTES[code].format(**note_fields(args, _pct)))}")
+    source = "the copy shipped with the program" if r.source == "bundled" else "finance price update"
+    console.print(
+        "[dim]* Over months before the ledger's first: your basket priced back. Weights: shares of spending carried to "
+        "the prices of the December before; the index is chained every December, as TÜİK's (docs/METHOD.md §36). The "
+        f"parts add up to the change. Prices of the groups: TÜİK, through the Ministry of Treasury and Finance ({source}), "
+        f"to {r.last:%Y-%m}. See the categories: finance basket.[/]"
+    )
+
+
+@basket_app.callback(invoke_without_command=True)
+@guarded
+def basket(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM: the basket of that month's year")] = None,
+) -> None:
+    """The categories of your spending and the group of the CPI each is priced by: chosen, or told from its name."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.core.coicop import CHOICES
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.basket import personal_inflation
+
+    with ledger(ctx) as s:
+        r = personal_inflation(s, parse_month(month) if month else None)
+    b = r.basket
+    console.print(
+        f"[bold]Your basket of {b.year}[/] · spending of {b.months[0]:%Y-%m} – {b.months[-1]:%Y-%m} ({len(b.months)} months)"
+    )
+    t = table("Category", "Group", "How", "Spent>", "Share>")
+    for c in r.categories:
+        how = "chosen" if c.chosen else "not known" if c.group == "cpi" else "from its name"
+        t.add_row(escape(c.path), _group_name(c.group), how, money(c.spent), _pct(c.share))
+    t.add_section()
+    t.add_row("[bold]Total[/]", "", "", f"[bold]{money(r.spent)}[/]", "100.0 %")
+    console.print(t)
+    console.print(
+        "[dim]Change one: finance basket set CATEGORY GROUP, the group as "
+        + ", ".join(_group_name(code) if code[0].isdigit() else code for code in CHOICES)
+        + " ('cpi': moves with the CPI as a whole; 'none': not in the basket). Its subcategories follow it.[/]"
+    )
+
+
+@basket_app.command("set")
+@guarded
+def basket_set(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category, or a name above some (a unique part will do)")],
+    group: Annotated[str, typer.Argument(help="01 … 13, a word of the group's name, 'cpi' or 'none'")],
+) -> None:
+    """Price a category's spending, and its subcategories', by a group of the CPI."""
+    from financeproject.reports.basket import choose_group
+
+    with ledger(ctx) as s:
+        path, code = choose_group(s, category, group)
+    console.print(f"[green]{escape(path)}: {_group_name(code)}[/]")
+
+
+@basket_app.command("reset")
+@guarded
+def basket_reset(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category")],
+) -> None:
+    """Let a category's group be told from its name again (or come from a category above it that has one)."""
+    from financeproject.core.coicop import group_of
+    from financeproject.reports.basket import choose_group, chosen_groups
+
+    with ledger(ctx) as s:
+        path, _ = choose_group(s, category, None)
+        code, chosen = group_of(path, chosen_groups(s))
+    how = "from the category above it" if chosen else "from its name"
+    console.print(f"[green]{escape(path)}: {how}, {_group_name(code)}[/]")
 
 
 def main() -> None:
