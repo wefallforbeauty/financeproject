@@ -306,6 +306,8 @@ class Suggestion:
     """It comes in lumps (the typical month is under half the average): best kept with carry-over."""
     budget: Budget | None
     """The budget it has this month, if any."""
+    now: Decimal | None = None
+    """That budget's amount this month: grown with the prices of its group since it began, unless it is fixed."""
 
 
 def nice(value: Decimal) -> Decimal:
@@ -339,10 +341,15 @@ def suggestions(session: Session, today: date | None = None, months: int = 12, d
         if mean <= 0:
             continue
         current = _in_effect(rows.get(path, []), now)
+        amount = None
+        if current is not None:
+            amount = current.amount
+            if current.follows == PRICES:
+                amount = _money(current.amount * Decimal(str(reference / _held(index, current.start))))
         out.append(
             Suggestion(
                 path, _money(mean), _money(median), len(whole), sum(1 for v in real if v > 0), nice(_money(mean)),
-                median < LUMPY * mean, current,
+                median < LUMPY * mean, current, amount,
             )
         )
     return sorted(out, key=lambda s: (-s.mean, s.path))

@@ -120,7 +120,7 @@
           <td class="num">{{ money(g.mean, 0) }}</td>
           <td class="num">{{ money(g.median, 0) }}</td>
           <td class="num">{{ money(g.suggested, 0) }}</td>
-          <td class="num">{% if g.budget %}{{ money(g.budget.amount, 0) }}{% else %}—{% endif %}</td>
+          <td class="num">{% if g.now is not none %}{{ money(g.now, 0) }}{% else %}—{% endif %}</td>
           <td>{% if not g.budget %}<form method="post" action="/budgets">
             <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
             <input type="hidden" name="category" value="{{ g.path }}"><input type="hidden" name="amount" value="{{ '{:f}'.format(g.suggested) }}">

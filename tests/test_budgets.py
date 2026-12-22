@@ -121,7 +121,12 @@ def test_suggestions(session):
     assert found["Expenses:Food"].mean > D(6500)  # groceries and restaurants together, at depth 2
     assert "Expenses:Food:Groceries" in {s.path for s in suggestions(session, today=date(2026, 12, 22), depth=3)}
     set_budget(session, "Rent", D(11000), date(2026, 12, 1))
-    assert {s.path: s for s in suggestions(session, today=date(2026, 12, 22))}["Expenses:Rent"].budget.amount == D(11000)
+    set_budget(session, "Food", D(6000), date(2026, 6, 1))
+    found = {s.path: s for s in suggestions(session, today=date(2026, 12, 22))}
+    assert found["Expenses:Rent"].budget.amount == D(11000) and found["Expenses:Rent"].now == D(11000)
+    # this month's budget, grown with food prices since June: what the suggestion, in today's prices, compares with
+    grown = D(6000) * D(str(levels["01"][date(2026, 11, 1)] / levels["01"][date(2026, 6, 1)]))
+    assert found["Expenses:Food"].now == grown.quantize(D("0.01")) > D(6000)
     assert [nice(D(x)) for x in ("2347", "347", "25000", "25001", "9.2", "0")] == [
         D(2400), D(350), D(25000), D(26000), D("9.2"), D(0),
     ]

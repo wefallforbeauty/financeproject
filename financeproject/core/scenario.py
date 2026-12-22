@@ -407,8 +407,8 @@ class Holding:
     """Usable the same day: it counts as cash."""
     label: str = ""
     ready: bool = False
-    """Within reach in days (liquidity tier 1, or the debt of a card or an overdraft): it counts toward savings with
-    the cash."""
+    """Within reach in days (liquidity tier 0 or 1, or the debt of a card or an overdraft): it counts toward savings
+    with the cash."""
 
 
 @dataclass(frozen=True)

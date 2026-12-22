@@ -3888,14 +3888,15 @@ def budget_suggest(
     for g in found:
         t.add_row(
             escape(g.path), money(g.mean, 0), money(g.median, 0), f"{g.spent_in} of {g.months}", money(g.suggested, 0),
-            "carry over" if g.carry else "", money(g.budget.amount, 0) if g.budget else "",
+            "carry over" if g.carry else "", money(g.now, 0) if g.now is not None else "",
         )
     console.print(t)
     console.print(
         "[dim]A month's spending in today's prices of the category's group. Typical: the median month. Months: those "
         "with spending, of the whole months looked at. Suggested: the average rounded up, so that a year of budgets "
         "covers a year of spending. Spending that comes in lumps (the typical month under half the average) is best "
-        "budgeted with --carry. Now: this month's budget. Set one: finance budget set CATEGORY AMOUNT.[/]"
+        "budgeted with --carry. Now: this month's budget, without what it carried. Set one: finance budget set CATEGORY "
+        "AMOUNT.[/]"
     )
 
 
@@ -3950,9 +3951,9 @@ def goal(
     for code in r.notes:
         console.print(f"[dim]{NOTES[code].format(months=r.months)}[/]")
     console.print(
-        "[dim]Amounts are in today's prices: they grow with the CPI from the day they were set. Goals "
-        "are reached in the order of their months: the money of an earlier goal is not counted again for a later one. "
-        "Savings: cash, deposits, foreign currency, gold, funds and shares, less the debt of cards. The futures are "
+        "[dim]Amounts are in today's prices: they grow with the CPI from the day they were set. Goals are reached in "
+        "the order of their months: the money of an earlier goal is not counted again for a later one. Savings: cash, "
+        "deposits, foreign currency, gold, funds and shares, less the debt of cards and overdrafts. The futures are "
         "those of finance scenario. docs/METHOD.md §38.[/]"
     )
 

@@ -3,9 +3,10 @@ it in the futures of the scenarios (docs/METHOD.md §38).
 
 Goals are taken in the order of their months, then of their names: the money of an earlier goal, spent or kept, is
 not counted again for a later one, so a goal is reached when what it counts covers its own amount and those of the
-goals before it. An amount is in the prices of the day it was set and grows with the CPI. The futures are those of ``finance scenario`` (core/scenario.py) without any event; savings are the cash, what is
-within reach in days (liquidity tier 1: deposits, foreign currency, gold, funds, shares) less the debt of cards and
-overdrafts, and what the plan invests.
+goals before it. An amount is in the prices of the day it was set and grows with the CPI. The futures are those of
+``finance scenario`` (core/scenario.py) without any event; savings are the cash, what is within reach in days
+(liquidity tiers 0 and 1: foreign currency, deposits, gold, funds, shares) less the debt of cards and overdrafts, and
+what the plan invests.
 """
 
 from __future__ import annotations
