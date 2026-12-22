@@ -34,21 +34,22 @@
 <article class="card flush mb">
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>{{ _("Goal") }}</th><th>{{ _("By") }}</th><th class="num">{{ _("Amount") }}</th><th class="num">{{ _("There now") }}</th><th class="num">{{ _("A month") }}</th><th class="num">{{ _("Chance") }}</th><th>{{ _("Half the futures by") }}</th></tr></thead>
+    <thead><tr><th>{{ _("Goal") }}</th><th class="wide-only">{{ _("By") }}</th><th class="num wide-only">{{ _("Amount") }}</th><th class="num wide-only">{{ _("There now") }}</th><th class="num">{{ _("A month") }}</th><th class="num">{{ _("Chance") }}</th><th class="wide-only">{{ _("Half the futures by") }}</th></tr></thead>
     <tbody>
       {% for item in lines %}{% set line = item.line %}{% set g = line.goal %}
       <tr>
         <td><span class="desc">{{ g.name }}</span>
+          <span class="sub narrow-only">{{ g.due.strftime("%Y-%m") }} · {{ _("{have} of {amount}", have=money(line.have, 0), amount=money(line.amount, 0)) }}</span>
           {% if g.counts == WORTH %}<span class="sub">{{ _("counts the net worth") }}</span>{% endif %}
           {% if g.note %}<span class="sub">{{ g.note }}</span>{% endif %}
         </td>
-        <td>{{ g.due.strftime("%Y-%m") }}</td>
-        <td class="num">{{ money(line.amount, 0) }}</td>
-        <td class="num">{{ money(line.have, 0) }}{{ share_bar(line.share) }}</td>
+        <td class="wide-only">{{ g.due.strftime("%Y-%m") }}</td>
+        <td class="num wide-only">{{ money(line.amount, 0) }}</td>
+        <td class="num wide-only">{{ money(line.have, 0) }}{{ share_bar(line.share) }}</td>
         <td class="num">{% if line.months >= 0 %}{{ money(line.needed, 0) }}{% endif %}</td>
         <td class="num">{% if line.chance is not none %}{{ percent(line.chance, 0) }}{% endif %}
           {% if item.status %}<span class="badge {{ item.tone }}">{{ item.status }}</span>{% endif %}</td>
-        <td>{% if line.when %}{{ line.when.strftime("%Y-%m") }}{% elif line.chance is not none %}{{ _("later than {month}", month=r.last.strftime("%Y-%m")) }}{% endif %}</td>
+        <td class="wide-only">{% if line.when %}{{ line.when.strftime("%Y-%m") }}{% elif line.chance is not none %}{{ _("later than {month}", month=r.last.strftime("%Y-%m")) }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
@@ -88,14 +89,14 @@
   <article class="card flush mb">
     <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>{{ _("Goal") }}</th><th>{{ _("By") }}</th><th class="num">{{ _("Amount") }}</th><th>{{ _("In prices of") }}</th><th></th></tr></thead>
+      <thead><tr><th>{{ _("Goal") }}</th><th>{{ _("By") }}</th><th class="num">{{ _("Amount") }}</th><th class="wide-only">{{ _("In prices of") }}</th><th></th></tr></thead>
       <tbody>
         {% for g in rows %}
         <tr>
           <td>{{ g.name }}</td>
           <td>{{ g.due.strftime("%Y-%m") }}</td>
           <td class="num">{{ money(g.amount, 0) }}</td>
-          <td>{{ g.priced.isoformat() }}</td>
+          <td class="wide-only">{{ g.priced.isoformat() }}</td>
           <td><form method="post" action="/goals/remove">
             <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="name" value="{{ g.name }}">
             <button class="btn ghost small" type="submit">{{ _("Remove") }}</button>

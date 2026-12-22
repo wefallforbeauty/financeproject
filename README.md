@@ -1680,6 +1680,10 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 - **The suggestions compared with the budget as it was set:** "Now" showed the
   amount entered, in the prices of its first month, next to a suggestion in
   today's prices. It shows this month's budget now.
+- **The new tables were too wide for a phone:** what each budget has left and
+  its status, and each goal's chance, were off the screen to the right. On a
+  phone they now keep the columns that matter, with the rest in a line under the
+  name, as the other pages do.
 - **The README of 08 said 549 tests,** the count of 07b; 08 had 592.
 
 ### Not done in 08

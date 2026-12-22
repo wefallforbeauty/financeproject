@@ -63,8 +63,11 @@ month and the chance of reaching it over the futures of 08.
 
 - **Reports → Your inflation**, **Budgets** and **Goals**, with the details
   folded away: the group of each category, setting a budget, the suggestions,
-  every budget with its changes, adding a goal, and how each is made. Turkish
-  translations for every new text (148).
+  every budget with its changes, adding a goal, and how each is made. On a
+  phone the tables keep what matters most (what each budget has left and its
+  status, what each goal needs a month and its chance, the household's weight
+  of each group and what it adds), with the rest in a line under the name.
+  Turkish translations for every new text (154).
 
 ### The method
 

@@ -44,20 +44,20 @@
   <div class="card-head"><h2>{{ _("By group, 12 months to {month}", month=r.month.strftime("%Y-%m")) }}</h2></div>
   <div class="table-wrap">
   <table class="data">
-    <thead><tr><th>{{ _("Group") }}</th><th class="num">{{ _("Your weight") }}</th><th class="num">{{ _("CPI's weight") }}</th><th class="num">{{ _("Prices, 12 months") }}</th><th class="num">{{ _("Your part, points") }}</th><th class="num">{{ _("CPI's part, points") }}</th></tr></thead>
+    <thead><tr><th>{{ _("Group") }}</th><th class="num">{{ _("Your weight") }}</th><th class="num wide-only">{{ _("CPI's weight") }}</th><th class="num wide-only">{{ _("Prices, 12 months") }}</th><th class="num">{{ _("Your part, points") }}</th><th class="num wide-only">{{ _("CPI's part, points") }}</th></tr></thead>
     <tbody>
       {% for row, label in groups %}
       <tr>
-        <td><span class="desc">{{ label }}</span>{{ share_bar(row.yours) }}</td>
+        <td><span class="desc">{{ label }}</span>{{ share_bar(row.yours) }}{% if row.cpi is not none %}<span class="sub narrow-only">{{ _("CPI {weight}", weight=percent(row.cpi, 1)) }}</span>{% endif %}</td>
         <td class="num">{{ percent(row.yours, 1) }}</td>
-        <td class="num">{% if row.cpi is none %}—{% else %}{{ percent(row.cpi, 1) }}{% endif %}</td>
-        <td class="num">{{ percent(row.change, 1) }}</td>
+        <td class="num wide-only">{% if row.cpi is none %}—{% else %}{{ percent(row.cpi, 1) }}{% endif %}</td>
+        <td class="num wide-only">{{ percent(row.change, 1) }}</td>
         <td class="num">{{ money(row.yours_part * 100, 1) }}</td>
-        <td class="num">{% if row.cpi_part is none %}—{% else %}{{ money(row.cpi_part * 100, 1) }}{% endif %}</td>
+        <td class="num wide-only">{% if row.cpi_part is none %}—{% else %}{{ money(row.cpi_part * 100, 1) }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
-    <tfoot><tr><td>{{ _("Total") }}</td><td class="num">{{ percent(1, 1) }}</td><td class="num">{% if known %}{{ percent(1, 1) }}{% endif %}</td><td></td><td class="num">{{ money(r.change * 100, 1) }}</td><td class="num">{% if known %}{{ money(cpi_total * 100, 1) }}{% else %}—{% endif %}</td></tr></tfoot>
+    <tfoot><tr><td>{{ _("Total") }}</td><td class="num">{{ percent(1, 1) }}</td><td class="num wide-only">{% if known %}{{ percent(1, 1) }}{% endif %}</td><td class="wide-only"></td><td class="num">{{ money(r.change * 100, 1) }}</td><td class="num wide-only">{% if known %}{{ money(cpi_total * 100, 1) }}{% else %}—{% endif %}</td></tr></tfoot>
   </table>
   </div>
 </article>
