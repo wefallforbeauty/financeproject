@@ -73,8 +73,8 @@ def expense_category(session: Session, query: str) -> str:
     if session.scalar(select(Account.path).where(Account.path == query.strip())) or any(
         fold(a) == q for a in session.scalars(select(Account.path))
     ):
-        raise FinanceError(f"{query.strip()} is not an expense category: only spending is in the basket.")
-    raise AccountNotFound(f"No expense category matches {query!r}. List them with: finance basket")
+        raise FinanceError(f"{query.strip()} is not an expense category.")
+    raise AccountNotFound(f"No expense category matches {query!r}. List the accounts with: finance account list")
 
 
 def choose_group(session: Session, category: str, group: str | None) -> tuple[str, str | None]:

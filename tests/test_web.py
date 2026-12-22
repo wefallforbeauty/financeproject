@@ -1336,6 +1336,7 @@ def interface_texts() -> tuple[set[str], set[str]]:
     texts |= {period.name for period in PERIODS}
     from financeproject.reports.context import SOURCE_LABELS
     from financeproject.web.views import (
+        budgets,
         debts,
         devices,
         investments,
@@ -1344,7 +1345,7 @@ def interface_texts() -> tuple[set[str], set[str]]:
         rules,
     )
 
-    for module in (reports, debts, investments, rules, devices, pairing):
+    for module in (reports, debts, investments, rules, devices, pairing, budgets):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
@@ -1388,6 +1389,37 @@ def test_your_inflation_page(demo_web):
     config.save_setting("display", "language", "tr")
     page = demo_web.get("/reports/inflation").text
     assert "Enflasyonunuz" in page and "Konut, su, elektrik, gaz ve diğer yakıtlar" in page
+
+
+def test_the_budgets_page(demo_web):
+    page = demo_web.get("/budgets").text
+    assert "Budgeted" in page and "Food:Restaurants" in page and "Suggestions from your spending" in page
+    assert "Set a budget" in page and '<a href="/budgets" aria-current="page">' in page and "No budgets yet" not in page
+    form = re.search(r'<form method="post" action="/budgets">\s*<input type="hidden" name="csrf_token".*?</form>', page, re.DOTALL)
+    fields = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form.group(0)))
+    fields.pop("csrf_token")
+    assert fields["follows"] == "prices" and fields["category"].startswith("Expenses:")
+    answer = post(demo_web, "/budgets", fields)
+    assert answer.status_code == 303 and answer.headers["location"].startswith("/budgets")
+    page = demo_web.get("/budgets").text
+    assert f"Budget set: {fields['category'].removeprefix('Expenses:')}" in page
+    answer = post(demo_web, "/budgets", {"category": "Expenses:Food:Groceries", "amount": "1,000", "follows": "prices", "carry": "1"})
+    assert answer.status_code == 303
+    page = demo_web.get("/budgets").text
+    assert "Food:Groceries" in page and "All budgets and their changes" in page and "carries over" in page
+    answer = post(demo_web, "/budgets", {"category": "Expenses:Food:Groceries", "amount": "-5"})
+    assert answer.status_code == 400 and "A budget cannot be negative." in answer.text
+    answer = post(demo_web, "/budgets", {"category": "Assets:Bank:Checking TRY", "amount": "5"})
+    assert answer.status_code == 400 and "is not an expense category." in answer.text
+    assert demo_web.get("/budgets", params={"month": (TODAY - timedelta(days=60)).strftime("%Y-%m")}).status_code == 200
+    answer = demo_web.get("/budgets", params={"month": "soon"})
+    assert answer.status_code == 400 and "Cannot read the month" in answer.text
+    assert post(demo_web, "/budgets/remove", {"category": "Expenses:Food:Groceries"}).status_code == 303
+    assert "Budget removed: Food:Groceries." in demo_web.get("/budgets").text
+    assert post(demo_web, "/budgets/remove", {"category": "Expenses:Food:Groceries"}).status_code == 303
+    assert "has no budget" in demo_web.get("/budgets").text
+    config.save_setting("display", "language", "tr")
+    assert "Bütçeler" in demo_web.get("/budgets").text
 
 
 def test_the_forecast_pages(demo_web):

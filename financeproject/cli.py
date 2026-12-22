@@ -121,6 +121,7 @@ imports_app = typer.Typer(help="Imported files: list them, undo one.", no_args_i
 basket_app = typer.Typer(
     help="The groups of the CPI your spending is priced by in your inflation: list them, choose one for a category."
 )
+budget_app = typer.Typer(help="Monthly budgets of categories: this month's, set one, remove one, suggestions.")
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -132,6 +133,7 @@ for sub, name in (
     (loan_app, "loan"),
     (imports_app, "imports"),
     (basket_app, "basket"),
+    (budget_app, "budget"),
 ):
     app.add_typer(sub, name=name)
 
@@ -3741,6 +3743,155 @@ def basket_reset(
         code, chosen = group_of(path, chosen_groups(s))
     how = "from the category above it" if chosen else "from its name"
     console.print(f"[green]{escape(path)}: {how}, {_group_name(code)}[/]")
+
+
+STATUS_MARKS = {"ok": "[green]ok[/]", "tight": "[yellow]tight[/]", "over": "[red]over[/]"}
+
+
+@budget_app.callback(invoke_without_command=True)
+@guarded
+def budget(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM (default: this month, to today)")] = None,
+) -> None:
+    """This month's budgets: each one's amount, what it spent and what is left, and the spending without a budget."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.budgets import budget_report, budget_rows
+
+    with ledger(ctx) as s:
+        r = budget_report(s, parse_month(month) if month else None)
+        some = bool(budget_rows(s))
+    if not r.lines and some:
+        console.print(f"No budget in {r.month:%Y-%m}: your budgets begin in a later month (finance budget list).")
+    elif not r.lines:
+        console.print("No budgets yet. Set one: finance budget set CATEGORY AMOUNT (suggestions: finance budget suggest).")
+    else:
+        title = f"{month_label(r.month)}, to {r.today}" if r.current else month_label(r.month)
+        console.print(f"[bold]Budgets[/] · {title}")
+        t = table("Category", "Budget>", "Carried>", "Spent>", "Left>", "To come>", "Status")
+        for line in r.lines:
+            follows = "" if line.row.follows == "prices" else " [dim](fixed)[/]"
+            t.add_row(
+                escape(line.path) + follows, money(line.budget, 0), money(line.carried, 0) if line.row.carry else "",
+                money(line.spent, 0), money(line.left, 0), money(line.still_to_come, 0) if line.coming else "",
+                STATUS_MARKS[line.status],
+            )
+        t.add_section()
+        carried = any(line.row.carry for line in r.lines)
+        t.add_row(
+            "[bold]Total[/]", f"[bold]{money(sum(line.budget for line in r.lines), 0)}[/]",
+            f"[bold]{money(sum(line.carried for line in r.lines), 0)}[/]" if carried else "",
+            f"[bold]{money(r.spent, 0)}[/]", f"[bold]{money(r.left, 0)}[/]",
+            f"[bold]{money(sum(line.still_to_come for line in r.lines), 0)}[/]" if any(line.coming for line in r.lines) else "",
+            "",
+        )
+        console.print(t)
+    if r.unbudgeted:
+        u = table("Without a budget", "Spent>")
+        for path, value in r.unbudgeted:
+            u.add_row(escape(path), money(value, 0))
+        console.print(u)
+    if not r.lines:
+        return
+    console.print(
+        "[dim]A budget follows the prices of its category's group of the CPI (finance basket), held at "
+        f"{r.prices_last:%Y-%m}, unless it is fixed. Spending counts toward the budget of its deepest category that has "
+        "one. To come: recurring payments still expected this month. docs/METHOD.md §37.[/]"
+    )
+
+
+@budget_app.command("set")
+@guarded
+def budget_set(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category, or a name above some (a unique part will do)")],
+    amount_text: Annotated[str, typer.Argument(metavar="AMOUNT", help="A month, in lira of the first month's prices")],
+    start: Annotated[Optional[str], typer.Option("--from", help="YYYY-MM, the first month (default: this month)")] = None,
+    fixed: Annotated[bool, typer.Option("--fixed", help="Stay the same in lira instead of following prices")] = False,
+    carry: Annotated[bool, typer.Option("--carry", help="Carry what is left, or overspent, to the next month")] = False,
+    note: Annotated[Optional[str], typer.Option(help="A note")] = None,
+) -> None:
+    """Set a category's monthly budget from a month on (a later month changes it from then)."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.budgets import FIXED, PRICES, set_budget
+
+    first = parse_month(start) if start else month_start(date.today())
+    with ledger(ctx) as s:
+        path, row = set_budget(s, category, amount(amount_text), first, FIXED if fixed else PRICES, carry, note)
+        how = "fixed" if fixed else "following its prices"
+        console.print(
+            f"[green]{escape(path)}: {money(row.amount, 0)} a month from {first:%Y-%m}, {how}"
+            + (", carrying over" if carry else "") + "[/]"
+        )
+
+
+@budget_app.command("remove")
+@guarded
+def budget_remove(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="The category of the budget")],
+) -> None:
+    """Remove a category's budget, all its months."""
+    from financeproject.reports.budgets import remove_budget
+
+    with ledger(ctx) as s:
+        path, n = remove_budget(s, category)
+    console.print(f"[green]{escape(path)}: budget removed ({n} row{'s' if n != 1 else ''}).[/]")
+
+
+@budget_app.command("list")
+@guarded
+def budget_list(ctx: typer.Context) -> None:
+    """Every budget and its changes."""
+    from financeproject.reports.budgets import budget_rows
+
+    with ledger(ctx) as s:
+        rows = budget_rows(s)
+        t = table("Category", "From", "A month>", "Follows", "Carries", "Note")
+        for path, items in rows.items():
+            for row in items:
+                t.add_row(
+                    escape(path), f"{row.start:%Y-%m}", money(row.amount, 0), row.follows, "yes" if row.carry else "",
+                    escape(row.note or ""),
+                )
+    if not rows:
+        console.print("No budgets yet.")
+        return
+    console.print(t)
+
+
+@budget_app.command("suggest")
+@guarded
+def budget_suggest(
+    ctx: typer.Context,
+    months: Annotated[int, typer.Option(help="Whole months of spending to look at")] = 12,
+    depth: Annotated[int, typer.Option(help="Category depth: 2 = Expenses:Food, 3 = Expenses:Food:Groceries")] = 2,
+) -> None:
+    """Budgets from what each category spent a month, in today's prices of its group."""
+    from financeproject.reports.budgets import suggestions
+
+    if months < 1 or depth < 2:
+        raise FinanceError("--months is at least 1 and --depth at least 2.")
+    with ledger(ctx) as s:
+        found = suggestions(s, months=months, depth=depth)
+    if not found:
+        console.print("No whole month of spending yet.")
+        return
+    t = table("Category", "Average>", "Typical month>", "Months with spending>", "Suggested>", "", "Budget now>")
+    for g in found:
+        t.add_row(
+            escape(g.path), money(g.mean, 0), money(g.median, 0), f"{g.spent_in} of {g.months}", money(g.suggested, 0),
+            "carry over" if g.carry else "", money(g.budget.amount, 0) if g.budget else "",
+        )
+    console.print(t)
+    console.print(
+        "[dim]A month's spending in today's prices of the category's group; typical month: the median. Suggested: the "
+        "average rounded up, so that a year of budgets covers a year of spending. Spending that comes in lumps (the "
+        "typical month under half the average) is best budgeted with --carry. Set one: finance budget set CATEGORY "
+        "AMOUNT.[/]"
+    )
 
 
 def main() -> None:

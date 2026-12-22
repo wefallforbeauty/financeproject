@@ -276,6 +276,26 @@ class BasketGroup(Base):
     group: Mapped[str] = mapped_column(String(8))
 
 
+class Budget(Base):
+    """A monthly budget of an expense category from a month on, until a later row of the same category
+    (docs/METHOD.md §37). ``path`` is a category or a name above categories, as in :class:`BasketGroup`; spending
+    counts toward the budget of its deepest category that has one. ``amount`` is in lira of ``start``'s prices when
+    the budget ``follows`` its group's prices (``prices``), in lira as it is otherwise (``fixed``). With ``carry``,
+    what is left at a month's end, or overspent, carries to the next month."""
+
+    __tablename__ = "budgets"
+    __table_args__ = (UniqueConstraint("path", "start"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    path: Mapped[str] = mapped_column(String(255), index=True)
+    start: Mapped[dt.date] = mapped_column(Date)
+    """The first day of the first month."""
+    amount: Mapped[Decimal] = mapped_column(DecimalText(48))
+    follows: Mapped[str] = mapped_column(String(10), default="prices")
+    carry: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(Text)
+
+
 class Rule(Base):
     """Categorization rule: a description that matches goes to ``account``."""
 

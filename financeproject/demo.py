@@ -333,7 +333,27 @@ def build_demo(
             count += 1
         month = add_months(month, 1)
         index += 1
+    add_demo_plans(session, start)
     return DemoSummary(start, end, count, skipped)
+
+
+DEMO_BUDGETS = (
+    # category, a month in the prices of the first month, carries over
+    ("Expenses:Food", 8500, False),
+    ("Expenses:Food:Restaurants", 2000, True),
+    ("Expenses:Bills", 4000, True),
+    ("Expenses:Clothing", 3000, True),
+    ("Expenses:Transport", 1500, False),
+)
+"""The demo household's budgets, from its first month on, following their prices."""
+
+
+def add_demo_plans(session: Session, start: date) -> None:
+    """The demo household's budgets."""
+    from financeproject.reports.budgets import PRICES, set_budget
+
+    for path, amount, carry in DEMO_BUDGETS:
+        set_budget(session, path, Decimal(amount), month_start(start), PRICES, carry)
 
 
 @dataclass

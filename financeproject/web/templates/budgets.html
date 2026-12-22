@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% from "_macros.html" import error_box, share_bar with context %}
+{% block title %}{{ _("Budgets") }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Budgets") }}</h1><p>{{ _("What each category may spend in a month, what it spent and what is left.") }}</p></div></header>
+<form class="filters compact" method="get" action="/budgets">
+  <a class="btn ghost" href="/budgets?month={{ previous }}" aria-label="{{ _('The month before') }}">←</a>
+  <label class="field"><span>{{ _("Month") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="month" value="{{ month }}"></label>
+  <button class="btn" type="submit">{{ _("Show") }}</button>
+  <a class="btn ghost" href="/budgets?month={{ following }}" aria-label="{{ _('The month after') }}">→</a>
+  {% if month != this_month %}<a class="btn ghost" href="/budgets">{{ _("This month") }}</a>{% endif %}
+</form>
+{{ error_box(error) }}
+
+{% if lines %}
+<section class="grid four">
+  <article class="card stat">
+    <h2 class="label">{{ _("Budgeted") }}</h2>
+    <p class="stat-value">{{ money(r.budgeted, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if carried %}{{ _("with what was carried") }}{% else %}{{ _("for {month}", month=month) }}{% endif %}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Spent") }}</h2>
+    <p class="stat-value">{{ money(r.spent, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if r.current %}{{ _("to {day}", day=r.today.isoformat()) }}{% else %}{{ _("in the budgets") }}{% endif %}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Left") }}</h2>
+    <p class="stat-value">{{ money(r.left, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if r.current and coming_total %}{{ _("{amount} of it still to come", amount=money(coming_total, 0)) }}{% elif r.current %}{{ _.n("{n} day to go", "{n} days to go", r.days_left) }}{% else %}{{ _("at the month's end") }}{% endif %}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Without a budget") }}</h2>
+    <p class="stat-value">{{ money(r.outside, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _.n("{n} category", "{n} categories", r.unbudgeted|length) }}</p>
+  </article>
+</section>
+
+<article class="card flush mb">
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Category") }}</th><th class="num">{{ _("Budget") }}</th>{% if carried %}<th class="num">{{ _("Carried") }}</th>{% endif %}<th class="num">{{ _("Spent") }}</th><th class="num">{{ _("Left") }}</th><th>{{ _("Status") }}</th></tr></thead>
+    <tbody>
+      {% for item in lines %}{% set line = item.line %}
+      <tr>
+        <td><span class="desc">{{ line.path|short }}</span>{{ share_bar(line.share) }}
+          {% if line.coming %}<span class="sub">{{ _.n("{amount} still to come: {n} payment", "{amount} still to come: {n} payments", line.coming|length, amount=money(line.still_to_come, 0)) }}</span>{% endif %}
+          {% if line.row.follows == "fixed" %}<span class="sub">{{ _("fixed in lira") }}</span>{% endif %}
+        </td>
+        <td class="num">{{ money(line.budget, 0) }}</td>
+        {% if carried %}<td class="num">{% if line.row.carry %}{{ signed(line.carried, 0) }}{% endif %}</td>{% endif %}
+        <td class="num">{{ money(line.spent, 0) }}</td>
+        <td class="num">{{ money(line.left, 0) }}</td>
+        <td><span class="badge {{ item.tone }}">{{ "✓" if item.tone == "good" else "▲" if item.tone == "critical" else "•" }} {{ item.status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Total") }}</td><td class="num">{{ money(budget_total, 0) }}</td>{% if carried %}<td class="num">{{ signed(r.budgeted - budget_total, 0) }}</td>{% endif %}<td class="num">{{ money(r.spent, 0) }}</td><td class="num">{{ money(r.left, 0) }}</td><td></td></tr></tfoot>
+  </table>
+  </div>
+</article>
+{% else %}
+<article class="card mb">
+  {% if rows %}
+  <h2>{{ _("No budget in {month}", month=month) }}</h2>
+  <p class="small">{{ _("Your budgets begin in a later month; their months are under All budgets and their changes.") }}</p>
+  {% else %}
+  <h2>{{ _("No budgets yet") }}</h2>
+  <p class="small">{{ _("Give a category a monthly amount: here you see what it spent and what is left. The suggestions below come from what each category spent a month.") }}</p>
+  {% endif %}
+</article>
+{% endif %}
+
+{% if r.unbudgeted %}
+<details class="more" {% if not lines %}open{% endif %}>
+  <summary>{{ _("Spending without a budget") }} ({{ money(r.outside, 0) }})</summary>
+  <article class="card flush mb">
+    <div class="table-wrap">
+    <table class="data">
+      <tbody>{% for path, value in r.unbudgeted %}<tr><td>{{ path|short }}</td><td class="num">{{ money(value, 0) }}</td></tr>{% endfor %}</tbody>
+    </table>
+    </div>
+  </article>
+</details>
+{% endif %}
+
+<details class="more" {% if error or not lines %}open{% endif %}>
+  <summary>{{ _("Set a budget") }}</summary>
+  <form class="filters compact stack" method="post" action="/budgets">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <div class="filters compact">
+      <label class="field"><span>{{ _("Category") }}</span><select name="category" required>
+        <option value=""></option>
+        {% for o in options %}<option value="{{ o.value }}" {% if form.get("category") == o.value %}selected{% endif %}>{{ o.label }}</option>{% endfor %}
+      </select></label>
+      <label class="field"><span>{{ _("A month") }}</span><input type="text" inputmode="decimal" name="amount" value="{{ form.get("amount", "") }}" required></label>
+      <label class="field" title="{{ _('Empty: this month. A later month changes the budget from then on.') }}"><span>{{ _("First month") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="start" value="{{ form.get("start", "") }}"></label>
+    </div>
+    <div class="filters compact">
+      <label class="check"><input type="checkbox" name="follows" value="prices" {% if not form or form.get("follows") %}checked{% endif %}> {{ _("Grows with the prices of its group") }}</label>
+      <label class="check"><input type="checkbox" name="carry" value="1" {% if form.get("carry") %}checked{% endif %}> {{ _("Carry what is left, or overspent, to the next month") }}</label>
+      <button class="btn primary" type="submit">{{ _("Save") }}</button>
+    </div>
+  </form>
+</details>
+
+{% if ideas %}
+<details class="more" {% if not lines %}open{% endif %}>
+  <summary>{{ _("Suggestions from your spending") }}</summary>
+  <p class="small muted">{{ _.n("What each category spent a month over the last {n} whole month, in today's prices of its group; the suggestion is the average rounded up, so that a year of budgets covers a year of spending.", "What each category spent a month over the last {n} whole months, in today's prices of its group; the suggestion is the average rounded up, so that a year of budgets covers a year of spending.", ideas[0].months) }}</p>
+  <article class="card flush mb">
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Category") }}</th><th class="num">{{ _("Average") }}</th><th class="num">{{ _("Typical month") }}</th><th class="num">{{ _("Suggested") }}</th><th class="num">{{ _("Budget now") }}</th><th></th></tr></thead>
+      <tbody>
+        {% for g in ideas %}
+        <tr>
+          <td><span class="desc">{{ g.path|short }}</span>{% if g.carry %}<span class="sub">{{ _("comes in lumps: best with carry-over") }}</span>{% endif %}</td>
+          <td class="num">{{ money(g.mean, 0) }}</td>
+          <td class="num">{{ money(g.median, 0) }}</td>
+          <td class="num">{{ money(g.suggested, 0) }}</td>
+          <td class="num">{% if g.budget %}{{ money(g.budget.amount, 0) }}{% else %}—{% endif %}</td>
+          <td>{% if not g.budget %}<form method="post" action="/budgets">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
+            <input type="hidden" name="category" value="{{ g.path }}"><input type="hidden" name="amount" value="{{ '{:f}'.format(g.suggested) }}">
+            <input type="hidden" name="follows" value="prices">{% if g.carry %}<input type="hidden" name="carry" value="1">{% endif %}
+            <button class="btn ghost small" type="submit">{{ _("Use") }}</button>
+          </form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </article>
+</details>
+{% endif %}
+
+{% if rows %}
+<details class="more">
+  <summary>{{ _("All budgets and their changes") }}</summary>
+  <article class="card flush mb">
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Category") }}</th><th>{{ _("First month") }}</th><th class="num">{{ _("A month") }}</th><th>{{ _("Follows") }}</th><th></th></tr></thead>
+      <tbody>
+        {% for path, items in rows.items() %}
+        {% for row in items %}
+        <tr>
+          <td>{{ path|short }}{% if row.note %}<span class="sub">{{ row.note }}</span>{% endif %}</td>
+          <td>{{ row.start.strftime("%Y-%m") }}</td>
+          <td class="num">{{ money(row.amount, 0) }}</td>
+          <td class="sub">{{ _("its prices") if row.follows == "prices" else _("fixed in lira") }}{% if row.carry %} · {{ _("carries over") }}{% endif %}</td>
+          <td>{% if loop.first %}<form method="post" action="/budgets/remove">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}"><input type="hidden" name="month" value="{{ month }}">
+            <input type="hidden" name="category" value="{{ path }}">
+            <button class="btn ghost small" type="submit">{{ _("Remove") }}</button>
+          </form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </article>
+</details>
+{% endif %}
+
+<details class="more">
+  <summary>{{ _("How budgets work") }}</summary>
+  <div class="card">
+    <p class="small">{{ _("A budget belongs to a category, or to a name above categories (Food for groceries and restaurants), from a month on. Spending counts toward the budget of its deepest category that has one, and only toward it. A budget that grows with prices follows its group of the CPI, as in Your inflation; months not published yet are held at the last one ({last}). With carry-over, what is left at a month's end, or overspent, is added to the next month's. Still to come: the recurring payments expected later in the month.", last=r.prices_last.strftime("%Y-%m")) }}</p>
+  </div>
+</details>
+{% endblock %}
