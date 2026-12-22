@@ -1112,7 +1112,7 @@ def demo_web(demo_file) -> TestClient:
 REPORT_PAGES = [
     "/reports/balance-sheet", "/reports/income", "/reports/income?real=1&depth=1&months=3", "/reports/cash-flow",
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
-    "/reports/ratios", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
+    "/reports/ratios", "/reports/inflation", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
     "/reports/forecast?days=30&buffer=100000", "/reports/forecast?days=366&inflation=45&date=" + (TODAY - timedelta(days=40)).isoformat(),
     "/reports/forecast/backtest", "/reports/forecast/backtest?days=30&step=30", "/reports/anomalies",
     "/reports/anomalies?days=365&sensitivity=high", "/debts", "/debts/loans/new", "/debts/installments",
@@ -1336,15 +1336,17 @@ def interface_texts() -> tuple[set[str], set[str]]:
     texts |= {period.name for period in PERIODS}
     from financeproject.reports.context import SOURCE_LABELS
     from financeproject.web.views import (
+        budgets,
         debts,
         devices,
+        goals,
         investments,
         pairing,
         reports,
         rules,
     )
 
-    for module in (reports, debts, investments, rules, devices, pairing):
+    for module in (reports, debts, investments, rules, devices, pairing, budgets, goals):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
@@ -1367,6 +1369,81 @@ def test_the_turkish_translation_is_complete():
         else:
             assert en == tr_, english
     assert set(LANGUAGES) == {"en", "tr"}
+
+
+def test_your_inflation_page(demo_web):
+    page = demo_web.get("/reports/inflation").text
+    assert "Your inflation" in page and "By group, 12 months to" in page and "Your basket: the group of each category" in page
+    chart = json.loads(re.search(r'<script type="application/json" id="inflation-data">(.*?)</script>', page, re.DOTALL).group(1))
+    assert len(chart["months"]) >= 24 and [s["name"] for s in chart["series"]] == ["Your inflation", "CPI"]
+    assert all(-0.5 < v < 1.5 for s in chart["series"] for v in s["values"]) and chart["before"] in chart["months"]
+    paths = re.findall(r'<input type="hidden" name="path" value="([^"]+)">', page)
+    assert "Expenses:Rent" in paths and "Expenses:Interest and Fees" in paths
+    assert "From its name: 04 Housing, water, electricity, gas and other fuels" in page
+    groups = ["none" if path == "Expenses:Rent" else "" for path in paths]
+    answer = post(demo_web, "/reports/inflation/groups", {"path": paths, "group": groups, "month": "2026-06"})
+    assert answer.status_code == 303 and answer.headers["location"] == "/reports/inflation?month=2026-06"
+    page = demo_web.get("/reports/inflation").text
+    assert "1 category changed." in page and '<option value="none" selected>' in page
+    assert post(demo_web, "/reports/inflation/groups", {"path": paths, "group": groups}).status_code == 303
+    assert "Nothing changed." in demo_web.get("/reports/inflation").text
+    config.save_setting("display", "language", "tr")
+    page = demo_web.get("/reports/inflation").text
+    assert "Enflasyonunuz" in page and "Konut, su, elektrik, gaz ve diğer yakıtlar" in page
+
+
+def test_the_budgets_page(demo_web):
+    page = demo_web.get("/budgets").text
+    assert "Budgeted" in page and "Food:Restaurants" in page and "Suggestions from your spending" in page
+    assert "Set a budget" in page and '<a href="/budgets" aria-current="page">' in page and "No budgets yet" not in page
+    form = re.search(r'<form method="post" action="/budgets">\s*<input type="hidden" name="csrf_token".*?</form>', page, re.DOTALL)
+    fields = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form.group(0)))
+    fields.pop("csrf_token")
+    assert fields["follows"] == "prices" and fields["category"].startswith("Expenses:")
+    answer = post(demo_web, "/budgets", fields)
+    assert answer.status_code == 303 and answer.headers["location"].startswith("/budgets")
+    page = demo_web.get("/budgets").text
+    assert f"Budget set: {fields['category'].removeprefix('Expenses:')}" in page
+    answer = post(demo_web, "/budgets", {"category": "Expenses:Food:Groceries", "amount": "1,000", "follows": "prices", "carry": "1"})
+    assert answer.status_code == 303
+    page = demo_web.get("/budgets").text
+    assert "Food:Groceries" in page and "All budgets and their changes" in page and "carries over" in page
+    answer = post(demo_web, "/budgets", {"category": "Expenses:Food:Groceries", "amount": "-5"})
+    assert answer.status_code == 400 and "A budget cannot be negative." in answer.text
+    answer = post(demo_web, "/budgets", {"category": "Assets:Bank:Checking TRY", "amount": "5"})
+    assert answer.status_code == 400 and "is not an expense category." in answer.text
+    assert demo_web.get("/budgets", params={"month": (TODAY - timedelta(days=60)).strftime("%Y-%m")}).status_code == 200
+    answer = demo_web.get("/budgets", params={"month": "soon"})
+    assert answer.status_code == 400 and "Cannot read the month" in answer.text
+    assert post(demo_web, "/budgets/remove", {"category": "Expenses:Food:Groceries"}).status_code == 303
+    assert "Budget removed: Food:Groceries." in demo_web.get("/budgets").text
+    assert post(demo_web, "/budgets/remove", {"category": "Expenses:Food:Groceries"}).status_code == 303
+    assert "has no budget" in demo_web.get("/budgets").text
+    config.save_setting("display", "language", "tr")
+    assert "Bütçeler" in demo_web.get("/budgets").text
+
+
+def test_the_goals_page(demo_web):
+    page = demo_web.get("/goals").text
+    assert "Summer holiday" in page and "New car" in page and "Savings now" in page and "Half the futures by" in page
+    assert '<a href="/goals" aria-current="page">' in page and "No goals yet" not in page
+    due = add_months(month_start(TODAY), 30).strftime("%Y-%m")
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "500,000", "due": due, "counts": "worth", "note": "small"})
+    assert answer.status_code == 303 and answer.headers["location"] == "/goals"
+    page = demo_web.get("/goals").text
+    assert f"Goal added: Boat, 500,000 by {due}." in page and "counts the net worth" in page and "small" in page
+    assert post(demo_web, "/goals", {"name": "boat", "amount": "1", "due": due}).status_code == 303
+    assert "Goal changed: boat, 1 by" in demo_web.get("/goals").text
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "0", "due": due})
+    assert answer.status_code == 400 and "The amount must be more than zero." in answer.text
+    answer = post(demo_web, "/goals", {"name": "Boat", "amount": "5", "due": "2020-01"})
+    assert answer.status_code == 400 and "2020-01 has passed" in answer.text and 'value="Boat"' in answer.text
+    assert post(demo_web, "/goals/remove", {"name": "boat"}).status_code == 303
+    assert "Goal removed: boat." in demo_web.get("/goals").text
+    assert post(demo_web, "/goals/remove", {"name": "boat"}).status_code == 303
+    assert "No goal is named" in demo_web.get("/goals").text
+    config.save_setting("display", "language", "tr")
+    assert "Hedefler" in demo_web.get("/goals").text
 
 
 def test_the_forecast_pages(demo_web):

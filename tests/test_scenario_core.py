@@ -210,8 +210,8 @@ def test_each_holding_moves_its_own_way():
         1000.0,
         (
             sc.Holding(500.0, "USD", True),
-            sc.Holding(800.0, "gold"),
-            sc.Holding(2000.0, "rate"),
+            sc.Holding(800.0, "gold", ready=True),
+            sc.Holding(2000.0, "rate", ready=True),
             sc.Holding(3000.0, "real"),
             sc.Holding(-100.0, "lira"),
         ),
@@ -233,6 +233,11 @@ def test_each_holding_moves_its_own_way():
     assert usd[1, 1] / usd[0, 1] == pytest.approx(1.5) and gold[1, 3] / gold[0, 3] == pytest.approx(0.8 * 1.5)
     assert r.real_worth == pytest.approx(r.worth / prices)
     assert r.start_cash == 1500 and r.start_worth == pytest.approx(house.worth)
+    # savings: the cash, the holdings within reach in days and what was invested
+    assert r.savings == pytest.approx(
+        cash_lira + 500 * usd + 800 * gold + 2000 * p.deposits() + prices * np.cumsum(50.0 / prices, axis=1)
+    )
+    assert r.start_savings == house.savings == 1000 + 500 + 800 + 2000 and r.real_savings == pytest.approx(r.savings / prices)
 
 
 # --------------------------------------------------------------------------- what matters most

@@ -262,6 +262,59 @@ class IndexValue(Base):
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
 
+class BasketGroup(Base):
+    """The group of the CPI that prices an expense category's spending in the household's own inflation
+    (docs/METHOD.md §36): a code ``01`` … ``13``, ``cpi`` (moves with the CPI as a whole) or ``none`` (not in the
+    basket). Its subcategories follow it unless they have their own; a category without one gets the group its name
+    suggests. ``path`` is a category, or a part of the names of categories above them (``Expenses:Food`` for
+    ``Expenses:Food:Groceries``), which need not be an account of its own."""
+
+    __tablename__ = "basket_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    path: Mapped[str] = mapped_column(String(255), unique=True)
+    group: Mapped[str] = mapped_column(String(8))
+
+
+class Budget(Base):
+    """A monthly budget of an expense category from a month on, until a later row of the same category
+    (docs/METHOD.md §37). ``path`` is a category or a name above categories, as in :class:`BasketGroup`; spending
+    counts toward the budget of its deepest category that has one. ``amount`` is in lira of ``start``'s prices when
+    the budget ``follows`` its group's prices (``prices``), in lira as it is otherwise (``fixed``). With ``carry``,
+    what is left at a month's end, or overspent, carries to the next month."""
+
+    __tablename__ = "budgets"
+    __table_args__ = (UniqueConstraint("path", "start"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    path: Mapped[str] = mapped_column(String(255), index=True)
+    start: Mapped[dt.date] = mapped_column(Date)
+    """The first day of the first month."""
+    amount: Mapped[Decimal] = mapped_column(DecimalText(48))
+    follows: Mapped[str] = mapped_column(String(10), default="prices")
+    carry: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(Text)
+
+
+class Goal(Base):
+    """An amount to have by the end of a month (docs/METHOD.md §38). ``amount`` is in lira of ``priced``'s prices and
+    grows with the CPI; ``counts`` says what reaches it: ``savings`` (the cash and what is within reach in days) or
+    ``worth`` (the net worth). Goals are reached in the order of their months: the money of an earlier goal is not
+    counted again for a later one."""
+
+    __tablename__ = "goals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    amount: Mapped[Decimal] = mapped_column(DecimalText(48))
+    due: Mapped[dt.date] = mapped_column(Date)
+    """The first day of its month: it is due by the month's end."""
+    priced: Mapped[dt.date] = mapped_column(Date)
+    """The day whose prices the amount is in: the day it was set."""
+    counts: Mapped[str] = mapped_column(String(10), default="savings")
+    note: Mapped[str | None] = mapped_column(Text)
+
+
 class Rule(Base):
     """Categorization rule: a description that matches goes to ``account``."""
 

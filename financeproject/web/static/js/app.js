@@ -586,6 +586,73 @@
     redrawOnThemeChange(draw, chart);
   }
 
+  /* Changes over twelve months, month by month, as fractions: the first of data.series in the accent colour, the
+     others dashed; the months up to data.before shaded (there the household's basket is priced back). */
+  function ratesChart(element) {
+    const data = chartData(element);
+    if (!data || data.months.length < 2) return;
+    const chart = window.echarts.init(element, null, { renderer: "svg" });
+
+    function draw() {
+      const t = tokens();
+      const colors = [t.accent, t.series2, t.series3];
+      const shade = data.before
+        ? { silent: true, itemStyle: { color: t.grid, opacity: 0.55 }, data: [[{ xAxis: data.months[0] }, { xAxis: data.before }]] }
+        : undefined;
+      chart.setOption(
+        {
+          animation: false,
+          grid: { left: 4, right: 56, top: 10, bottom: 4, containLabel: true },
+          tooltip: {
+            trigger: "axis",
+            axisPointer: { type: "line", lineStyle: { color: t.baseline, width: 1 } },
+            backgroundColor: t.surface,
+            borderColor: t.grid,
+            textStyle: { color: t.ink },
+            extraCssText: "box-shadow: none; border-radius: 8px;",
+            formatter(params) {
+              const rows = params
+                .filter((p) => p.value !== null && p.value !== undefined)
+                .map((p) => '<div class="tt-value">' + escapeHtml(pct(p.value, 1)) + ' <span class="tt-label">' + escapeHtml(p.seriesName) + "</span></div>");
+              return rows.join("") + '<div class="tt-label">' + escapeHtml(longMonth(params[0].axisValue)) + "</div>";
+            },
+          },
+          xAxis: {
+            type: "category",
+            boundaryGap: false,
+            data: data.months,
+            axisLine: { lineStyle: { color: t.baseline } },
+            axisTick: { show: false },
+            axisLabel: { color: t.muted, formatter: monthLabel, hideOverlap: true },
+          },
+          yAxis: {
+            type: "value",
+            scale: true,
+            splitNumber: 4,
+            axisLabel: { color: t.muted, formatter: (v) => pct(v, 0) },
+            splitLine: { lineStyle: { color: t.grid } },
+          },
+          series: data.series.map((s, k) => ({
+            type: "line",
+            name: s.name,
+            data: s.values,
+            symbol: "none",
+            connectNulls: false,
+            lineStyle: { width: 2, color: colors[k], type: k === 0 ? "solid" : "dashed", cap: "round", join: "round" },
+            itemStyle: { color: colors[k] },
+            emphasis: { disabled: true },
+            endLabel: { show: true, color: t.ink2, formatter: (p) => pct(p.value, 1) },
+            markArea: k === 0 ? shade : undefined,
+          })),
+        },
+        true
+      );
+      element.setAttribute("aria-label", data.summary);
+    }
+
+    redrawOnThemeChange(draw, chart);
+  }
+
   /* The forecast of the cash: the expected balance day by day, with the ranges around it (widest first, each a
      stacked area from its low edge to its high edge, so that the edges are not drawn). */
   /* A middle line and the bands around it, day by day (the forecast) or month by month (the scenarios: data.monthly);
@@ -703,6 +770,7 @@
     document.querySelectorAll('[data-chart="sankey"]').forEach(sankeyChart);
     document.querySelectorAll('[data-chart="frontier"]').forEach(frontierChart);
     document.querySelectorAll('[data-chart="ahead"]').forEach(aheadChart);
+    document.querySelectorAll('[data-chart="rates"]').forEach(ratesChart);
   }
 
   /* ---------------------------------------------------------- the wall monitor */

@@ -3,7 +3,8 @@
 Which data come from where, why that source was chosen, and what to watch
 out for. Prices and the CPI as of 2026-10-09, bank statements as of
 2026-10-12, fund and share prices and card lists as of 2026-10-17, the policy
-rate as of 2026-11-10, the month-end history of the markets as of 2026-12-21.
+rate as of 2026-11-10, the month-end history of the markets as of 2026-12-21,
+the CPI's groups as of 2026-12-22.
 
 ## In use
 
@@ -17,6 +18,8 @@ rate as of 2026-11-10, the month-end history of the markets as of 2026-12-21.
 | CPI (copy) | The same table, shipped with the package | — | up to 2026-09 | `financeproject/data/` |
 | Policy rate | TCMB "1 Hafta Repo" (one-week repo) page | not needed | when the rate changes | `prices/tcmb_rates.py` |
 | Policy rate (copy) | The same table, and before May 2010 the overnight borrowing rate, shipped with the package | — | 2004-12-20 to 2026-10-23 | `financeproject/data/` |
+| CPI by group (changes, weights) | Ministry of Treasury and Finance, the "V. Fiyatlar" (prices) workbook, tables V.2.1 and V.1.1 | not needed | monthly | `prices/hmb.py` |
+| CPI by group (copy) | The same tables, shipped with the package | — | 2005-01 to 2026-11, weights of 2025 and 2026 | `financeproject/data/` |
 | Markets, month-end (copy) | TCMB bulletins (USD, EUR) and Frankfurter (gold), the last day of each month, shipped with the package | — | 2005-01 to 2026-11 | `financeproject/data/` |
 | Fund prices | TEFAS, the site's JSON API | not needed | business days | `prices/tefas.py` |
 | Share prices (BIST) | Yahoo Finance chart API (unofficial) | not needed | trading days | `prices/yahoo.py` |
@@ -163,6 +166,35 @@ the program stops with a clear error.
 - **If the page changes** so that no row can be read, the update says so and
   the copy is used.
 
+### Ministry of Treasury and Finance price workbook
+
+- **Address:** `https://www.hmb.gov.tr/portal/v2/pages?slug=ekonomik-gostergeler`,
+  the WordPress API of the ministry's "Ekonomik Göstergeler" (economic
+  indicators) page, JSON, no key. Its `content.rendered` lists the monthly
+  issues; the row "V. Fiyatlar" links a PDF and an Excel workbook whose file
+  name changes every month (`…/uploads/YYYY/MM/fiyatlar-<hash>.xls`), so the
+  program finds the link on the page first.
+- **Contents:** an old-format Excel file (.xls), which python-calamine reads.
+  Table V.2.1 holds the monthly % changes of TurkStat's CPI (2025=100) and of
+  its thirteen groups (COICOP 2018) from 2005-02 on, a row a month labelled
+  `2005-1` in a year's first month and `2` … `12` after it; the columns are
+  headed `TÜFE, Gıda, Tütün, Giyim, Konut, Ev Eşyası, Sağlık, Ulaştırma,
+  Bilgi ve İletişim, Eğlence, Eğitim, Lokanta, Sigorta ve Fin. Hiz., Çeşitli`.
+  Up to 2025 the changes have full precision, from 2026 two decimals. Table
+  V.1.1 holds the groups' weights of this year and the last, in per cent.
+- **Check:** within a year, TurkStat's CPI is its groups chained with the
+  year's weights from the December before (METHOD §36.1). The program rebuilds
+  the CPI so before it stores anything: in the copy shipped the rebuilt CPI
+  is the CPI to 0.00001 points in 2025 and to 0.016 points in 2026, where the
+  rounding of the published changes shows. An update whose groups miss it by
+  more than 0.1 points (a column moved) is not stored, and the update says so.
+- **Use:** the personal inflation of the household (METHOD §36) and budgets
+  that follow their prices (§37). A copy of both tables ships with the
+  package; an update stores the newer months and weights (series
+  `CPI_GROUP:01` … `CPI_GROUP:13`, `CPI_GROUP:cpi` and `CPI_WEIGHT:01` …).
+- **If the page or the workbook changes** so that the link or a table cannot
+  be read, the update says so and the copy is used.
+
 ### Month-end history of the markets
 
 The scenarios (METHOD §35) draw from what prices, the dollar, the euro, gold
@@ -265,6 +297,9 @@ on a made-up PDF built the same way (`tests/fixtures/make_ziraat_card_sample.py`
 | `borsapy`, `borsa-mcp`, `tefas-crawler` | BIST, TEFAS, gold, currencies | Broad, but they use unofficial endpoints and are for personal and educational use. `tefas-crawler` showed where TEFAS's new API is; the program calls it directly. |
 | `evdspy` | EVDS | A heavy package. A thin client does the same (`prices/evds.py`). |
 | openpyxl | reading bank Excel files | Refuses Ziraat Bankası's export (an empty fill in its style sheet); python-calamine reads it. |
+| TurkStat data portal (`veriportali.tuik.gov.tr`) | the CPI's groups | The page is built by JavaScript, and its SDMX service (`nsiws.tuik.gov.tr`) answers 401 without a login. The ministry's workbook has the same TurkStat series. |
+| EVDS, the CPI's groups | the CPI's groups | Needs a key, and the series codes of the 2025=100 groups were not checked. |
+| Presidency of Strategy and Budget, "Temel Ekonomik Göstergeler" | the CPI's groups | Its tables are images. |
 | Open banking (ÖHVPS, HBHS) | bank transactions | Access is only for service providers licensed by TCMB; individuals get no API keys. That is why statements are imported. |
 
 ## Sources for later versions
@@ -272,5 +307,6 @@ on a made-up PDF built the same way (`tests/fixtures/make_ziraat_card_sample.py`
 - **05, interest rates:** the policy rate and deposit rates from EVDS, as the
   risk-free rate for the portfolio models and for comparing returns.
 - **Dividends:** Yahoo's dividend events could suggest the income to book.
-- **01 and 09, CPI subgroups:** the 2025=100 COICOP groups on EVDS. Needed for
-  personal inflation.
+- **The CPI's groups from EVDS:** with a key, EVDS could give the same groups
+  and replace the ministry's workbook, which needs no key but may change its
+  layout.

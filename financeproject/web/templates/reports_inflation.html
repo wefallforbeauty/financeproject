@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box, share_bar with context %}
+{% block title %}{{ _("Your inflation") }}{% endblock %}
+{% block scripts %}<script src="/static/vendor/echarts.min.js?v=6.1.0" defer></script>{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("Prices as your own spending weighs them, next to the CPI: the CPI's thirteen groups, each as large as your share of spending on it.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+<form class="filters compact" method="get" action="/reports/inflation">
+  <label class="field" title="{{ _('Empty: the last month the prices of the groups reach.') }}"><span>{{ _("Month") }}</span><input type="month" placeholder="{{ _('YYYY-MM') }}" name="month" value="{{ form.month }}"></label>
+  <button class="btn" type="submit">{{ _("Show") }}</button>
+</form>
+{{ error_box(error) }}
+{% if r %}
+<section class="grid three">
+  <article class="card stat">
+    <h2 class="label">{{ _("Your inflation, 12 months to {month}", month=r.month.strftime("%Y-%m")) }}</h2>
+    <p class="stat-value">{{ percent(r.change, 1) }}</p>
+    <p class="delta">{{ _("your prices, as your spending weighs them") }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("CPI, 12 months to {month}", month=r.month.strftime("%Y-%m")) }}</h2>
+    <p class="stat-value">{{ percent(r.cpi_change, 1) }}</p>
+    <p class="delta">{{ _("TÜİK's, for the average household") }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("The gap") }}</h2>
+    <p class="stat-value">{{ signed((r.change - r.cpi_change) * 100, 1) }}<span class="unit">{{ _("points") }}</span></p>
+    <p class="delta">{{ _("above the CPI") if r.change > r.cpi_change else _("below the CPI") if r.change < r.cpi_change else _("the same as the CPI") }}</p>
+  </article>
+</section>
+
+<article class="card mb">
+  <div class="card-head"><h2>{{ _("Change over 12 months") }}</h2></div>
+  <ul class="chart-key">
+    <li><span class="key line"></span>{{ _("Your inflation") }}</li>
+    <li><span class="key line other"></span>{{ _("CPI") }}</li>
+    {% if back %}<li><span class="key shade"></span>{{ _("Before the ledger: your basket priced back") }}</li>{% endif %}
+  </ul>
+  <div class="chart" data-chart="rates" data-source="inflation-data" role="img" aria-label="{{ chart.summary }}"></div>
+  <script type="application/json" id="inflation-data">{{ chart|tojson }}</script>
+</article>
+
+<article class="card flush mb">
+  <div class="card-head"><h2>{{ _("By group, 12 months to {month}", month=r.month.strftime("%Y-%m")) }}</h2></div>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>{{ _("Group") }}</th><th class="num">{{ _("Your weight") }}</th><th class="num wide-only">{{ _("CPI's weight") }}</th><th class="num wide-only">{{ _("Prices, 12 months") }}</th><th class="num">{{ _("Your part, points") }}</th><th class="num wide-only">{{ _("CPI's part, points") }}</th></tr></thead>
+    <tbody>
+      {% for row, label in groups %}
+      <tr>
+        <td><span class="desc">{{ label }}</span>{{ share_bar(row.yours) }}{% if row.cpi is not none %}<span class="sub narrow-only">{{ _("CPI {weight}", weight=percent(row.cpi, 1)) }}</span>{% endif %}</td>
+        <td class="num">{{ percent(row.yours, 1) }}</td>
+        <td class="num wide-only">{% if row.cpi is none %}—{% else %}{{ percent(row.cpi, 1) }}{% endif %}</td>
+        <td class="num wide-only">{{ percent(row.change, 1) }}</td>
+        <td class="num">{{ money(row.yours_part * 100, 1) }}</td>
+        <td class="num wide-only">{% if row.cpi_part is none %}—{% else %}{{ money(row.cpi_part * 100, 1) }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ _("Total") }}</td><td class="num">{{ percent(1, 1) }}</td><td class="num wide-only">{% if known %}{{ percent(1, 1) }}{% endif %}</td><td class="wide-only"></td><td class="num">{{ money(r.change * 100, 1) }}</td><td class="num wide-only">{% if known %}{{ money(cpi_total * 100, 1) }}{% else %}—{% endif %}</td></tr></tfoot>
+  </table>
+  </div>
+</article>
+<p class="small muted mt">{{ _("A group's part is how many points of the change over 12 months it brings: its weight times the rise of its prices, across the December when the weights change. The parts add up to the change.") }}</p>
+
+{% if notes %}
+<section class="alerts" aria-label="{{ _('Notes') }}">
+  {% for note in notes %}<div class="alert info"><span class="icon" aria-hidden="true">i</span><div class="text">{{ note }}</div></div>{% endfor %}
+</section>
+{% endif %}
+
+<details class="more">
+  <summary>{{ _("Your basket: the group of each category") }}</summary>
+  <form method="post" action="/reports/inflation/groups">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="month" value="{{ form.month }}">
+    <p class="small muted">{{ _("Spending of {first} – {last}. A category's group is told from the words of its name unless you choose one; its subcategories follow it.", first=r.basket.months[0].strftime("%Y-%m"), last=r.basket.months[-1].strftime("%Y-%m")) }}</p>
+    <article class="card flush mb">
+      <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>{{ _("Category") }}</th><th>{{ _("Group") }}</th><th class="num">{{ _("Spent") }}</th><th class="num">{{ _("Share") }}</th></tr></thead>
+        <tbody>
+          {% for item in categories %}{% set c = item.c %}
+          <tr>
+            <td><span class="desc">{{ c.path|short }}</span></td>
+            <td><input type="hidden" name="path" value="{{ c.path }}"><select name="group" aria-label="{{ _('Group of {category}', category=c.path|short) }}">
+              <option value="" {% if not item.own %}selected{% endif %}>{{ item.default }}</option>
+              {% for code, label in choices %}<option value="{{ code }}" {% if item.own == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select></td>
+            <td class="num">{{ money(c.spent, 0) }}</td>
+            <td class="num">{{ percent(c.share, 1) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </article>
+    <button class="btn" type="submit">{{ _("Save the groups") }}</button>
+  </form>
+</details>
+
+<details class="more">
+  <summary>{{ _("How this is made") }}</summary>
+  <div class="card">
+    <p class="small">{{ _("TÜİK weighs each of the CPI's thirteen groups by what households spend on it; here the groups are weighed by what you spent. Your weights of a year are your spending of the year before when the ledger holds all of it, otherwise of its first twelve months, carried to the prices of the December before. The index is chained every December, as the CPI is. A category whose group cannot be told moves with the CPI as a whole; interest and taxes are not prices and stay out.") }}</p>
+    <p class="small muted">{{ _("Prices of the groups: TÜİK, through the Ministry of Treasury and Finance, to {last} ({source}). Method: docs/METHOD.md §36.", last=r.last.strftime("%Y-%m"), source=_("the copy shipped with the program") if r.source == "bundled" else _("updated by finance price update")) }}</p>
+  </div>
+</details>
+{% endif %}
+{% endblock %}

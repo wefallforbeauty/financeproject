@@ -496,6 +496,7 @@ code.url, .fingerprint code { word-break: break-all; }
 .chart-key .key.band-50 { opacity: 0.48; }
 .chart-key .key.band-80 { opacity: 0.26; }
 .chart-key .key.band-95 { opacity: 0.1; }
+.chart-key .key.shade { width: 14px; height: 10px; border-radius: 2px; background: var(--grid); }
 @media (max-width: 720px) {
   /* on a phone the headings may take two lines, so that the columns that matter fit without scrolling */
   .data.wrap-head thead th { white-space: normal; vertical-align: bottom; }

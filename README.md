@@ -1,4 +1,4 @@
-# financeproject 08
+# financeproject 09
 
 A personal finance program for a household in Türkiye. The goal covers the
 personal balance sheet and net worth, transactions and cash flow, cash-flow
@@ -69,7 +69,15 @@ jumps, a loan is taken); `finance stress` puts the household through eight past
 crises, each as if it began now, and through every past start; `finance
 sensitivity` says which of six uncertain assumptions the outcome depends on
 most. All of it describes the past, or what the past suggests; none of it is
-advice. What changed in this version:
+advice. **09** turns to the household's own prices and plans:
+`finance inflation` weighs the prices of the CPI's thirteen groups by what the
+household itself spends, as TurkStat weighs them by what all households spend,
+and says how far its inflation is from the CPI's and which groups make the
+difference; `finance budget` gives a category an amount a month that follows the
+prices of its group, can carry over what is left and counts the payments still
+expected this month; `finance goal` keeps amounts to have by a month, in today's
+prices, and says what each needs a month and in how many of the futures of 08 it
+is reached. What changed in this version:
 [UPDATE_LOG.md](UPDATE_LOG.md).
 Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
@@ -170,20 +178,41 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   start of the same length. **What matters most:** the share of the outcome's
   ups and downs that each of six uncertain assumptions explains, alone and with
   the others (Sobol indices, from 8,192 runs).
+- **Your inflation:** the prices of the CPI's thirteen groups of spending (food,
+  housing, transport and the others), month by month since 2005, weighed by the
+  household's own spending as TurkStat weighs them by everybody's: the
+  household's inflation over twelve months next to the CPI's, month by month,
+  each group's weight in the household's basket and in the CPI's, and what it
+  adds to each. Every expense category gets a group, chosen or guessed from its
+  name in English or Turkish; interest, taxes and donations are left out of the
+  basket.
+- **Budgets:** an amount a month for a category, or for a name above categories
+  (all of Food), from a month on. It follows the prices of its group or stays
+  fixed in lira, and can carry what is left, or overspent, into the next month.
+  Spending counts toward the budget of its deepest category. In the current
+  month the recurring payments still expected before its end count too, and a
+  budget they would overrun is tight. Suggestions come from the last year's
+  spending in today's prices, with carry-over for spending that comes in lumps.
+- **Goals:** amounts to have by a month (a holiday, a car), in today's prices,
+  met one after another in the order of their months out of the savings or the
+  net worth: what is there for each now, what each needs a month to be there in
+  time, in how many of the thousand futures of the scenarios it is reached, and
+  by when in half of them.
 - **Reports:** balance sheet, net worth over time, income statement, cash flow
   statement, Sankey diagram, change in net worth split into saving, exchange
   results and revaluation, household ratios against published benchmarks,
   recurring and upcoming payments, debts, returns, risk, concentration,
   portfolios and their out-of-sample test, the cash forecast and its
   backtest, unusual payments, scenarios with what-ifs, past crises and what
-  matters most.
+  matters most, your inflation next to the CPI's.
 - **Data sources:** the daily exchange rate bulletin of the Central Bank of the
-  Republic of Türkiye (TCMB), Frankfurter XAU/USD for gold, the Turkish CPI
-  from EVDS3 (with a key) or the TCMB inflation table, the TCMB's policy rate,
-  TEFAS for funds, Yahoo Finance for Borsa İstanbul shares, and copies of the
-  CPI, the policy rate and the markets month by month since 2005 shipped with
-  the package.
-- **Tests:** 549 pytest tests, among them property tests on random ledgers
+  Republic of Türkiye (TCMB), Frankfurter XAU/USD for gold, the Turkish CPI from
+  EVDS3 (with a key) or the TCMB inflation table, the TCMB's policy rate, the
+  CPI's groups and their weights from the monthly prices workbook of the
+  Ministry of Treasury and Finance, TEFAS for funds, Yahoo Finance for Borsa
+  İstanbul shares, and copies of the CPI and its groups, the policy rate and the
+  markets month by month since 2005 shipped with the package.
+- **Tests:** 649 pytest tests, among them property tests on random ledgers
   (Hypothesis), a check of the CPI against TurkStat's real series, a bank's
   published example of the annual cost rate, the spreadsheet function XIRR's
   example, Kupiec's acceptance regions as tabulated by Jorion, made-up bank
@@ -208,7 +237,12 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   scenarios: Sobol indices against the known ones of the Ishigami function, the
   Sobol sequence's spread and its primitive polynomials, each holding moving its
   own way, the what-ifs against figures worked out apart, and the policy rate
-  kept within the real rates of the past.
+  kept within the real rates of the past; and the CPI rebuilt from its thirteen
+  groups to the published one, each group's part of a change across a December
+  against figures worked out by hand, the ministry's workbook read from a sample
+  and refused when its groups do not add up, budgets with carry-over and
+  payments still to come worked out by hand, and goals over made-up futures
+  whose chances are known.
 
 ![The interface: the overview of the demo household (made-up household, real exchange rates and gold prices)](docs/interface_overview.png)
 
@@ -225,6 +259,12 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 ![The interface: the payments of the demo household's year that stand out, and why (made-up household)](docs/interface_anomalies.png)
 
 ![The interface: the demo household's net worth over the two years after its year, with the ranges of a thousand futures and with a what-if (made-up household, real prices of the past)](docs/interface_scenarios.png)
+
+![The interface: the demo household's inflation over twelve months next to the CPI's, and what each group adds (made-up household, real prices of the CPI's groups)](docs/interface_inflation.png)
+
+![The interface: the demo household's budgets of a month, with what each has left (made-up household)](docs/interface_budgets.png)
+
+![The interface: the demo household's goals, with what each needs a month and the chance of reaching it (made-up household, real prices of the past)](docs/interface_goals.png)
 
 ## Quick start
 
@@ -282,7 +322,9 @@ instead of starting another one.
 | Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories, or the account at the other end of a transfer, can be chosen right there. Every import is recorded and can be undone, all its transactions at once |
 | Categorize | The transactions without a category, each with a suggestion from a rule or the learned model (with its probability): save them one by one, accept all confident ones, or make a rule from a line. A transfer between your own accounts is chosen the same way, and joined with the other account's line when the ledger has it. The rules in the order they are tried: add, delete, apply them to the transactions without a category |
 | Accounts | Balances by kind, in their own unit and in TRY; a new account or category with its balance today; closing an account |
-| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it; scenarios: the cash and net worth at the end of every month for up to five years, with their ranges over a thousand futures and what-ifs folded under "What if" and "More options", next to the same futures without them, the past crises one by one and every past start, and what the outcome depends on most |
+| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it; scenarios: the cash and net worth at the end of every month for up to five years, with their ranges over a thousand futures and what-ifs folded under "What if" and "More options", next to the same futures without them, the past crises one by one and every past start, and what the outcome depends on most; your inflation: over twelve months next to the CPI's, month by month on a chart, each group's weight in your basket and in the CPI's, its change in prices and what it adds to each, and the group of each category to choose (folded) |
+| Budgets | A month's budgets, with the months before and after: what each category has (with what it carried over), has spent and has left, the recurring payments still expected this month, and whether it is ok, tight or over; what was spent without a budget. Folded: setting a budget (following prices or fixed in lira, with carry-over or not, from a month on), suggestions from the last year's spending to take with one click, every budget with its changes, and how budgets work |
+| Goals | The savings now, a steady amount a month that reaches every goal, and what the savings grow a month in the middle of the futures; each goal with its month and its amount in today's prices, what is there for it, what it needs a month, the chance of reaching it and the month by which half the futures do. Folded: adding or changing a goal, every goal as it was set, and how it is made |
 | Debts | Every debt with its monthly rate, annual cost rate, real rate and what is left to pay in today's money. A loan added from its papers (the rate or the installment; new, taken before the ledger, or already in the ledger), with its payment plan, its payments (also early repayments) and deleting its terms. Card installments by month and each card's balance split; paying several debts off (avalanche or snowball); the annual cost rate of a credit offer; cash or installments |
 | Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. Both pages fold the rest away: "More options" (unit, a cap per holding, other estimates of the means, holdings not held, trading costs) and "More details" (equal risk contribution, where each portfolio's risk comes from, the robust test). For every investment account or the ones chosen |
 | History | What was edited, recategorized, deleted, imported or undone, newest first |
@@ -382,7 +424,7 @@ finance imports list                    # the files imported, and how many of th
 finance imports undo 3                  # deletes what import 3 added (after a backup)
 
 # Prices
-finance price update                    # TCMB rates, gold, CPI, the policy rate, funds, shares; fills in missing days
+finance price update                    # TCMB rates, gold, the CPI and its groups, the policy rate, funds, shares; fills in missing days
 finance price update --start 2023-11-01 # older prices too (the portfolio reports look back up to three years)
 finance config show                     # where the files are
 ```
@@ -655,6 +697,9 @@ finance scenario --no-income 6@2027-01 --dollar 30@2027-01
                                         # what if; also --income, --spending, --raise, --pay, --buy, --loan, --inflation, --gold, --rate
 finance stress                          # the past crises, each as if it began next month, and every past start
 finance sensitivity                     # which assumption the outcome depends on most (Sobol indices)
+finance inflation                       # your inflation over 12 months next to the CPI's, and what each group adds; --month
+finance basket                          # the group of each expense category and its share of the spending
+finance basket set Expenses:Kids 10     # choose a category's group (01 … 13, cpi, none); basket reset gives it back
 finance installments                    # installment purchases and their schedule
 finance debt                            # debts: cost, real rate, what is left in today's money
 finance returns                         # returns of the investments in four units
@@ -665,6 +710,30 @@ finance backtest                        # those portfolios out of sample, agains
 finance cpi                             # the CPI of the last 13 months
 finance backup                          # a copy in the backups folder
 ```
+
+### Budgets and goals
+
+```sh
+finance budget                                # this month's budgets: what each has, spent and has left; --month 2026-09
+finance budget set Food 8500                  # from this month on, following the prices of food
+finance budget set Rent 33000 --fixed --from 2027-01  # fixed in lira, from a later month on
+finance budget set Clothing 3000 --carry      # what is left, or overspent, goes into the next month
+finance budget list                           # every budget and its changes
+finance budget remove Food                    # all of a category's budget
+finance budget suggest                        # from the last 12 whole months, in today's prices; --months, --depth 3
+finance goal                                  # what each goal has, needs a month, and its chance; --date, --draws
+finance goal add "Summer holiday" 90000 --by 2027-07       # in today's prices; the same name changes it
+finance goal add "A million" 1000000 --by 2029-12 --worth  # counts the net worth, not the savings
+finance goal list                             # every goal as it was set
+finance goal remove "Summer holiday"
+```
+
+A budget belongs to a category or to a name above categories, and spending
+counts toward the deepest one that has a budget: with budgets on Food and on
+Food:Restaurants, the restaurants count toward the second. A row from a later
+month changes a budget from then on. A goal's amount is in today's prices and
+grows with the CPI; the goals take their turn in the order of their months, so
+the money of an earlier goal is not counted again for a later one.
 
 ### EVDS key (optional)
 
@@ -1187,19 +1256,208 @@ years ahead all of them are too narrow, gold's most: it rose 11 % a year in
 dollars, and the central path takes 2 %. Take the ranges as a floor on the
 uncertainty, the more so the further away.
 
+### Your inflation
+
+`finance inflation --months 6` on the demo household of a year
+(`finance demo --synthetic --start 2025-10-01 --end 2026-09-30`), with the
+prices of the groups shipped with this version (to November 2026):
+
+```text
+Your inflation over the 12 months to November 2026: 33.9 %; the CPI's 30.1 % (+3.9 points)
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━┓
+┃ Group                      ┃ Your weight ┃ CPI's weight ┃ Prices ┃ Your part ┃ CPI's part ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━┩
+│ 01 Food                    │      11.5 % │       24.4 % │ 31.5 % │       3.6 │        7.6 │
+│ 02 Alcohol and tobacco     │       0.0 % │        2.8 % │ 25.7 % │       0.0 │        0.7 │
+│ 03 Clothing                │       5.9 % │        7.9 % │ 13.5 % │       0.8 │        1.2 │
+│ 04 Housing and utilities   │      55.0 % │       11.4 % │ 39.8 % │      21.9 │        4.6 │
+│ 05 Furnishings             │       9.5 % │        7.9 % │ 22.3 % │       2.1 │        1.7 │
+│ 06 Health                  │       3.3 % │        2.8 % │ 42.5 % │       1.4 │        1.2 │
+│ 07 Transport               │       2.2 % │       16.6 % │ 35.0 % │       0.8 │        5.9 │
+│ 08 Communication           │       7.6 % │        3.1 % │ 25.8 % │       1.9 │        0.8 │
+│ 09 Recreation              │       0.6 % │        4.3 % │ 22.1 % │       0.1 │        0.9 │
+│ 10 Education               │       0.0 % │        2.0 % │ 48.4 % │       0.0 │        1.0 │
+│ 11 Restaurants and hotels  │       2.4 % │       11.1 % │ 27.8 % │       0.7 │        3.0 │
+│ 12 Insurance and finance   │       0.0 % │        1.1 % │ 31.5 % │       0.0 │        0.4 │
+│ 13 Personal care and other │       0.0 % │        4.5 % │ 20.8 % │       0.0 │        0.9 │
+│ With the CPI               │       1.9 % │            — │ 30.1 % │       0.6 │          — │
+├────────────────────────────┼─────────────┼──────────────┼────────┼───────────┼────────────┤
+│ Total                      │     100.0 % │      100.0 % │        │      33.9 │       30.1 │
+└────────────────────────────┴─────────────┴──────────────┴────────┴───────────┴────────────┘
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━┓
+┃ Month            ┃  Yours ┃    CPI ┃ Gap, points ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━┩
+│ June 2026 *      │ 36.8 % │ 32.1 % │        +4.7 │
+│ July 2026 *      │ 35.0 % │ 31.7 % │        +3.3 │
+│ August 2026 *    │ 34.5 % │ 31.5 % │        +3.0 │
+│ September 2026 * │ 33.9 % │ 29.7 % │        +4.2 │
+│ October 2026     │ 33.9 % │ 29.8 % │        +4.2 │
+│ November 2026    │ 33.9 % │ 30.1 % │        +3.9 │
+└──────────────────┴────────┴────────┴─────────────┘
+Note: Your weights are your spending of 2025-10 – 2026-09 (12 months): the ledger does not hold all of the year
+before.
+Note: Before 2025-10 the ledger has no spending: there your basket is priced back over the months before it.
+Note: 3.3 % of the spending is left out of the basket: interest, taxes, money given away (the categories whose group
+is 'Not in the basket').
+Note: 1.8 % of the spending is in categories whose group could not be told from their names, spending without a
+category included: it moves with the CPI as a whole. Choose their groups to price it better.
+* Over months before the ledger's first: your basket priced back. Weights: shares of spending carried to the prices
+of the December before; the index is chained every December, as TÜİK's (docs/METHOD.md §36). Prices: the change of
+the group's prices over the 12 months. Parts: points of the change, adding up to it. Prices of the groups: TÜİK,
+through the Ministry of Treasury and Finance (the copy shipped with the program), to 2026-11. See the categories:
+finance basket.
+```
+
+Half of the demo household's basket is its rent, and the prices of housing rose
+39.8 % over the year, more than those of any other group but health and
+education: housing alone adds 21.9 of its 33.9 points, and its inflation is 3.9
+points above the CPI's. Food, the CPI's largest group, weighs less than half as
+much in its basket. The months marked * reach back before the ledger, where its
+basket is priced back. `finance basket` shows how each category got its group:
+
+```text
+Your basket of 2026 · spending of 2025-10 – 2026-09 (12 months)
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━┓
+┃ Category                   ┃ Group                     ┃ How           ┃      Spent ┃   Share ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━┩
+│ Expenses:Rent              │ 04 Housing and utilities  │ from its name │ 340,418.53 │  48.8 % │
+│ Expenses:Food:Groceries    │ 01 Food                   │ from its name │  78,688.80 │  11.3 % │
+│ Expenses:Home              │ 05 Furnishings            │ from its name │  61,576.09 │   8.8 % │
+│ Expenses:Electronics       │ 08 Communication          │ from its name │  36,931.62 │   5.3 % │
+│ Expenses:Clothing          │ 03 Clothing               │ from its name │  35,187.92 │   5.0 % │
+│ Expenses:Health            │ 06 Health                 │ from its name │  23,876.66 │   3.4 % │
+│ Expenses:Interest and Fees │ Not in the basket         │ from its name │  23,174.98 │   3.3 % │
+│ Expenses:Bills:Natural Gas │ 04 Housing and utilities  │ from its name │  20,080.99 │   2.9 % │
+│ Expenses:Food:Restaurants  │ 11 Restaurants and hotels │ from its name │  16,179.27 │   2.3 % │
+│ Expenses:Bills:Electricity │ 04 Housing and utilities  │ from its name │  16,117.53 │   2.3 % │
+│ Expenses:Transport         │ 07 Transport              │ from its name │  14,930.10 │   2.1 % │
+│ Expenses:Uncategorized     │ With the CPI              │ not known     │  12,479.00 │   1.8 % │
+│ Expenses:Bills:Internet    │ 08 Communication          │ from its name │   7,788.00 │   1.1 % │
+│ Expenses:Bills:Phone       │ 08 Communication          │ from its name │   5,376.68 │   0.8 % │
+│ Expenses:Subscriptions     │ 09 Recreation             │ from its name │   4,259.76 │   0.6 % │
+├────────────────────────────┼───────────────────────────┼───────────────┼────────────┼─────────┤
+│ Total                      │                           │               │ 697,065.93 │ 100.0 % │
+└────────────────────────────┴───────────────────────────┴───────────────┴────────────┴─────────┘
+Change one: finance basket set CATEGORY GROUP, the group as 01 Food, 02 Alcohol and tobacco, 03 Clothing, 04 Housing
+and utilities, 05 Furnishings, 06 Health, 07 Transport, 08 Communication, 09 Recreation, 10 Education, 11
+Restaurants and hotels, 12 Insurance and finance, 13 Personal care and other, cpi, none ('cpi': moves with the CPI
+as a whole; 'none': not in the basket). Its subcategories follow it.
+```
+
+### Budgets
+
+The demo household has budgets from its first month, each following the prices
+of its group: food 6,000 a month and transport 1,100, and with carry-over
+restaurants 1,200, bills 3,700 and clothing 2,800.
+`finance budget --month 2026-09`:
+
+```text
+Budgets · September 2026
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━┳━━━━━━━┳━━━━━━━━┳━━━━━━━━┓
+┃ Category                  ┃ Budget ┃ Carried ┃ Spent ┃   Left ┃ Status ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━╇━━━━━━━╇━━━━━━━━╇━━━━━━━━┩
+│ Expenses:Food             │  7,406 │         │ 2,436 │  4,970 │ ok     │
+│ Expenses:Bills            │  4,680 │    -448 │ 3,316 │    916 │ ok     │
+│ Expenses:Food:Restaurants │  1,534 │   2,144 │ 3,404 │    273 │ ok     │
+│ Expenses:Transport        │  1,470 │         │     0 │  1,470 │ ok     │
+│ Expenses:Clothing         │  2,820 │  -5,320 │     0 │ -2,500 │ over   │
+├───────────────────────────┼────────┼─────────┼───────┼────────┼────────┤
+│ Total                     │ 17,910 │  -3,624 │ 9,156 │  5,130 │        │
+└───────────────────────────┴────────┴─────────┴───────┴────────┴────────┘
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┓
+┃ Without a budget           ┃  Spent ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━┩
+│ Expenses:Rent              │ 31,742 │
+│ Expenses:Uncategorized     │ 10,458 │
+│ Expenses:Home              │  4,544 │
+│ Expenses:Interest and Fees │  1,278 │
+│ Expenses:Subscriptions     │    380 │
+└────────────────────────────┴────────┘
+A budget follows the prices of its category's group of the CPI (finance basket), held at 2026-11, unless it is
+fixed. Spending counts toward the budget of its deepest category that has one. docs/METHOD.md §37.
+```
+
+Food's 6,000 of October 2025 is 7,406 in September 2026, as food prices rose.
+The restaurants spent more than their month's budget, and what they carried over
+from the months before covers it. Clothing is over: carry-over remembers what
+was overspent, April's 9,532 above all, and the months since have not made it
+up. In the current month the recurring payments still expected before its end
+count too, and a budget they would overrun is *tight*.
+
+`finance budget suggest` takes the last twelve whole months, in today's prices:
+
+```text
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━┓
+┃ Category                   ┃ Average ┃ Typical ┃   Months ┃ Suggested ┃            ┃   Now ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━┩
+│ Expenses:Rent              │  34,504 │  34,486 │ 12 of 12 │    35,000 │            │       │
+│ Expenses:Food              │   9,058 │  10,194 │ 12 of 12 │     9,100 │            │ 7,837 │
+│ Expenses:Home              │   5,658 │   3,101 │  9 of 12 │     5,700 │            │       │
+│ Expenses:Bills             │   4,837 │   3,596 │ 12 of 12 │     4,900 │            │ 4,854 │
+│ Expenses:Electronics       │   3,773 │       0 │  1 of 12 │     3,800 │ carry over │       │
+│ Expenses:Clothing          │   3,444 │   4,200 │  8 of 12 │     3,500 │            │ 3,201 │
+│ Expenses:Interest and Fees │   2,287 │   2,247 │ 12 of 12 │     2,300 │            │       │
+│ Expenses:Health            │   2,270 │   2,114 │  9 of 12 │     2,300 │            │       │
+│ Expenses:Transport         │   1,532 │   1,535 │ 10 of 12 │     1,600 │            │ 1,511 │
+│ Expenses:Subscriptions     │     394 │     398 │ 12 of 12 │       400 │            │       │
+└────────────────────────────┴─────────┴─────────┴──────────┴───────────┴────────────┴───────┘
+A month's spending in today's prices of the category's group. Typical: the median month. Months: those with
+spending, of the whole months looked at. Suggested: the average rounded up, so that a year of budgets covers a year
+of spending. Spending that comes in lumps (the typical month under half the average) is best budgeted with --carry.
+Now: this month's budget, without what it carried. Set one: finance budget set CATEGORY AMOUNT.
+```
+
+The suggestion is the average month rounded up, so that a year of such budgets
+covers a year of the same spending; "Now" is this month's budget, in this
+month's prices. Electronics spent once in the year, a purchase in installments
+that counts in full in its month: a budget for it is best kept with carry-over,
+so that the months without spending save for the month with it.
+
+### Goals
+
+The demo household has two goals, set on its last day: a summer holiday of
+90,000 by April 2027 and a new car of 1,300,000 by September 2028
+(`finance goal add "New car" 1300000 --by 2028-09`).
+`finance goal --date 2026-09-30`:
+
+```text
+Goals · 2026-09-30 · savings 636,851 TRY, net worth 689,778 TRY
+┏━━━━━━━━━━━━━━━━┳━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┓
+┃ Goal           ┃ By      ┃    Amount ┃ There now ┃       ┃ A month ┃ Chance ┃ Half reach it by ┃          ┃
+┡━━━━━━━━━━━━━━━━╇━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━┩
+│ Summer holiday │ 2027-04 │    90,000 │    90,000 │ 100 % │       0 │  100 % │ 2027-04          │ likely   │
+│ New car        │ 2028-09 │ 1,300,000 │   546,851 │ 42 %  │  31,381 │   51 % │ 2028-09          │ possible │
+└────────────────┴─────────┴───────────┴───────────┴───────┴─────────┴────────┴──────────────────┴──────────┘
+A steady 31,381 a month in today's prices reaches every goal by its month. In the middle of the 1,000 futures
+savings grow 32,359 a month, to 2029-09.
+Amounts are in today's prices: they grow with the CPI from the day they were set. Goals are reached in the order of
+their months: the money of an earlier goal is not counted again for a later one. Savings: cash, deposits, foreign
+currency, gold, funds and shares, less the debt of cards and overdrafts. The futures are those of finance scenario.
+docs/METHOD.md §38.
+```
+
+The savings cover the holiday now; what is left of them, 546,851, is 42 % of the
+car. Reaching it by September 2028 takes 31,381 a month in today's prices, and
+in the middle of the futures the savings grow about as much, 32,359 a month: the
+car is reached in about half of them. At 1,100,000 it would need 23,048 a month
+and be reached in 90 % of the futures; at 1,500,000, 39,715 and 15 %. Looked at
+from a day long after the ledger's last transaction, the futures do not know
+what came in since and the savings fall in them; the command warns of an old
+ledger. Hence `--date` here, as for the scenarios.
+
 ## Layout
 
 | Module | Contents |
 |---|---|
-| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), the paths of the markets, the household along them and Sobol indices (`scenario`), HTML tables (`htmltable`) |
+| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), the paths of the markets, the household along them and Sobol indices (`scenario`), the CPI's groups, their chaining and each group's part of a change (`coicop`), HTML tables (`htmltable`) |
 | `financeproject/ledger/` | SQLAlchemy models, database and backups, accounts, transaction rules, splits and edits (`transactions`), the change history (`history`), installments, loans and their payments (`loans`), balance queries and the transaction search (`queries`) |
-| `financeproject/prices/` | Clients for the TCMB XML, Frankfurter, EVDS3, the TCMB CPI table, the TCMB policy rate page (`tcmb_rates`), TEFAS and Yahoo Finance; storing and updating, also the splits a price source reports |
+| `financeproject/prices/` | Clients for the TCMB XML, Frankfurter, EVDS3, the TCMB CPI table, the TCMB policy rate page (`tcmb_rates`), the prices workbook of the Ministry of Treasury and Finance (`hmb`), TEFAS and Yahoo Finance; storing and updating, also the splits a price source reports |
 | `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), the two sides of a transfer (`transfers`), rules, the learned categorizer (`learn`), the category review (`review`) |
-| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), the scenarios, past crises and what matters most (`scenario`), what needs attention (`alerts`) |
+| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), the scenarios, past crises and what matters most (`scenario`), your inflation and its basket (`basket`), budgets (`budgets`), goals (`goals`), what needs attention (`alerts`) |
 | `financeproject/web/` | The interface: the application (`app`), its security checks (`security`), the pages (`views/`, `templates/`), styles, scripts, icons and the bundled HTMX and ECharts (`static/`), the Turkish texts (`locales/`), the server (`server`), the home network (`lan`), paired devices and pairing codes (`devices`), the certificates (`tls`), background tasks (`jobs`), the desktop shortcut (`shortcut`) |
 | `financeproject/cli.py` | Command line (`finance`) |
 | `financeproject/demo.py` | The made-up demo household |
-| `financeproject/data/` | Public data shipped with the package: the copies of the CPI, of the policy rate and of the markets month by month ([description](financeproject/data/README.md)) |
+| `financeproject/data/` | Public data shipped with the package: the copies of the CPI and of its groups with their weights, of the policy rate and of the markets month by month ([description](financeproject/data/README.md)) |
 | `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold, `scenario_bench.py` how often the markets fell inside the ranges of the scenarios |
 | `docs/` | Method, data sources, example figures, pictures of the interface |
 
@@ -1224,10 +1482,12 @@ The repository is public, so **personal data never goes into it**.
   statements and the card list under `tests/fixtures` are made up, and so are
   all names, numbers and amounts in the examples.
 - **Prices:** `finance price update` asks TCMB (exchange rates, the CPI, the
-  policy rate), Frankfurter, TEFAS and Yahoo Finance. The last two learn which
-  fund and share codes are asked for; no amounts or other data are sent. The
-  portfolio reports are computed on this computer from the stored prices.
-- **Loans:** their terms and numbers are kept in your ledger only.
+  policy rate), the Ministry of Treasury and Finance (the CPI's groups),
+  Frankfurter, TEFAS and Yahoo Finance. The last two learn which fund and share
+  codes are asked for; no amounts or other data are sent. The portfolio reports
+  are computed on this computer from the stored prices.
+- **Loans, budgets and goals:** their terms, amounts and names are kept in
+  your ledger only.
 - **.gitignore:** patterns such as `*.sqlite`, `backups/`, `output/` and
   `settings.toml` keep such files out as a second safety net.
 - **Permissions:** the ledger, backups and the settings file are created
@@ -1335,8 +1595,8 @@ them:
 | **06** | Cash-flow forecasting: the known flows on their days (loan installments, recurring payments, card statements and their installments), the rest drawn again from the past weeks, prediction intervals, a backtest against a forecast with no calendar and against "the balance stays" | ✅ |
 | **07** | Anomaly detection: a fixed amount that changed, a bill, a salary or a purchase far from its usual (or from its season), an amount charged twice, a large first payment to somebody new; a budget of false alarms, measured on made-up households with planted anomalies | ✅ |
 | **07b** | A second look at all of the above: transfers booked once whichever statement comes first, amounts that can be read two ways, raises in the expected payments and the forecast, forecast ranges that hold about as often as they say, half as many false alarms, ratios over whole months, price sources that fail one by one, faster pages | ✅ |
-| **08** | Scenario engine: the household month by month for up to five years over a thousand futures of the markets, drawn a year at a time from their past since 2005 (Monte Carlo); what-ifs next to the same futures without them; eight past crises and every past start (historical stress tests); which of six assumptions matters most (Sobol indices); a bench of how often the markets fell inside the ranges | ✅ this version |
-| **09** | Personal inflation, goals, budgets | |
+| **08** | Scenario engine: the household month by month for up to five years over a thousand futures of the markets, drawn a year at a time from their past since 2005 (Monte Carlo); what-ifs next to the same futures without them; eight past crises and every past start (historical stress tests); which of six assumptions matters most (Sobol indices); a bench of how often the markets fell inside the ranges | ✅ |
+| **09** | Your inflation: the CPI's thirteen groups weighed by the household's own spending, chained every December as TurkStat chains them, and what each group adds (Ribe's contributions); budgets that follow the prices of their group, with carry-over, the payments still to come and suggestions; goals in today's prices, one after another, with what each needs a month and the chance of reaching it over the futures of 08 | ✅ this version |
 | **10** | AI: MCP server, weekly summary, reading PDF statements | ⏸ deferred for now (card lists in PDF came in 03) |
 
 ## Idea pool: what to take from similar apps
@@ -1357,10 +1617,10 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | | Liabilities with interest (loans, debts, mortgages) | 02 | ✅ `finance loan`: terms, payment plans, payments split into principal, interest and taxes |
 | | Rule engine | 00 / 01 / 04b | ◐ description or regex → account, also in the interface; amount and payee conditions later |
 | | Expected bills | 01 | ◐ found from the ledger, not entered by hand |
-| | Savings goals ("piggy banks") | 09 | ☐ |
+| | Savings goals ("piggy banks") | 09 | ◐ goals with an amount, a month and the chance of reaching them (`finance goal`); no money set aside for one in an account of its own |
 | | REST API | later | ☐ the interface works on the library directly |
 | | Separate import tool | 00 / 01 / 03 | ◐ CSV with column mapping, the Ziraat Bankası account statements and card lists; more banks as samples arrive |
-| Actual Budget | Envelope budgeting | 09 | ☐ |
+| Actual Budget | Envelope budgeting | 09 | ◐ monthly budgets that follow prices, with carry-over (`finance budget`); the income is not given out to envelopes |
 | | Scheduled transactions | 06 | ◐ the forecast schedules what is detected and the loans' installments; confirming a bill and booking it ahead is open |
 | | Custom reports | later | ☐ |
 | Sure (Maybe) | Modern net worth interface | 04a / 04b | ✅ the overview (net worth in four units, month by month, what needs attention) and the reports, debts and investments as pages |
@@ -1376,16 +1636,55 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | | Forecasts from recurring transactions | 06 | ✅ the recurring series of 01 are the scheduled flows of the plan |
 | | Balance sheet, cash flow, income statement | 00 / 01 | ✅ |
 | Paisa | Bill calendar | 01 | ◐ `finance upcoming` |
-| | Goals | 09 | ☐ |
+| | Goals | 09 | ✅ `finance goal`, and in the interface (Goals) |
 | | Spreadsheet on ledger data | later | ☐ |
 | ezBookkeeping | Light enough for a Raspberry Pi | 04c | ⏸ |
 | | Receipt scanning (OCR), MCP | 10 | ⏸ |
 | Rotki | Encrypted ledger (SQLCipher) | later | ☐ for now disk encryption and owner-only files |
 | | Keeping non-sensitive price data apart | later | ☐ |
 | ProjectionLab | Monte Carlo and historical backtests | 08 | ✅ `finance scenario`, `finance stress`, and in the interface (Reports → Scenarios) |
-| | Inspecting single runs, probability of reaching a goal | 08 / 09 | ◐ every past crisis and every past start one by one, the chance of the cash going under an amount; goals in 09 |
+| | Inspecting single runs, probability of reaching a goal | 08 / 09 | ✅ every past crisis and every past start one by one, the chance of the cash going under an amount, and of reaching each goal (`finance goal`) |
 
 ## Not done in this version
+
+### Not done in 09
+
+- **The prices are the country's.** Your inflation and the budgets follow the
+  national prices of thirteen groups: not those of your own city and shops, nor
+  of your own basket within a group, where most of what sets households'
+  inflations apart lies. Bread and meat are in one group.
+- **A goal is not a plan.** In the futures the household saves what its past
+  says: it does not put more aside, spend less or sell anything as a goal comes
+  near, and no money is set aside for a goal in an account of its own.
+- **Budgets are not envelopes:** a budget limits the spending of a month; the
+  income is not given out to envelopes, and income has no budget.
+- **A budget counts a purchase when it is recorded:** one in installments in
+  full in its month, as the ledger books it; a refund in the month it comes.
+- **The goals have no chart of their own** over the futures, and the overview
+  does not tell when a budget is over.
+- **Not tried on a real ledger of years,** as 05 to 08.
+
+### Found while building 09
+
+- **Goals looked at from an old ledger.** From a day three months after the demo
+  ledger's last transaction, the futures did not know what had come in since,
+  the savings fell in them, and the car was reached in none of them; from the
+  ledger's last day, in half. The goals now carry the forecast's warnings (an
+  old ledger, a short one), and `finance goal --date` looks from another day.
+- **Goals fixed in lira were dropped:** next to goals in today's prices, what
+  one of them needs a month could not be said in the same money. Every goal is
+  in today's prices.
+- **Spent or kept:** the first design asked whether a goal is spent (a holiday)
+  or kept (a fund for bad days). Taken one after another, the money of an
+  earlier goal is not counted again either way, so it is not asked.
+- **The suggestions compared with the budget as it was set:** "Now" showed the
+  amount entered, in the prices of its first month, next to a suggestion in
+  today's prices. It shows this month's budget now.
+- **The new tables were too wide for a phone:** what each budget has left and
+  its status, and each goal's chance, were off the screen to the right. On a
+  phone they now keep the columns that matter, with the rest in a line under the
+  name, as the other pages do.
+- **The README of 08 said 549 tests,** the count of 07b; 08 had 592.
 
 ### Not done in 08
 
@@ -1668,9 +1967,10 @@ test (see the next part). What is left:
 3. **The unusual payments, if using them shows the need:** "this one is
    fine"; a badge in the list of transactions; payees with few payments judged
    with the help of the others; money that comes in from somebody new.
-4. **09, personal inflation, goals and budgets:** prices as the household's
-   own spending weighs them, goals with the chance of reaching them over the
-   futures of 08, and budgets.
+4. **Budgets and goals, if using them shows the need:** the goals on a chart of
+   the futures; a budget told tight by its pace through the month; the overview
+   telling when a budget is over; money set aside for a goal in an account of
+   its own.
 5. **The scenarios, if using them shows the need:** funds and shares drawn from
    their own past; scenarios saved by name; the household selling dollars or
    gold when the lira runs out; an overdraft at its own cost; gold drifting as it
@@ -1682,3 +1982,5 @@ test (see the next part). What is left:
    views of your own in Black-Litterman, tax on gains in the costs.
 8. **Turkish for the messages of the program's core** (an import's errors, an
    amount that is refused), which the Turkish interface shows in English.
+9. **10, AI:** an MCP server for the ledger, a weekly summary and reading PDF
+   statements, deferred for now.

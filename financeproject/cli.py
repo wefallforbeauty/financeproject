@@ -118,6 +118,11 @@ person_app = typer.Typer(help="Account owners (household members).", no_args_is_
 config_app = typer.Typer(help="Settings: EVDS key, number format.", no_args_is_help=True)
 loan_app = typer.Typer(help="Loans: terms, payment plans, payments.", no_args_is_help=True)
 imports_app = typer.Typer(help="Imported files: list them, undo one.", no_args_is_help=True)
+basket_app = typer.Typer(
+    help="The groups of the CPI your spending is priced by in your inflation: list them, choose one for a category."
+)
+budget_app = typer.Typer(help="Monthly budgets of categories: this month's, set one, remove one, suggestions.")
+goal_app = typer.Typer(help="Goals: an amount by a month, what is there for it, and the chance of reaching it.")
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -128,6 +133,9 @@ for sub, name in (
     (config_app, "config"),
     (loan_app, "loan"),
     (imports_app, "imports"),
+    (basket_app, "basket"),
+    (budget_app, "budget"),
+    (goal_app, "goal"),
 ):
     app.add_typer(sub, name=name)
 
@@ -1081,10 +1089,10 @@ def price_update(
     ctx: typer.Context,
     start: Annotated[Optional[str], typer.Option(help="Default: the first transaction date (or 30 days ago)")] = None,
     end: Annotated[Optional[str], typer.Option(help="Default: today")] = None,
-    only: Annotated[Optional[str], typer.Option(help="fx, gold, cpi, rates, tefas or yahoo")] = None,
+    only: Annotated[Optional[str], typer.Option(help="fx, gold, cpi, rates, groups, tefas or yahoo")] = None,
 ) -> None:
-    """Download TCMB exchange rates, gold (Frankfurter), the CPI, the TCMB policy rate, fund prices (TEFAS) and
-    share prices (Yahoo Finance); fills in missing days."""
+    """Download TCMB exchange rates, gold (Frankfurter), the CPI, the TCMB policy rate, the CPI's groups (Ministry of
+    Treasury and Finance), fund prices (TEFAS) and share prices (Yahoo Finance); fills in missing days."""
     from financeproject.prices.http import make_client
     from financeproject.prices.update import SOURCES, update_all, update_range
 
@@ -3608,6 +3616,401 @@ def sensitivity(
         "1999). The assumptions are drawn independently of each other, which the past markets were not: in a crisis they go "
         "together, as 'finance stress' shows. Not advice.[/]"
     )
+
+
+# --------------------------------------------------------------------------- 09: your inflation, budgets, goals
+
+
+def _group_name(code: str) -> str:
+    from financeproject.core.coicop import SHORT_NAMES
+
+    return f"{code} {SHORT_NAMES[code]}" if code[0].isdigit() else SHORT_NAMES[code]
+
+
+def _points(value: float | None, sign: bool = False) -> str:
+    """A change in points of a percentage: 0.0123 → '1.2' ('+1.2' with ``sign``)."""
+    if value is None:
+        return "—"
+    return f"{value * 100:+.1f}" if sign else f"{value * 100:.1f}"
+
+
+@app.command("inflation")
+@guarded
+def inflation(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM (default: the last month the CPI's groups reach)")] = None,
+    months: Annotated[int, typer.Option(help="How many months of the change over twelve months to list")] = 12,
+) -> None:
+    """Your inflation: prices as your own spending weighs them, next to the CPI's, and the groups behind the gap."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.basket import NOTES, note_fields, personal_inflation
+
+    with ledger(ctx) as s:
+        r = personal_inflation(s, parse_month(month) if month else None)
+    gap = r.change - r.cpi_change
+    console.print(
+        f"[bold]Your inflation[/] over the 12 months to {month_label(r.month)}: [bold]{_pct(r.change)}[/]; the CPI's "
+        f"{_pct(r.cpi_change)} ({_points(gap, True)} points)"
+    )
+    t = table("Group", "Your weight>", "CPI's weight>", "Prices>", "Your part>", "CPI's part>")
+    for row in r.rows:
+        t.add_row(
+            _group_name(row.group), _pct(row.yours), _pct(row.cpi), _pct(row.change), _points(row.yours_part),
+            _points(row.cpi_part),
+        )
+    t.add_section()
+    known = all(row.cpi_part is not None for row in r.rows if row.group != "cpi")
+    t.add_row(
+        "[bold]Total[/]", "100.0 %", "100.0 %" if known else "", "", f"[bold]{_points(r.change)}[/]",
+        f"[bold]{_points(sum(row.cpi_part or 0.0 for row in r.rows))}[/]" if known else "—",
+    )
+    console.print(t)
+    if months > 0:
+        series = table("Month", "Yours>", "CPI>", "Gap, points>")
+        for m in r.months[-months:]:
+            mark = " [dim]*[/]" if m < add_months(r.first, 12) else ""
+            series.add_row(f"{month_label(m)}{mark}", _pct(r.yours[m]), _pct(r.cpi[m]), _points(r.yours[m] - r.cpi[m], True))
+        console.print(series)
+    for code, args in r.notes:
+        console.print(f"[yellow]Note:[/] {escape(NOTES[code].format(**note_fields(args, _pct)))}")
+    source = "the copy shipped with the program" if r.source == "bundled" else "finance price update"
+    console.print(
+        "[dim]* Over months before the ledger's first: your basket priced back. Weights: shares of spending carried to "
+        "the prices of the December before; the index is chained every December, as TÜİK's (docs/METHOD.md §36). "
+        "Prices: the change of the group's prices over the 12 months. Parts: points of the change, adding up to it. "
+        f"Prices of the groups: TÜİK, through the Ministry of Treasury and Finance ({source}), to {r.last:%Y-%m}. See "
+        "the categories: finance basket.[/]"
+    )
+
+
+@basket_app.callback(invoke_without_command=True)
+@guarded
+def basket(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM: the basket of that month's year")] = None,
+) -> None:
+    """The categories of your spending and the group of the CPI each is priced by: chosen, or told from its name."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.core.coicop import CHOICES
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.basket import personal_inflation
+
+    with ledger(ctx) as s:
+        r = personal_inflation(s, parse_month(month) if month else None)
+    b = r.basket
+    console.print(
+        f"[bold]Your basket of {b.year}[/] · spending of {b.months[0]:%Y-%m} – {b.months[-1]:%Y-%m} ({len(b.months)} months)"
+    )
+    t = table("Category", "Group", "How", "Spent>", "Share>")
+    for c in r.categories:
+        how = "chosen" if c.chosen else "not known" if c.group == "cpi" else "from its name"
+        t.add_row(escape(c.path), _group_name(c.group), how, money(c.spent), _pct(c.share))
+    t.add_section()
+    t.add_row("[bold]Total[/]", "", "", f"[bold]{money(r.spent)}[/]", "100.0 %")
+    console.print(t)
+    console.print(
+        "[dim]Change one: finance basket set CATEGORY GROUP, the group as "
+        + ", ".join(_group_name(code) if code[0].isdigit() else code for code in CHOICES)
+        + " ('cpi': moves with the CPI as a whole; 'none': not in the basket). Its subcategories follow it.[/]"
+    )
+
+
+@basket_app.command("set")
+@guarded
+def basket_set(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category, or a name above some (a unique part will do)")],
+    group: Annotated[str, typer.Argument(help="01 … 13, a word of the group's name, 'cpi' or 'none'")],
+) -> None:
+    """Price a category's spending, and its subcategories', by a group of the CPI."""
+    from financeproject.reports.basket import choose_group
+
+    with ledger(ctx) as s:
+        path, code = choose_group(s, category, group)
+    console.print(f"[green]{escape(path)}: {_group_name(code)}[/]")
+
+
+@basket_app.command("reset")
+@guarded
+def basket_reset(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category")],
+) -> None:
+    """Let a category's group be told from its name again (or come from a category above it that has one)."""
+    from financeproject.core.coicop import group_of
+    from financeproject.reports.basket import choose_group, chosen_groups
+
+    with ledger(ctx) as s:
+        path, _ = choose_group(s, category, None)
+        code, chosen = group_of(path, chosen_groups(s))
+    how = "from the category above it" if chosen else "from its name"
+    console.print(f"[green]{escape(path)}: {how}, {_group_name(code)}[/]")
+
+
+STATUS_MARKS = {"ok": "[green]ok[/]", "tight": "[yellow]tight[/]", "over": "[red]over[/]"}
+
+
+@budget_app.callback(invoke_without_command=True)
+@guarded
+def budget(
+    ctx: typer.Context,
+    month: Annotated[Optional[str], typer.Option(help="YYYY-MM (default: this month, to today)")] = None,
+) -> None:
+    """This month's budgets: each one's amount, what it spent and what is left, and the spending without a budget."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.budgets import budget_report, budget_rows
+
+    with ledger(ctx) as s:
+        r = budget_report(s, parse_month(month) if month else None)
+        some = bool(budget_rows(s))
+    if not r.lines and some:
+        console.print(f"No budget in {r.month:%Y-%m}: your budgets begin in a later month (finance budget list).")
+    elif not r.lines:
+        console.print("No budgets yet. Set one: finance budget set CATEGORY AMOUNT (suggestions: finance budget suggest).")
+    else:
+        title = f"{month_label(r.month)}, to {r.today}" if r.current else month_label(r.month)
+        console.print(f"[bold]Budgets[/] · {title}")
+        carried = any(line.row.carry for line in r.lines)
+        coming = any(line.coming for line in r.lines)
+        heads = ["Category", "Budget>", *(["Carried>"] if carried else []), "Spent>", "Left>"]
+        t = table(*heads, *(["To come>"] if coming else []), "Status")
+        for line in r.lines:
+            follows = "" if line.row.follows == "prices" else " [dim](fixed)[/]"
+            t.add_row(
+                escape(line.path) + follows, money(line.budget, 0),
+                *([money(line.carried, 0) if line.row.carry else ""] if carried else []),
+                money(line.spent, 0), money(line.left, 0),
+                *([money(line.still_to_come, 0) if line.coming else ""] if coming else []), STATUS_MARKS[line.status],
+            )
+        t.add_section()
+        t.add_row(
+            "[bold]Total[/]", f"[bold]{money(sum(line.budget for line in r.lines), 0)}[/]",
+            *([f"[bold]{money(sum(line.carried for line in r.lines), 0)}[/]"] if carried else []),
+            f"[bold]{money(r.spent, 0)}[/]", f"[bold]{money(r.left, 0)}[/]",
+            *([f"[bold]{money(sum(line.still_to_come for line in r.lines), 0)}[/]"] if coming else []), "",
+        )
+        console.print(t)
+    if r.unbudgeted:
+        u = table("Without a budget", "Spent>")
+        for path, value in r.unbudgeted:
+            u.add_row(escape(path), money(value, 0))
+        console.print(u)
+    if not r.lines:
+        return
+    console.print(
+        "[dim]A budget follows the prices of its category's group of the CPI (finance basket), held at "
+        f"{r.prices_last:%Y-%m}, unless it is fixed. Spending counts toward the budget of its deepest category that has "
+        "one." + (" To come: recurring payments still expected this month." if r.current else "") + " docs/METHOD.md §37.[/]"
+    )
+
+
+@budget_app.command("set")
+@guarded
+def budget_set(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="An expense category, or a name above some (a unique part will do)")],
+    amount_text: Annotated[str, typer.Argument(metavar="AMOUNT", help="A month, in lira of the first month's prices")],
+    start: Annotated[Optional[str], typer.Option("--from", help="YYYY-MM, the first month (default: this month)")] = None,
+    fixed: Annotated[bool, typer.Option("--fixed", help="Stay the same in lira instead of following prices")] = False,
+    carry: Annotated[bool, typer.Option("--carry", help="Carry what is left, or overspent, to the next month")] = False,
+    note: Annotated[Optional[str], typer.Option(help="A note")] = None,
+) -> None:
+    """Set a category's monthly budget from a month on (a later month changes it from then)."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.budgets import FIXED, PRICES, set_budget
+
+    first = parse_month(start) if start else month_start(date.today())
+    with ledger(ctx) as s:
+        path, row = set_budget(s, category, amount(amount_text), first, FIXED if fixed else PRICES, carry, note)
+        how = "fixed" if fixed else "following its prices"
+        console.print(
+            f"[green]{escape(path)}: {money(row.amount, 0)} a month from {first:%Y-%m}, {how}"
+            + (", carrying over" if carry else "") + "[/]"
+        )
+
+
+@budget_app.command("remove")
+@guarded
+def budget_remove(
+    ctx: typer.Context,
+    category: Annotated[str, typer.Argument(help="The category of the budget")],
+) -> None:
+    """Remove a category's budget, all its months."""
+    from financeproject.reports.budgets import remove_budget
+
+    with ledger(ctx) as s:
+        path, n = remove_budget(s, category)
+    console.print(f"[green]{escape(path)}: budget removed ({n} row{'s' if n != 1 else ''}).[/]")
+
+
+@budget_app.command("list")
+@guarded
+def budget_list(ctx: typer.Context) -> None:
+    """Every budget and its changes."""
+    from financeproject.reports.budgets import budget_rows
+
+    with ledger(ctx) as s:
+        rows = budget_rows(s)
+        t = table("Category", "From", "A month>", "Follows", "Carries", "Note")
+        for path, items in rows.items():
+            for row in items:
+                t.add_row(
+                    escape(path), f"{row.start:%Y-%m}", money(row.amount, 0), row.follows, "yes" if row.carry else "",
+                    escape(row.note or ""),
+                )
+    if not rows:
+        console.print("No budgets yet.")
+        return
+    console.print(t)
+
+
+@budget_app.command("suggest")
+@guarded
+def budget_suggest(
+    ctx: typer.Context,
+    months: Annotated[int, typer.Option(help="Whole months of spending to look at")] = 12,
+    depth: Annotated[int, typer.Option(help="Category depth: 2 = Expenses:Food, 3 = Expenses:Food:Groceries")] = 2,
+) -> None:
+    """Budgets from what each category spent a month, in today's prices of its group."""
+    from financeproject.reports.budgets import suggestions
+
+    if months < 1 or depth < 2:
+        raise FinanceError("--months is at least 1 and --depth at least 2.")
+    with ledger(ctx) as s:
+        found = suggestions(s, months=months, depth=depth)
+    if not found:
+        console.print("No whole month of spending yet.")
+        return
+    t = table("Category", "Average>", "Typical>", "Months>", "Suggested>", "", "Now>")
+    for g in found:
+        t.add_row(
+            escape(g.path), money(g.mean, 0), money(g.median, 0), f"{g.spent_in} of {g.months}", money(g.suggested, 0),
+            "carry over" if g.carry else "", money(g.now, 0) if g.now is not None else "",
+        )
+    console.print(t)
+    console.print(
+        "[dim]A month's spending in today's prices of the category's group. Typical: the median month. Months: those "
+        "with spending, of the whole months looked at. Suggested: the average rounded up, so that a year of budgets "
+        "covers a year of spending. Spending that comes in lumps (the typical month under half the average) is best "
+        "budgeted with --carry. Now: this month's budget, without what it carried. Set one: finance budget set CATEGORY "
+        "AMOUNT.[/]"
+    )
+
+
+GOAL_MARKS = {
+    "likely": "[green]likely[/]", "possible": "[yellow]possible[/]", "unlikely": "[red]unlikely[/]",
+    "reached": "[green]reached[/]", "missed": "[red]missed[/]", "covered": "[green]covered[/]", "": "",
+}
+
+
+@goal_app.callback(invoke_without_command=True)
+@guarded
+def goal(
+    ctx: typer.Context,
+    on: OnOption = None,
+    draws: Annotated[int, typer.Option(help="Futures simulated (100 to 5,000)")] = 1000,
+) -> None:
+    """The goals: what is there for each now, what each needs a month, and the chance of reaching it by its month."""
+    if ctx.invoked_subcommand is not None:
+        return
+    from financeproject.reports.goals import NOTES, SAVINGS, goal_report
+    from financeproject.reports.scenario import note_text
+
+    with ledger(ctx) as s:
+        r = goal_report(s, day(on), draws=draws)
+    if not r.lines:
+        console.print("No goals yet. Add one: finance goal add NAME AMOUNT --by YYYY-MM")
+        return
+    console.print(
+        f"[bold]Goals[/] · {r.today} · savings {money(r.now['savings'], 0)} TRY, net worth {money(r.now['worth'], 0)} TRY"
+    )
+    t = table("Goal", "By", "Amount>", "There now>", "", "A month>", "Chance>", "Half reach it by", "")
+    for line in r.lines:
+        g = line.goal
+        name = escape(g.name) + ("" if g.counts == SAVINGS else " [dim](net worth)[/]")
+        t.add_row(
+            name, f"{g.due:%Y-%m}", money(line.amount, 0), money(line.have, 0), _pct(line.share, 0),
+            money(line.needed, 0) if line.months >= 0 else "", _pct(line.chance, 0) if line.chance is not None else "",
+            f"{line.when:%Y-%m}" if line.when else ("later" if line.chance is not None else ""), GOAL_MARKS[line.status],
+        )
+    console.print(t)
+    if r.error:
+        console.print(f"[yellow]No futures: {escape(r.error)}[/]")
+    else:
+        growth = r.growth["savings"]
+        console.print(
+            f"A steady {money(r.steady, 0)} a month in today's prices reaches every goal by its month. In the middle of "
+            f"the {r.draws:,} futures savings {'grow' if growth >= 0 else 'fall'} {money(abs(growth), 0)} a month, to "
+            f"{r.last:%Y-%m}."
+        )
+    for n in r.warnings:
+        console.print(f"[yellow]{escape(note_text(n.code, n.args))}[/]")
+    for code in r.notes:
+        console.print(f"[dim]{NOTES[code].format(months=r.months)}[/]")
+    console.print(
+        "[dim]Amounts are in today's prices: they grow with the CPI from the day they were set. Goals are reached in "
+        "the order of their months: the money of an earlier goal is not counted again for a later one. Savings: cash, "
+        "deposits, foreign currency, gold, funds and shares, less the debt of cards and overdrafts. The futures are "
+        "those of finance scenario. docs/METHOD.md §38.[/]"
+    )
+
+
+@goal_app.command("add")
+@guarded
+def goal_add(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Its name; a goal of the same name is changed")],
+    amount_text: Annotated[str, typer.Argument(metavar="AMOUNT", help="In today's prices")],
+    by: Annotated[str, typer.Option("--by", help="YYYY-MM: it is due by the month's end")],
+    worth: Annotated[bool, typer.Option("--worth", help="Count the net worth, not the savings")] = False,
+    note: Annotated[Optional[str], typer.Option(help="A note")] = None,
+) -> None:
+    """Add a goal, or change the one of that name."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.goals import SAVINGS, WORTH, set_goal
+
+    with ledger(ctx) as s:
+        row, new = set_goal(s, name, amount(amount_text), parse_month(by), WORTH if worth else SAVINGS, note)
+        console.print(
+            f"[green]Goal {'added' if new else 'changed'}: {escape(row.name)}, {money(row.amount, 0)} in today's "
+            f"prices by {row.due:%Y-%m}.[/]"
+        )
+
+
+@goal_app.command("remove")
+@guarded
+def goal_remove(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="Its name, or a part of it no other goal has")],
+) -> None:
+    """Remove a goal."""
+    from financeproject.reports.goals import remove_goal
+
+    with ledger(ctx) as s:
+        removed = remove_goal(s, name)
+    console.print(f"[green]Goal removed: {escape(removed)}.[/]")
+
+
+@goal_app.command("list")
+@guarded
+def goal_list(ctx: typer.Context) -> None:
+    """Every goal as it was set."""
+    from financeproject.reports.goals import goal_rows
+
+    with ledger(ctx) as s:
+        rows = goal_rows(s)
+        t = table("Goal", "By", "Amount>", "In prices of", "Counts", "Note")
+        for g in rows:
+            t.add_row(
+                escape(g.name), f"{g.due:%Y-%m}", money(g.amount, 0), str(g.priced), g.counts, escape(g.note or ""),
+            )
+    if not rows:
+        console.print("No goals yet.")
+        return
+    console.print(t)
 
 
 def main() -> None:

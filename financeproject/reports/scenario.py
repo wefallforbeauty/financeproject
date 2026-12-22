@@ -236,7 +236,7 @@ def household_of(session: Session, hist: History, built: Built, grid: sc.Grid) -
             else:
                 moves = "real"
             kept_real |= moves == "real"
-            holdings.append(sc.Holding(value, moves, liquid, p.account))
+            holdings.append(sc.Holding(value, moves, liquid, p.account, ready=p.tier is not None and p.tier <= 1))
         elif p.account_type == LIABILITY:
             owed = -value
             loan = planned.get(p.account_id)
@@ -249,7 +249,7 @@ def household_of(session: Session, hist: History, built: Built, grid: sc.Grid) -
                 if unit != "TRY":
                     notes.append(Note("fx_loan", {"loan": loan.name, "unit": unit}))
             elif p.kind in ("credit_card", "overdraft"):
-                holdings.append(sc.Holding(value, "real", False, p.account))
+                holdings.append(sc.Holding(value, "real", False, p.account, ready=True))
             elif p.account_id in repaid:
                 s = repaid[p.account_id]
                 sizes = s.expected([rises[min(max(d, 1), grid.days) - 1] for d in s.days])
