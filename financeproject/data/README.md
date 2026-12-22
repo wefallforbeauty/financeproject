@@ -68,3 +68,45 @@ ounce of gold, at the end of every month: 263 rows from 2005-01 to 2026-11.
   [docs/METHOD.md](../../docs/METHOD.md) §35.
 - **When it is used:** always, as the base; for the months after it, the
   month-end prices that `finance price update` stores in the ledger.
+
+## cpi_groups_monthly.csv
+
+Monthly percentage changes of the Turkish CPI (2025=100) and of its thirteen
+groups of spending (COICOP 2018), 262 months from 2005-02 to 2026-11.
+
+- **Source:** TurkStat (TÜİK) data in table V.2.1 of the "V. Fiyatlar"
+  (prices) workbook of the Ministry of Treasury and Finance, listed on its
+  "Ekonomik Göstergeler" page (the December 2026 issue):
+  https://www.hmb.gov.tr/portal/v2/pages?slug=ekonomik-gostergeler
+- **Retrieved:** 2026-12-22.
+- **Columns:**
+  - `month`: YYYY-MM
+  - `cpi`: the CPI as a whole
+  - `01` … `13`: the groups: food and non-alcoholic beverages; alcoholic
+    beverages and tobacco; clothing and footwear; housing, water,
+    electricity, gas and other fuels; furnishings and household equipment;
+    health; transport; information and communication; recreation, sport and
+    culture; education; restaurants and accommodation; insurance and
+    financial services; personal care and miscellaneous
+- **Precision:** up to 2025 the changes are rounded here to six decimals,
+  from 2026 they have the two decimals TurkStat publishes.
+- **Use:** the index levels are rebuilt by chaining the changes and scaled so
+  that the 2025 average is 100, as for the CPI. They price the household's
+  own spending (personal inflation) and the budgets that follow their prices.
+  Details in [docs/METHOD.md](../../docs/METHOD.md) §36 and §37.
+- **When it is used:** always, as the base; `finance price update` stores
+  the newer months of the ministry's workbook, which are then used instead.
+
+## cpi_group_weights.csv
+
+The weights of the CPI's thirteen groups in 2025 and in 2026, in per cent.
+
+- **Source:** table V.1.1 of the same workbook.
+- **Retrieved:** 2026-12-22.
+- **Columns:**
+  - `year`: the year the weights are for
+  - `01` … `13`: the groups, as above; each row adds up to 100
+- **Use:** the CPI's own shares next to the household's (METHOD §36): the CPI
+  of a year is its groups weighed so, chained from the December before.
+- **When it is used:** always; `finance price update` adds the weights of
+  the years after 2026.

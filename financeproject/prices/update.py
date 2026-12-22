@@ -7,6 +7,8 @@
   A snapshot of the table ships with the package so real TRY works offline.
 - The policy rate: the TCMB one-week repo page (a snapshot ships with the
   package too).
+- The CPI's thirteen groups and their weights: the price workbook of the
+  Ministry of Treasury and Finance (a snapshot ships with the package too).
 - Funds: TEFAS, one request per fund (price source ``tefas``).
 - Shares: Yahoo Finance, one request per share (price source ``yahoo``), with
   a warning when a split happened while the ledger held the share and no
@@ -44,6 +46,7 @@ from financeproject.ledger.transactions import SPLIT_SOURCE
 from financeproject.prices import (
     evds,
     frankfurter,
+    hmb,
     tcmb,
     tcmb_cpi,
     tcmb_rates,
@@ -53,6 +56,8 @@ from financeproject.prices import (
 from financeproject.prices.store import (
     ADDED,
     CPI,
+    CPI_GROUP,
+    CPI_WEIGHT,
     POLICY_RATE,
     UPDATED,
     days_without_bulletin,
@@ -278,6 +283,43 @@ def update_rates(session: Session, client: httpx.Client) -> UpdateReport:
     return report
 
 
+GROUPS_CHECK = 0.1
+"""The largest gap, in points, allowed between the CPI and the CPI rebuilt from its groups (``GroupPrices.rebuild_gap``)."""
+
+
+def update_groups(session: Session, client: httpx.Client) -> UpdateReport:
+    """The CPI's thirteen groups and their weights from the ministry's price workbook, stored when the CPI rebuilt
+    from them is the CPI."""
+    from financeproject.core.coicop import GroupPrices
+
+    report = UpdateReport()
+    try:
+        tables = hmb.fetch_groups(client)
+    except NO_ANSWER as exc:
+        report.warnings.append(f"Could not get the CPI groups ({exc}); the copy shipped with the program is used.")
+        return report
+    prices = GroupPrices.of(tables.changes, tables.weights, "hmb")
+    gap = prices.rebuild_gap()
+    if gap > GROUPS_CHECK:
+        report.warnings.append(
+            f"The CPI groups of the ministry's workbook do not add up to the CPI (off by {gap:.2f} points); "
+            "they were not stored."
+        )
+        return report
+    for key, levels in prices.levels.items():
+        for month, level in levels.items():
+            value = Decimal(str(level)).quantize(INDEX_DECIMALS)
+            report.count(upsert_index(session, CPI_GROUP + key, month, value, "hmb", CPI_BASE_LABEL))
+    for year, weights in tables.weights.items():
+        for group, weight in weights.items():
+            report.count(upsert_index(session, CPI_WEIGHT + group, date(year, 1, 1), Decimal(str(weight)), "hmb", "%"))
+    years = ", ".join(str(y) for y in sorted(tables.weights))
+    report.messages.append(
+        f"CPI groups (Ministry of Treasury and Finance): {prices.first:%Y-%m} – {prices.last:%Y-%m}, weights of {years}"
+    )
+    return report
+
+
 def priced_by(session: Session, source: str) -> list[str]:
     """Commodities whose prices come from ``source``."""
     return list(session.scalars(select(Commodity.code).where(Commodity.price_source == source).order_by(Commodity.code)))
@@ -401,7 +443,7 @@ def update_yahoo(
     return report
 
 
-SOURCES = ("fx", "gold", "cpi", "rates", "tefas", "yahoo")
+SOURCES = ("fx", "gold", "cpi", "rates", "groups", "tefas", "yahoo")
 SOURCE_NAMES = {"fx": "Currencies (TCMB)", "gold": "Gold (Frankfurter)", "cpi": "CPI (TCMB)"}
 """The sources that raise when they do not answer; the others warn and go on by themselves."""
 
@@ -458,13 +500,17 @@ def update_all(
         say("Policy rate")
         part.merge(update_rates(session, client))
 
+    def groups(part: UpdateReport) -> None:
+        say("CPI groups")
+        part.merge(update_groups(session, client))
+
     def funds(part: UpdateReport) -> None:
         part.merge(update_tefas(session, client, start, end, today, progress=progress))
 
     def shares(part: UpdateReport) -> None:
         part.merge(update_yahoo(session, client, start, end, today, progress=progress))
 
-    for source, fetch in zip(SOURCES, (fx, gold, cpi, rates, funds, shares), strict=True):
+    for source, fetch in zip(SOURCES, (fx, gold, cpi, rates, groups, funds, shares), strict=True):
         if only not in (None, source):
             continue
         part = UpdateReport()

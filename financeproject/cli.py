@@ -1081,10 +1081,10 @@ def price_update(
     ctx: typer.Context,
     start: Annotated[Optional[str], typer.Option(help="Default: the first transaction date (or 30 days ago)")] = None,
     end: Annotated[Optional[str], typer.Option(help="Default: today")] = None,
-    only: Annotated[Optional[str], typer.Option(help="fx, gold, cpi, rates, tefas or yahoo")] = None,
+    only: Annotated[Optional[str], typer.Option(help="fx, gold, cpi, rates, groups, tefas or yahoo")] = None,
 ) -> None:
-    """Download TCMB exchange rates, gold (Frankfurter), the CPI, the TCMB policy rate, fund prices (TEFAS) and
-    share prices (Yahoo Finance); fills in missing days."""
+    """Download TCMB exchange rates, gold (Frankfurter), the CPI, the TCMB policy rate, the CPI's groups (Ministry of
+    Treasury and Finance), fund prices (TEFAS) and share prices (Yahoo Finance); fills in missing days."""
     from financeproject.prices.http import make_client
     from financeproject.prices.update import SOURCES, update_all, update_range
 

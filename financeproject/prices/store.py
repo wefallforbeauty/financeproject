@@ -10,10 +10,12 @@ from __future__ import annotations
 import json
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from financeproject.core import coicop
 from financeproject.core.prices import PriceBook, Quote
 from financeproject.core.rates import RateSteps
 from financeproject.ledger.models import IndexValue, Meta, Price, StockSplit
@@ -24,7 +26,14 @@ POLICY_RATE = "POLICY_RATE"
 BUNDLED_RATES = "policy_rate_tcmb.csv"
 NO_BULLETIN = "tcmb_no_bulletin"
 """The key of the ledger's notes (``meta``) that lists the weekdays TCMB published no bulletin on."""
-CPI_SOURCE_PRIORITY = {"evds": 3, "tcmb-table": 2, "tcmb-rates": 2, "bundled": 1}
+CPI_SOURCE_PRIORITY = {"evds": 3, "tcmb-table": 2, "tcmb-rates": 2, "hmb": 2, "bundled": 1}
+CPI_GROUP = "CPI_GROUP:"
+"""The series of the CPI's groups: ``CPI_GROUP:01`` … ``CPI_GROUP:13``, and ``CPI_GROUP:cpi`` for the CPI of the same
+table (levels, 2025=100)."""
+CPI_WEIGHT = "CPI_WEIGHT:"
+"""The series of the groups' weights in the CPI: ``CPI_WEIGHT:01`` …, a value a year (January 1st), in per cent."""
+BUNDLED_GROUPS = "cpi_groups_monthly.csv"
+BUNDLED_WEIGHTS = "cpi_group_weights.csv"
 
 ADDED, UPDATED, SAME, KEPT = "added", "updated", "unchanged", "kept"
 
@@ -137,6 +146,49 @@ def bundled_market() -> dict[str, dict[date, float]]:
         for key in out:
             out[key][month] = float(row[key])
     return out
+
+
+def _bundled_csv(name: str) -> list[dict[str, str]]:
+    import csv
+    from importlib import resources
+
+    text = resources.files("financeproject.data").joinpath(name).read_text(encoding="utf-8")
+    return list(csv.DictReader(text.splitlines()))
+
+
+@lru_cache(maxsize=1)
+def bundled_group_prices() -> coicop.GroupPrices:
+    """The CPI and its thirteen groups shipped with the package (do not change what it returns: it is shared)."""
+    keys = (coicop.CPI, *coicop.CODES)
+    changes: dict[str, dict[date, float]] = {key: {} for key in keys}
+    for row in _bundled_csv(BUNDLED_GROUPS):
+        month = date.fromisoformat(row["month"] + "-01")
+        for key in keys:
+            changes[key][month] = float(row[key])
+    weights = {int(row["year"]): {g: float(row[g]) for g in coicop.CODES} for row in _bundled_csv(BUNDLED_WEIGHTS)}
+    return coicop.GroupPrices.of(changes, weights, "bundled")
+
+
+def load_group_prices(session: Session) -> coicop.GroupPrices:
+    """The CPI's groups: those ``finance price update`` stored when they reach as far as the copy shipped with the
+    package, otherwise that copy; the weights of every year either has, the stored ones first."""
+    bundled = bundled_group_prices()
+    stored = {key: load_index(session, CPI_GROUP + key) for key in (coicop.CPI, *coicop.CODES)}
+    use_stored = all(stored.values()) and max(stored[coicop.CPI]) >= bundled.last
+    weights = {year: dict(w) for year, w in bundled.weights.items()}
+    rows = session.execute(
+        select(IndexValue.series, IndexValue.period, IndexValue.value).where(IndexValue.series.like(CPI_WEIGHT + "%"))
+    )
+    by_year: dict[int, dict[str, float]] = {}
+    for series, period, value in rows:
+        by_year.setdefault(period.year, {})[series.removeprefix(CPI_WEIGHT)] = float(value)
+    for year, w in by_year.items():
+        total = sum(w.values())
+        if len(w) == len(coicop.CODES) and total > 0:
+            weights[year] = {g: v / total for g, v in w.items()}
+    if use_stored:
+        return coicop.GroupPrices(stored, weights, "hmb")
+    return coicop.GroupPrices(bundled.levels, weights, bundled.source)
 
 
 def load_rates(session: Session) -> tuple[RateSteps, str]:
