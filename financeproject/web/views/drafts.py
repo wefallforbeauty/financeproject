@@ -1,6 +1,7 @@
 """Statements an AI assistant read: what the checks found, the lines to compare, the import (``ingest.drafts``).
 
-A draft is reviewed on the page of an import's preview. It stays until it is imported or discarded.
+A draft is reviewed on the page of an import's preview. It stays until it is imported or discarded. A statement the
+assistant hands in again has a new number, so the page of the earlier reading can no longer import anything.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ def _draft(request: Request, number: int) -> Draft:
         return drafts.get(request.app.state.ledger.path, number)
     except FinanceError as exc:
         _ = translator(config.language())
-        raise HTTPException(status_code=404, detail=_("There is no draft {n}; it was imported or discarded.", n=number)) from exc
+        gone = _("There is no draft {n}: it was imported or discarded, or your assistant has read the statement again (then it has a new number).", n=number)
+        raise HTTPException(status_code=404, detail=gone) from exc
 
 
 def remark_text(remark: Remark, _) -> str:
@@ -108,7 +110,7 @@ async def check(request: Request, number: int):
         return redirect(f"/import/drafts/{number}")
     upload_id, path = await imports.save_upload(upload)
     try:
-        drafts.save(drafts.look_in_pdf(draft, path), replaces=number)
+        drafts.update(drafts.look_in_pdf(draft, path))
     except FinanceError as exc:
         flash(request, "error", str(exc))
     finally:
@@ -127,7 +129,7 @@ async def confirm(request: Request, number: int):
         if result.errors:
             s.rollback()
     if not result.errors:
-        drafts.discard(path, number)
+        drafts.remove(draft)
     return render(request, "import_result.html", section="import", result=result, file_name=draft.file_name)
 
 

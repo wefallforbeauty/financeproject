@@ -744,6 +744,18 @@ def test_a_draft_is_reviewed_and_imported(web, ledger, fixtures):
     assert answer.status_code == 404 and "it was imported or discarded" in answer.text
 
 
+def test_a_statement_read_again_is_not_imported_unseen(web, ledger):
+    first = add_draft(ledger, [statement_line(3, "BOOKSHOP 7", "-120.00")])
+    fields = hidden_fields(web.get(f"/import/drafts/{first}").text, f'/import/drafts/{first}" id="confirm-import')
+    with opened(ledger) as s:  # the page is open, and the assistant hands the statement in again
+        sent = drafts.Sent("Assets:Bank:Checking", [statement_line(3, "BOOKSHOP 7", "-1200.00")], "bank.pdf")
+        second = drafts.save(drafts.prepare(s, sent, ledger), replaces=first).id
+    answer = post(web, f"/import/drafts/{first}", fields)
+    assert answer.status_code == 404 and "your assistant has read the statement again" in answer.text
+    assert [d.id for d in drafts.waiting(ledger)] == [second] and "BOOKSHOP 7" not in web.get("/transactions").text
+    assert f'href="/import/drafts/{second}">bank.pdf</a>' in web.get("/import").text
+
+
 def test_a_draft_that_does_not_add_up(web, ledger):
     with opened(ledger) as s:
         sent = drafts.Sent("Checking", [statement_line(3, "BOOKSHOP", "-120", "59880"), statement_line(5, "BAKERY", "-45", "59800")], "b.pdf")

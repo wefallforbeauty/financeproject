@@ -416,6 +416,13 @@ def test_what_of_a_loan_installment_is_spending(demo):
     assert r["cash"]["change"] == pytest.approx(sum(r["cash"]["of_it"].values()), abs=0.02)
 
 
+def test_the_share_that_was_saved_is_handed_over_for_a_month(demo):
+    month = ask(demo, summary, DEMO_DAY, of="month")
+    assert month["savings_rate_percent"] == round(100 * month["saved"] / month["income"], 1)
+    # the salary comes once a month: a week's share would say nothing
+    assert "savings_rate_percent" not in ask(demo, summary, DEMO_DAY, day=DEMO_DAY)
+
+
 def test_a_scenario_is_the_report_s(demo):
     changes = [
         Change(what="income_stops", months=6, month="2027-03"), Change(what="payment", amount=50000, month="2027-02"),
@@ -430,10 +437,16 @@ def test_a_scenario_is_the_report_s(demo):
     r = ask(demo, what_if, DEMO_DAY, months=12, changes=changes)
     with read_only(demo) as s:
         report = scenario(s, DEMO_DAY, 12, events)
-    assert [m["month"] for m in r["by_month"]] == ["2027-03", "2027-06", "2027-09", "2027-12"]
+    assert [m["at_the_end_of"] for m in r["by_month"]] == ["2027-03", "2027-06", "2027-09", "2027-12"]
     assert r["by_month"][-1]["with_it"]["cash"] == round(report.outcome.months[12].cash[0.5])
     assert r["by_month"][-1]["without_it"]["net_worth"] == round(report.baseline.end_worth[0.5])
     assert r["lowest_cash_on_the_way"]["with_it"] < r["lowest_cash_on_the_way"]["without_it"]
+    # with four months between two figures, the answer says itself when the cash is gone
+    gone = "cash_first_below_zero_in_half_the_futures_at_the_end_of"
+    first = next((f"{m.month:%Y-%m}" for m in report.outcome.months if m.cash[0.5] < 0), None)
+    assert r.get(gone) == first
+    broke = ask(demo, what_if, DEMO_DAY, months=9, changes=[Change(what="payment", amount=5e6, month="2027-05")])
+    assert broke[gone] == "2027-05" and broke["chance_that_cash_runs_out_percent"]["with_it"] == 100.0
     alone = ask(demo, what_if, DEMO_DAY, months=1)
     assert "cash" in alone["by_month"][0] and isinstance(alone["chance_that_cash_runs_out_percent"], float)
     with pytest.raises(FinanceError, match="loan needs months and rate_percent"):
@@ -490,25 +503,26 @@ def test_a_statement_becomes_a_draft_and_not_a_transaction(books, tmp_path):
             pdf_path=str(pdf), currency="TRY", reader="some-client 1.2")
     assert (r["draft"], r["lines"], r["first_day"], r["last_day"], r["state"]) == (1, 4, "2026-10-01", "2026-10-09", "adds up")
     assert {c["level"] for c in r["checks"]} <= {"good", "note"}
-    assert "read_again" not in r and "finance draft import 1" in r["next"] and "replaced_the_draft_before" not in r
+    assert "read_again" not in r and "finance draft import 1" in r["next"] and "replaced_draft" not in r
     kept = waiting_room.get(books, 1)
     assert kept.reader == "some-client 1.2" and kept.lines[2].amount == D("-1250.4") and kept.pdf is not None
     assert fingerprint(books) == before  # nothing in the ledger
-    # the same statement read again takes its place; another one does not
+    # the same statement read again takes its place, with a new number; another one does not
     again = ask(books, draft_statement, account=BANK, file_name="october.pdf", lines=printed()[::-1])
-    assert again["draft"] == 1 and again["replaced_the_draft_before"] is True and waiting_room.get(books, 1).reader is None
+    assert (again["draft"], again["replaced_draft"]) == (2, 1) and [d.id for d in waiting_room.waiting(books)] == [2]
+    assert waiting_room.get(books, 2).reader is None and "finance draft import 2" in again["next"]
     other = ask(books, draft_statement, account=BANK, file_name="receipt.jpg", lines=printed(ROWS[2:3]))
-    assert other["draft"] == 2 and other["state"] == "the user should look at some places"
+    assert other["draft"] == 3 and other["state"] == "the user should look at some places"
     listed = ask(books, drafts)["drafts"]
-    assert [(d["draft"], d["file"], d["lines"]) for d in listed] == [(1, "october.pdf", 4), (2, "receipt.jpg", 1)]
+    assert [(d["draft"], d["file"], d["lines"]) for d in listed] == [(2, "october.pdf", 4), (3, "receipt.jpg", 1)]
     assert ask(books, overview)["needs_attention"][0] == "Statements read by an assistant that wait for the user: 2 (tool: drafts)."
     # two receipts of a day may have the same name: the second does not push the first out
     second = ask(books, draft_statement, account=BANK, file_name="receipt.jpg", lines=printed([("2026-10-05", "BAKERY", -85, None)]))
-    assert second["draft"] == 3 and second["notes"] == [
-        "Draft 2 has the same file name, account and days, but other figures. If it is the same document, tell the user to discard draft 2.",
+    assert second["draft"] == 4 and second["notes"] == [
+        "Draft 3 has the same file name, account and days, but other figures. If it is the same document, tell the user to discard draft 3.",
     ]
-    moved = ask(books, draft_statement, account=BANK, file_name="else.pdf", lines=printed(ROWS[:1]), replaces=2)
-    assert moved["draft"] == 2 and moved["replaced_the_draft_before"] is True and len(waiting_room.waiting(books)) == 3
+    moved = ask(books, draft_statement, account=BANK, file_name="else.pdf", lines=printed(ROWS[:1]), replaces=3)
+    assert (moved["draft"], moved["replaced_draft"]) == (5, 3) and [d.id for d in waiting_room.waiting(books)] == [2, 4, 5]
     with pytest.raises(FinanceError, match="9"):
         ask(books, draft_statement, account=BANK, file_name="else.pdf", lines=printed(ROWS[:1]), replaces=9)
     assert len(waiting_room.waiting(books)) == 3

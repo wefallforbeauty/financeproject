@@ -1062,9 +1062,9 @@ def draft_check(
     pdf: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="The PDF the draft was read from")],
 ) -> None:
     """Look a draft's dates and figures up in the PDF's own text, on this computer."""
-    from financeproject.ingest.drafts import get, look_in_pdf, save
+    from financeproject.ingest.drafts import get, look_in_pdf, update
 
-    draft = save(look_in_pdf(get(ctx.obj.db_path, number), pdf), replaces=number)
+    draft = update(look_in_pdf(get(ctx.obj.db_path, number), pdf))
     _print_draft(draft)
 
 
@@ -1075,7 +1075,7 @@ def draft_import(
     learn: Annotated[bool, typer.Option(help="Let the learned model categorize what nothing else does")] = True,
 ) -> None:
     """Import a draft into the ledger. A backup is made first, and the import can be undone."""
-    from financeproject.ingest.drafts import discard, get, import_draft
+    from financeproject.ingest.drafts import get, import_draft, remove
 
     draft = get(ctx.obj.db_path, number)
     _print_draft(draft)
@@ -1083,7 +1083,7 @@ def draft_import(
     with ledger(ctx) as s:
         result = import_draft(s, draft, add_opening=opening, payments_from=payments_from, use_model=learn)
         _print_import(result, False)
-    discard(ctx.obj.db_path, number)
+    remove(draft)
     console.print(f"[dim]Draft {number} is done and was removed.[/]")
 
 

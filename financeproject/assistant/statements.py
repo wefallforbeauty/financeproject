@@ -96,7 +96,9 @@ def draft_statement(
     accept_mismatch: Annotated[
         bool, Field(description="Only after reading again: the statement itself prints figures that do not add up")
     ] = False,
-    replaces: Annotated[int | None, Field(description="The number of a draft this one takes the place of")] = None,
+    replaces: Annotated[
+        int | None, Field(description="The number of a draft this one takes the place of; this one gets a new number")
+    ] = None,
     *,
     reader: str | None = None,
 ) -> dict:
@@ -166,7 +168,7 @@ def _answer(draft: waiting_room.Draft, replaced: int | None, alike: int | None) 
     if other_file:
         checks.insert(0, tidy(level=LOOK, says="Fewer than half of the lines are in the text of this PDF. Is it the right file?"))
     return tidy(
-        draft=draft.id, replaced_the_draft_before=replaced is not None, account=draft.account, lines=len(draft.lines),
+        draft=draft.id, replaced_draft=replaced, account=draft.account, lines=len(draft.lines),
         first_day=st.start, last_day=st.end, state=STATES[waiting_room.level(draft)], checks=checks,
         read_again=[
             tidy(

@@ -27,6 +27,7 @@ from financeproject.ingest.drafts import (
     remarks,
 )
 from financeproject.ingest.importer import Row, import_rows, import_statement
+from financeproject.ingest.pdfcheck import PdfCheck
 from financeproject.ingest.rules import add_rule
 from financeproject.ingest.statement import Statement, StatementLine
 from financeproject.ledger.accounts import create_account, find_account
@@ -212,7 +213,16 @@ def test_the_figures_are_looked_up_in_the_pdf(books, fixtures):
     draft = drafts.look_in_pdf(prepare(books, sent(wrong, CARD, closing=D("940.25"), opening=D("18")), LEDGER, today=TODAY, mismatch=True), pdf)
     found = codes(draft)
     assert found["not_in_text"] == found["date_apart"] == found["figure_not_in_text"] == LOOK and found["gap"] == BAD
-    assert sorted(drafts.flags(draft).values()) == [("amount",), ("date",)] and drafts.level(draft) == BAD
+    # a date that does not stand next to the amount: either of the two may be the misread one
+    assert sorted(drafts.flags(draft).values()) == [("amount",), ("date", "amount")] and drafts.level(draft) == BAD
+
+
+def test_an_amount_the_balances_pin_is_not_marked_for_its_date(books):
+    lines = [line(3, "A", -100, 900), line(4, "B", -50), line(5, "C", -20, 830), line(6, "D", -30, 800)]
+    draft = prepare(books, sent(lines, opening=D(1000)), LEDGER, today=TODAY)
+    apart = PdfCheck(1, (("date",), ("date",), (), ("description",)), (), ())
+    # the first stands alone between two balances; the second and third could be exchanged
+    assert drafts.flags(replace(draft, pdf=apart)) == {1: ("date",), 2: ("date", "amount"), 4: ("amount",)}
 
 
 # --------------------------------------------------------------------------- waiting on disk
@@ -232,17 +242,26 @@ def test_drafts_wait_in_files_only_the_user_can_read(books, tmp_path):
     with pytest.raises(FinanceError, match="There is no draft 3"):
         drafts.get(ledger, 3)  # another ledger's
     better = drafts.save(prepare(books, sent([line(3, "ÇAY ŞEKER", "-5.20")]), ledger, today=TODAY), replaces=2)
-    assert better.id == 2 and drafts.waiting(ledger)[1].lines[0].amount == D("-5.20")
+    # another reading has another number, so that nobody imports under a number what was not looked at under it
+    assert better.id == 4 and drafts.waiting(ledger) == [first, better] and better.lines[0].amount == D("-5.20")
     with pytest.raises(FinanceError, match="There is no draft 9"):
         drafts.save(first, replaces=9)
+    first = drafts.update(replace(first, scan=True))  # what the PDF says of the same lines: the same draft
+    assert drafts.waiting(ledger) == [first, better]
+    with pytest.raises(FinanceError, match="There is no draft 2"):
+        drafts.update(second)
+    drafts.remove(second)  # gone already, which is no error for one that was imported meanwhile
     # a file that is being written, or is something else, is passed over
     (drafts.folder() / "draft-7.json").write_text("")
     (drafts.folder() / "draft-8.json").write_text('{"lines": 3}')
     (drafts.folder() / "notes.txt").write_text("x")
-    assert [d.id for d in drafts.waiting(ledger)] == [1, 2]
+    assert [d.id for d in drafts.waiting(ledger)] == [1, 4]
     assert drafts.save(first).id == 9
     drafts.discard(ledger, 1)
-    assert [d.id for d in drafts.waiting(ledger)] == [2, 9]
+    assert [d.id for d in drafts.waiting(ledger)] == [4, 9]
+    for path in drafts.folder().glob("draft-*.json"):
+        path.unlink()
+    assert drafts.save(first).id == 10  # also when none is left
 
 
 def test_only_so_many_wait(books, tmp_path, monkeypatch):

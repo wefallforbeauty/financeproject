@@ -53,6 +53,11 @@ class Reading:
     """The lines whose amounts the printed figures confirm, alone or together with others."""
 
     @property
+    def pinned(self) -> frozenset[int]:
+        """The lines whose amounts two printed balances confirm each by itself, so that they cannot be exchanged."""
+        return frozenset(s.first for s in self.stretches if s.first == s.last and s.difference == 0)
+
+    @property
     def gaps(self) -> tuple[Stretch, ...]:
         return tuple(s for s in self.stretches if s.difference != 0)
 

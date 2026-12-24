@@ -1273,7 +1273,7 @@
   "The window's own means": "Pencerenin kendi ortalamaları",
   "Theme": "Tema",
   "Then ask it: how was my last week? Why did I spend more in November? Read this statement for me.": "Sonra sorun: Geçen haftam nasıldı? Kasımda neden daha çok harcadım? Bu ekstreyi benim için oku.",
-  "There is no draft {n}; it was imported or discarded.": "{n} numaralı taslak yok; içe aktarılmış ya da silinmiş.",
+  "There is no draft {n}: it was imported or discarded, or your assistant has read the statement again (then it has a new number).": "{n} numaralı taslak yok: içe aktarılmış ya da silinmiş, veya asistanınız ekstreyi yeniden okumuş (o zaman yeni bir numarası vardır).",
   "There is no price on {origin} for {codes}: those holdings are left out of the cash.": "{origin} günü için {codes} fiyatı yok: bu varlıklar nakitten çıkarıldı.",
   "There now": "Şu an olan",
   "These lines are for the demo household, which is in use now: a way to try it first.": "Bu satırlar, şu an kullanımda olan demo hane içindir: önce böyle deneyebilirsiniz.",

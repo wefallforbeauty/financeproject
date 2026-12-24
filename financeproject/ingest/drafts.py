@@ -7,7 +7,9 @@ can misread a figure, skip a line or make one up, so nothing it sends goes into 
 1. **What it sends must add up.** The amounts are held against the balances and totals printed with them
    (``core.reading``). Lines that contradict them are refused, with the place, for the assistant to read them again.
 2. **The PDF's own text is searched** for every figure (``ingest.pdfcheck``), when the file is on this computer.
-3. **It waits as a draft**, a file in the data directory that only the user can read, with what the checks found.
+3. **It waits as a draft**, a file in the data directory that only the user can read, with what the checks found. Every
+   reading has a number of its own, also one that takes the place of an earlier draft: what the user has looked at under
+   a number is what is imported under it.
 4. **The user looks at it and imports it** (``finance draft``, or the Import page) like any other file: with the
    preview, the categories, a backup, and the import to undo.
 
@@ -506,15 +508,17 @@ def level(draft: Draft) -> str:
 
 def flags(draft: Draft) -> dict[int, tuple[str, ...]]:
     """What of the lines to compare with the statement (``AMOUNT``, ``DATE``, ``BALANCE``), by line number (from 1, as
-    in the preview): it was not found in the PDF's text, or stands next to another line's description there, or the
-    date does not fit its neighbours or the period."""
+    in the preview): it was not found in the PDF's text, or stands next to another line's date or description there
+    (then either may be the misread one, unless the balances around the line pin its amount), or the date does not fit its
+    neighbours or the period."""
     out: dict[int, tuple[str, ...]] = {}
+    pinned = draft.reading.pinned
     for k, line in enumerate(draft.lines):
         what = set(draft.pdf.missing[k]) if draft.pdf else set()
+        if DESCRIPTION in what or (DATE in what and k not in pinned):
+            what.add(AMOUNT)
         if k in draft.misplaced or (draft.period and not draft.period[0] <= line.date <= draft.period[1]):
             what.add(DATE)
-        if DESCRIPTION in what:
-            what.add(AMOUNT)
         if what:
             out[k + 1] = tuple(x for x in (DATE, AMOUNT, BALANCE) if x in what)
     return out
@@ -585,6 +589,24 @@ def _files() -> dict[int, Path]:
     return {int(m[1]): p for p in folder().iterdir() if (m := _FILE.match(p.name))}
 
 
+def _new_file() -> int:
+    """An empty file for a draft, under a number that no draft has had before."""
+    last = folder() / "last-number"
+    try:
+        given = int(last.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        given = 0
+    number = max(given, *_files(), 0) + 1
+    while True:
+        try:
+            os.close(os.open(folder() / f"draft-{number}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            break
+        except FileExistsError:
+            number += 1
+    config.write_private(last, str(number))
+    return number
+
+
 def waiting(ledger: Path | str) -> list[Draft]:
     """The drafts of a ledger that wait for the user, the oldest first."""
     mine = str(Path(ledger).expanduser().resolve())
@@ -600,28 +622,35 @@ def get(ledger: Path | str, number: int) -> Draft:
 
 
 def save(draft: Draft, replaces: int | None = None) -> Draft:
-    """Write a new draft, or put it in the place of the one it ``replaces``."""
-    if replaces is not None:
-        number = get(draft.ledger, replaces).id
-    else:
-        if len(waiting(draft.ledger)) >= MAX_WAITING:
-            raise FinanceError(f"{MAX_WAITING} drafts are waiting; import or discard some of them first.")
-        number = max(_files(), default=0) + 1
-        while True:
-            try:
-                os.close(os.open(folder() / f"draft-{number}.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-                break
-            except FileExistsError:
-                number += 1
+    """Write a new draft, with a number of its own; the one it ``replaces`` is discarded."""
+    before = None if replaces is None else get(draft.ledger, replaces)
+    if before is None and len(waiting(draft.ledger)) >= MAX_WAITING:
+        raise FinanceError(f"{MAX_WAITING} drafts are waiting; import or discard some of them first.")
+    number = _new_file()
     saved = replace(draft, id=number, created=draft.created or datetime.now(UTC).replace(microsecond=0))
     config.write_private(folder() / f"draft-{number}.json", _dump(saved))
+    if before is not None:
+        remove(before)
     return saved
+
+
+def update(draft: Draft) -> Draft:
+    """Write a waiting draft again, with what the text of its PDF says; its lines are the same, and so is its number."""
+    get(draft.ledger, draft.id)
+    config.write_private(folder() / f"draft-{draft.id}.json", _dump(draft))
+    return draft
 
 
 def discard(ledger: Path | str, number: int) -> Draft:
     draft = get(ledger, number)
-    (folder() / f"draft-{number}.json").unlink(missing_ok=True)
+    remove(draft)
     return draft
+
+
+def remove(draft: Draft) -> None:
+    """Delete a draft's file, for one that is in the ledger now, for example. It may be gone already: the assistant can
+    hand the statement in again at any moment."""
+    (folder() / f"draft-{draft.id}.json").unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- importing one
@@ -632,7 +661,7 @@ def import_draft(
     payments_from: str | None = None, overrides: dict[int, str] | None = None,
 ) -> ImportResult:
     """Import a draft like the statement of a bank (``importer.import_statement``). Its file stays: the caller
-    discards it when the ledger has the lines."""
+    removes it when the ledger has the lines."""
     result = import_statement(
         session, draft.statement(), Path(draft.file_name), draft.account, dry_run=dry_run, add_opening=add_opening,
         use_model=use_model, payments_from=payments_from, overrides=overrides,

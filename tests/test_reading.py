@@ -63,7 +63,7 @@ def test_a_misread_balance_is_told_from_a_misread_amount():
     first, second = r.gaps
     assert (first.first, first.last, first.difference) == (1, 1, D(270)) and second.difference == D(-270)
     assert r.misread_balance(first) == r.misread_balance(second) == 1
-    assert r.confirmed == frozenset({0, 3})
+    assert r.confirmed == r.pinned == frozenset({0, 3})
     r = read([D(-100), D(-50), D(20), D(-30)], balances, D(1000))  # 200 read as 20
     (gap,) = r.gaps
     assert gap.first == gap.last == 2 and r.misread_balance(gap) is None
@@ -71,7 +71,7 @@ def test_a_misread_balance_is_told_from_a_misread_amount():
 
 def test_totals_confirm_a_side_and_nothing_confirms_nothing():
     r = read([D(-100), D(40), D(-50)], [None] * 3, out_total=D(-150))
-    assert r.ok and r.confirmed == frozenset({0, 2})
+    assert r.ok and r.confirmed == frozenset({0, 2}) and not r.pinned  # the two could be exchanged
     r = read([D(-100), D(40), D(-50)], [None] * 3, out_total=D(-160), in_total=D(40))
     assert not r.ok and not r.out_agrees and r.in_agrees and r.confirmed == frozenset({1})
     assert read([D(-100)], [None]).ok and not read([D(-100)], [None]).confirmed

@@ -534,6 +534,7 @@ def summary(
     return tidy(
         **{of: f"{p.start} to {p.last}"}, so_far_to=p.end if p.partial else None,
         income=number(r.income), spending=number(r.spending), saved=number(r.saved),
+        savings_rate_percent=percent(r.saved / r.income) if of != WEEK and r.income > 0 else None,
         everyday_spending=number(r.everyday), regular_payments_total=number(r.spending - r.everyday),
         income_from={k: number(v) for k, v in r.income_by[:DETAILS]},
         **{f"compared_with_an_average_{of}": compared},
@@ -799,13 +800,14 @@ def what_if(
         prices_of=ledger.today, cash_today=number(o.start_cash, 0), net_worth_today=number(o.start_worth, 0),
         by_month=[
             {
-                "month": _month(o.months[k].month),
+                "at_the_end_of": _month(o.months[k].month),
                 **(at(o.months[k]) if base is None else {"with_it": at(o.months[k]), "without_it": at(base.months[k])}),
             }
             for k in marks
         ],
         chance_that_cash_runs_out_percent=percent(o.below) if base is None
         else {"with_it": percent(o.below), "without_it": percent(base.below)},
+        cash_first_below_zero_in_half_the_futures_at_the_end_of=next((_month(m.month) for m in o.months if m.cash[0.5] < 0), None),
         lowest_cash_on_the_way=number(o.lowest[0.5], 0) if base is None
         else {"with_it": number(o.lowest[0.5], 0), "without_it": number(base.lowest[0.5], 0)},
         notes=[str(n) for n in r.notes],
