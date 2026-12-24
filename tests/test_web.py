@@ -1110,6 +1110,7 @@ def demo_web(demo_file) -> TestClient:
 
 
 REPORT_PAGES = [
+    "/reports/summary", "/reports/summary?kind=month", "/reports/summary?kind=month&date=" + TODAY.isoformat(),
     "/reports/balance-sheet", "/reports/income", "/reports/income?real=1&depth=1&months=3", "/reports/cash-flow",
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
     "/reports/ratios", "/reports/inflation", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
@@ -1127,7 +1128,7 @@ REPORT_PAGES = [
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_every_report_page_renders(demo_web, language):
     config.save_setting("display", "language", language)
-    assert demo_web.get("/reports", follow_redirects=False).headers["location"] == "/reports/balance-sheet"
+    assert demo_web.get("/reports", follow_redirects=False).headers["location"] == "/reports/summary"
     loan = demo_web.get("/debts").text
     loans = sorted(set(re.findall(r'href="/debts/loans/(\d+)"', loan)))
     assert loans, "the demo has a loan"
@@ -1344,9 +1345,10 @@ def interface_texts() -> tuple[set[str], set[str]]:
         pairing,
         reports,
         rules,
+        summary,
     )
 
-    for module in (reports, debts, investments, rules, devices, pairing, budgets, goals):
+    for module in (reports, summary, debts, investments, rules, devices, pairing, budgets, goals):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
@@ -1390,6 +1392,44 @@ def test_your_inflation_page(demo_web):
     config.save_setting("display", "language", "tr")
     page = demo_web.get("/reports/inflation").text
     assert "Enflasyonunuz" in page and "Konut, su, elektrik, gaz ve diğer yakıtlar" in page
+
+
+def test_the_summary_page(demo_web):
+    page = demo_web.get("/reports/summary").text
+    monday = TODAY - timedelta(days=TODAY.weekday() + 7)
+    assert f"{monday} – {monday + timedelta(days=6)}" in page and "Everyday spending, against an average week" in page
+    assert "What made the difference" in page and "The next 7 days" in page
+    assert re.search(r"(more|less) than in \d+ of the last 5[0-2]<", page)  # the demo is a year long, more or less
+    assert '<a href="/reports/summary" aria-current="page">Summary</a>' in page
+    assert f'href="/reports/summary?kind=week&date={monday - timedelta(days=7)}"' in page
+    # the figures shown add up: the categories to the whole difference
+    rows = re.search(r"What made the difference.*?<tbody>(.*?)</tbody>\s*<tfoot>(.*?)</tfoot>", page, re.DOTALL)
+    numbers = [[int(n.replace(",", "").replace("−", "-").replace("+", "")) for n in re.findall(r'<td class="num[^"]*">([^<]+)', r)]
+               for r in (*re.findall(r"<tr>.*?</tr>", rows.group(1), re.DOTALL), rows.group(2))]
+    assert len(numbers) >= 6 and all(abs(sum(r[k] for r in numbers[:-1]) - numbers[-1][k]) <= len(numbers) for k in range(3))
+    month = demo_web.get("/reports/summary", params={"kind": "month", "date": LAST_MONTH.isoformat()}).text
+    assert f"{LAST_MONTH:%Y-%m}</strong>" in month and "The next 30 days" in month and "Landlord" in month
+    assert "Sample Card: card bill" in month and "Regular payments" in month and "How this is made" in month
+    now = demo_web.get("/reports/summary", params={"date": TODAY.isoformat()}).text
+    assert "The week is not over" in now or TODAY.weekday() == 6
+    assert 'aria-label="The one after"' not in now  # the next week has not begun
+    answer = demo_web.get("/reports/summary", params={"date": (TODAY + timedelta(days=14)).isoformat()})
+    assert answer.status_code == 400 and "has not begun yet" in answer.text
+    assert demo_web.get("/reports/summary", params={"date": "soon"}).status_code == 400
+    assert demo_web.get("/reports/summary", params={"kind": "decade"}).status_code == 200
+    assert '<a class="btn ghost" href="/reports/summary">Last week in short</a>' in demo_web.get("/").text
+
+
+def test_the_summary_of_a_young_ledger(web, ledger):
+    month = web.get("/reports/summary", params={"kind": "month"}).text
+    assert "A comparison needs at least 3 earlier months" in month and "nothing to compare yet" in month
+    assert "1 transaction needs a category." in month and "Salary" in month
+    before = web.get("/reports/summary", params={"kind": "month", "date": add_months(LAST_MONTH, -5).isoformat()})
+    assert before.status_code == 200 and "The ledger begins on" in before.text
+    empty = config.data_dir() / "empty.sqlite"
+    create_ledger(empty)
+    page = make_client(empty).get("/reports/summary")
+    assert page.status_code == 200 and "No transactions yet." in page.text
 
 
 def test_the_budgets_page(demo_web):

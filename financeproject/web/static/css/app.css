@@ -204,11 +204,12 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2);
 .chart { width: 100%; height: 300px; }
 .chart-note { font-size: 0.8rem; color: var(--ink-2); margin: 0.5rem 0 0; }
 .segmented { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; padding: 2px; background: var(--surface-2); }
-.segmented button {
+.segmented button, .segmented a {
   border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 0.82rem; font-weight: 550;
   padding: 0.25rem 0.65rem; border-radius: 6px; cursor: pointer;
 }
-.segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--border); }
+.segmented a:hover { text-decoration: none; color: var(--ink); }
+.segmented button[aria-pressed="true"], .segmented a[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--border); }
 details.table-view { margin-top: 0.5rem; font-size: 0.9rem; }
 details.table-view summary { cursor: pointer; color: var(--accent-ink); }
 
@@ -317,6 +318,7 @@ details.more[open] > summary { margin-bottom: 0.75rem; }
 .btn.ghost { border-color: transparent; background: transparent; color: var(--accent-ink); }
 .btn[disabled] { opacity: 0.55; cursor: not-allowed; }
 
+.period { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-bottom: 1rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
 .tabs a { padding: 0.5rem 0.85rem; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 550; }
 .tabs a:hover { color: var(--ink); text-decoration: none; }

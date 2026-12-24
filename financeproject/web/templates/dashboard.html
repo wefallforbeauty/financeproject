@@ -8,6 +8,7 @@
     <p>{{ today.isoformat() }}{% if demo %} · {{ _("the made-up demo household") }}{% endif %}</p>
   </div>
   <div class="actions">
+    {% if series.dates %}<a class="btn ghost" href="/reports/summary">{{ _("Last week in short") }}</a>{% endif %}
     <a class="btn" href="/transactions/new">{{ _("Add a transaction") }}</a>
     <a class="btn primary" href="/import">{{ _("Import a file") }}</a>
   </div>

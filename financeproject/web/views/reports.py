@@ -1,6 +1,6 @@
 """Reports: the balance sheet, income statement, cash flow, where the money went (Sankey), the change in
 net worth, household ratios, your inflation, recurring payments, the cash forecast, the scenarios and unusual payments.
-Each page is the matching command of the command line."""
+Each page is the matching command of the command line. The summary, their first page, is in ``views/summary.py``."""
 
 from __future__ import annotations
 
@@ -83,6 +83,7 @@ from financeproject.web.views.dashboard import coming_text
 router = APIRouter()
 
 TABS = (
+    ("summary", "Summary"),
     ("balance-sheet", "Balance sheet"),
     ("income", "Income statement"),
     ("cash-flow", "Cash flow"),
@@ -175,7 +176,7 @@ def _page(request: Request, template: str, tab: str, **context):
 
 @router.get("/reports")
 def reports_home():
-    return redirect("/reports/balance-sheet")
+    return redirect("/reports/summary")
 
 
 # --------------------------------------------------------------------------- balance sheet

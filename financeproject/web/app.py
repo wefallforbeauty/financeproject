@@ -300,6 +300,7 @@ def create_app(
         reports,
         rules,
         settings,
+        summary,
         transactions,
         welcome,
     )
@@ -375,8 +376,8 @@ def create_app(
         )
 
     modules = (
-        dashboard, transactions, imports, categorize, rules, accounts, reports, budgets, goals, debts, investments,
-        settings, devices, pairing, monitor, history, welcome,
+        dashboard, transactions, imports, categorize, rules, accounts, reports, summary, budgets, goals, debts,
+        investments, settings, devices, pairing, monitor, history, welcome,
     )
     for module in modules:
         app.include_router(module.router)
