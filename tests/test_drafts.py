@@ -197,12 +197,13 @@ def test_the_figures_are_looked_up_in_the_pdf(books, fixtures):
     lines = [replace(x, kind=None) for x in read_statement(fixtures / "ziraat_card.pdf").lines]
     pdf = fixtures / "ziraat_card.pdf"
     draft = drafts.look_in_pdf(prepare(books, sent(lines, CARD), LEDGER, today=TODAY), pdf)
-    assert codes(draft) == {"none_confirmed": LOOK, "in_text": GOOD} and len(draft.sha256) == 64 and drafts.flags(draft) == {}
+    assert codes(draft) == {"no_sum": NOTE, "in_text": GOOD} and len(draft.sha256) == 64 and drafts.flags(draft) == {}
+    assert drafts.level(draft) == GOOD
     wrong = [replace(lines[0], amount=D("-64.50")), replace(lines[2], date=date(2026, 9, 3)), *lines[1:2], *lines[3:]]
     draft = drafts.look_in_pdf(prepare(books, sent(wrong, CARD, closing=D("940.25"), opening=D("18")), LEDGER, today=TODAY, mismatch=True), pdf)
     found = codes(draft)
     assert found["not_in_text"] == found["date_apart"] == found["figure_not_in_text"] == LOOK and found["gap"] == BAD
-    assert sorted(drafts.flags(draft).values()) == [("amount",), ("date",)]
+    assert sorted(drafts.flags(draft).values()) == [("amount",), ("date",)] and drafts.level(draft) == BAD
 
 
 # --------------------------------------------------------------------------- waiting on disk

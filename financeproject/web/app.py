@@ -291,6 +291,7 @@ def create_app(
         dashboard,
         debts,
         devices,
+        drafts,
         goals,
         history,
         imports,
@@ -376,7 +377,7 @@ def create_app(
         )
 
     modules = (
-        dashboard, transactions, imports, categorize, rules, accounts, reports, summary, budgets, goals, debts,
+        dashboard, transactions, imports, drafts, categorize, rules, accounts, reports, summary, budgets, goals, debts,
         investments, settings, devices, pairing, monitor, history, welcome,
     )
     for module in modules:

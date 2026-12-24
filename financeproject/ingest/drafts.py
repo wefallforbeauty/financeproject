@@ -64,8 +64,10 @@ GOOD, NOTE, LOOK, BAD = "good", "note", "look", "bad"
 REMARKS = {
     # what the checks found, for the user; {lines} are places in the draft
     "all_confirmed": (GOOD, "The printed balances and totals agree with all {count} amounts."),
-    "some_confirmed": (LOOK, "The printed balances and totals agree with {confirmed} of the {count} amounts; the others are in no sum."),
+    "some_confirmed": (LOOK, "The printed balances and totals agree with {confirmed} of the {count} amounts. Compare the others with the statement: line {lines}."),
+    "some_in_sum": (NOTE, "The printed balances and totals agree with {confirmed} of the {count} amounts; the others are in no sum."),
     "none_confirmed": (LOOK, "No balance or total confirms the amounts: compare them with the statement."),
+    "no_sum": (NOTE, "No balance or total is printed that would show a wrong sign or a missing line."),
     "gap": (BAD, "Line {lines}: from {start} the amounts lead to {reached}, but {end} is printed."),
     "out_total": (BAD, "The money out adds up to {lines_total}, but the printed total is {printed}."),
     "in_total": (BAD, "The money in adds up to {lines_total}, but the printed total is {printed}."),
@@ -73,7 +75,7 @@ REMARKS = {
     "not_in_text": (LOOK, "A figure is not in the PDF's own text, line {lines}: compare with the statement."),
     "figure_not_in_text": (LOOK, "Not in the PDF's own text: {name}."),
     "date_apart": (LOOK, "The date is not next to the amount in the PDF's own text, line {lines}: compare with the statement."),
-    "left": (LOOK, "Rows of the PDF with a date and an amount that are not among the lines (sums may be among them): {rows}"),
+    "left": (LOOK, "Rows of the PDF with a date and an amount that are none of the lines (some may be sums):"),
     "scan": (NOTE, "The PDF is a picture without text: its dates and figures could not be looked up."),
     "no_pdf": (NOTE, "The dates and figures were not looked up in the PDF's own text."),
     "billed": (NOTE, "Installments printed with the day of the purchase; here they are on the day they are billed, line {lines}."),
@@ -103,8 +105,17 @@ class Remark:
     def level(self) -> str:
         return REMARKS[self.code][0]
 
+    @property
+    def text(self) -> str:
+        """The sentence, with places for ``args``; ``rows`` of the PDF follow it."""
+        return REMARKS[self.code][1]
+
+    @property
+    def rows(self) -> tuple[str, ...]:
+        return self.args.get("rows", ())
+
     def __str__(self) -> str:
-        return REMARKS[self.code][1].format(**{k: _plain(v) for k, v in self.args.items()})
+        return " | ".join([self.text.format(**{k: _plain(v) for k, v in self.args.items()}), *self.rows])
 
 
 def _plain(value) -> str:
@@ -429,8 +440,15 @@ def remarks(draft: Draft) -> list[Remark]:
         out.append(Remark("in_total", {"lines_total": r.in_lines, "printed": r.in_total}))
     if r.ok:
         sure = len(r.confirmed)
-        code = "all_confirmed" if sure == n else "some_confirmed" if sure else "none_confirmed"
-        out.append(Remark(code, {"count": n, "confirmed": sure} if code == "some_confirmed" else {"count": n} if sure else {}))
+        unsure = [k for k in range(n) if k not in r.confirmed and (draft.pdf is None or draft.pdf.missing[k])]
+        if sure == n:
+            out.append(Remark("all_confirmed", {"count": n}))
+        elif sure and unsure:
+            out.append(Remark("some_confirmed", {"count": n, "confirmed": sure, "lines": numbers(unsure)}))
+        elif sure:
+            out.append(Remark("some_in_sum", {"count": n, "confirmed": sure}))
+        else:
+            out.append(Remark("none_confirmed" if draft.pdf is None else "no_sum"))
     if draft.pdf is not None:
         out += _text_remarks(draft, draft.pdf, r)
     else:
@@ -468,13 +486,27 @@ def _text_remarks(draft: Draft, check: PdfCheck, r: reading.Reading) -> list[Rem
         out.append(Remark("in_text"))
     # lines the figures confirm are complete: then the other rows are not missing lines
     if check.left and (len(r.confirmed) < len(draft.lines) or not r.ok):
-        out.append(Remark("left", {"rows": " | ".join(check.left)}))
+        out.append(Remark("left", {"rows": check.left}))
     return out
 
 
+def level(draft: Draft) -> str:
+    """The most serious of the remarks: ``GOOD``, ``LOOK`` or ``BAD``."""
+    levels = {r.level for r in remarks(draft)}
+    return BAD if BAD in levels else LOOK if LOOK in levels else GOOD
+
+
 def flags(draft: Draft) -> dict[int, tuple[str, ...]]:
-    """What was not found in the PDF's text, by line number (from 1, as in the preview)."""
-    return {k + 1: what for k, what in enumerate(draft.pdf.missing) if what} if draft.pdf else {}
+    """What of the lines to compare with the statement (``AMOUNT``, ``DATE``, ``BALANCE``), by line number (from 1, as
+    in the preview): it was not found in the PDF's text, or the date does not fit its neighbours or the period."""
+    out: dict[int, tuple[str, ...]] = {}
+    for k, line in enumerate(draft.lines):
+        what = set(draft.pdf.missing[k]) if draft.pdf else set()
+        if k in draft.misplaced or (draft.period and not draft.period[0] <= line.date <= draft.period[1]):
+            what.add(DATE)
+        if what:
+            out[k + 1] = tuple(x for x in (DATE, AMOUNT, BALANCE) if x in what)
+    return out
 
 
 # --------------------------------------------------------------------------- the drafts on disk

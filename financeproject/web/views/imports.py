@@ -17,13 +17,16 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile
 
 from financeproject import config
 from financeproject.errors import FinanceError
+from financeproject.ingest import drafts
 from financeproject.ingest.banks import STATEMENT_SUFFIXES, TEMPLATES, read_statement
 from financeproject.ingest.csvfile import CsvFormat, import_csv, parse_column_map
 from financeproject.ingest.importer import (
+    HOW_ALIKE,
     HOW_FILE,
     HOW_INSTALLMENT,
     HOW_LOAN,
     HOW_PAYMENT,
+    HOW_SUGGESTED,
     HOW_TRANSFER,
     HOW_UNCATEGORIZED,
     HOW_USER,
@@ -69,7 +72,8 @@ def _upload_path(upload_id: str) -> Path:
     return files[0]
 
 
-def _discard(upload_id: str) -> None:
+def discard_upload(upload_id: str) -> None:
+    """Delete an uploaded file."""
     if UPLOAD_ID.match(upload_id or ""):
         shutil.rmtree(uploads_dir() / upload_id, ignore_errors=True)
 
@@ -84,7 +88,8 @@ def safe_name(filename: str | None) -> str:
     return name or "statement"
 
 
-async def _save(upload: UploadFile) -> tuple[str, Path]:
+async def save_upload(upload: UploadFile) -> tuple[str, Path]:
+    """Keep an uploaded file in a folder of its own, under its own name: the folder's id, and the file."""
     name = safe_name(upload.filename)
     upload_id = secrets.token_hex(8)
     folder = uploads_dir() / upload_id
@@ -145,7 +150,7 @@ def how_label(row, _) -> tuple[str, str]:
     if row.duplicate:
         if main.startswith(HOW_INSTALLMENT):
             return _("counted with its purchase"), "accent"
-        if main.startswith(HOW_TRANSFER):
+        if main.startswith((HOW_TRANSFER, HOW_ALIKE)):
             return _("already in as #{n}", n=main.rsplit("#", 1)[-1]), "accent"
         return _("already in"), ""
     words = main.split()
@@ -157,6 +162,8 @@ def how_label(row, _) -> tuple[str, str]:
         label, tone = _("from the file"), ""
     elif main == HOW_PAYMENT:
         label, tone = _("card payment"), "accent"
+    elif main == HOW_SUGGESTED:
+        label, tone = _("assistant"), ""
     elif main.startswith("rule #"):
         label, tone = _("rule #{n}", n=main[len("rule #"):]), ""
     elif words[:1] == ["model"] and len(words) == 2:
@@ -171,16 +178,33 @@ def how_label(row, _) -> tuple[str, str]:
     return label, tone
 
 
-def _editable(row) -> bool:
+def chosen(data: dict) -> dict[int, str]:
+    """The categories changed in the preview, by line."""
+    return {
+        int(key[4:]): value
+        for key, value in data.items()
+        if key.startswith("cat_") and key[4:].isdigit() and value and value != data.get(f"was_{key[4:]}")
+    }
+
+
+def editable(row) -> bool:
     """Rows whose category can be chosen in the preview."""
     return not row.duplicate and not row.how.startswith(HOW_LOAN) and row.how != HOW_PAYMENT
 
 
-@router.get("/import")
-def import_form(request: Request):
+def _form(request: Request, data: dict | None = None, error: str | None = None, status: int = 200):
+    """The Import page: the form, and the drafts that wait."""
     with ledger_session(request) as s:
         options = choices(s)
-    return render(request, "import.html", section="import", options=options, data={}, error=None)
+    waiting = [(d, drafts.level(d)) for d in drafts.waiting(request.app.state.ledger.path)]
+    return render(
+        request, "import.html", status, section="import", options=options, data=data or {}, error=error, drafts=waiting
+    )
+
+
+@router.get("/import")
+def import_form(request: Request):
+    return _form(request)
 
 
 @router.post("/import/preview")
@@ -190,22 +214,18 @@ async def preview(request: Request):
     data = {k: v for k, v in form.items() if isinstance(v, str)}
     options = _options(data)
     if upload is None or isinstance(upload, str) or not upload.filename:
-        with ledger_session(request) as s:
-            choices_ = choices(s)
         _ = translator(config.language())
-        return render(request, "import.html", 400, section="import", options=choices_, data=data, error=_("Choose a file."))
+        return _form(request, data, _("Choose a file."), 400)
     clean_uploads()
-    upload_id, path = await _save(upload)
+    upload_id, path = await save_upload(upload)
     try:
         with ledger_session(request) as s:
             result, statement = _run(s, path, options, dry_run=True)
             s.rollback()
             choices_ = choices(s)
     except (FinanceError, ValueError) as exc:
-        _discard(upload_id)
-        with ledger_session(request) as s:
-            choices_ = choices(s)
-        return render(request, "import.html", 400, section="import", options=choices_, data=data, error=str(exc))
+        discard_upload(upload_id)
+        return _form(request, data, str(exc), 400)
     return render(
         request,
         "import_preview.html",
@@ -216,8 +236,9 @@ async def preview(request: Request):
         file_name=path.name,
         options=options,
         choices=choices_,
-        editable=_editable,
+        editable=editable,
         how=lambda row: how_label(row, translator(config.language())),
+        draft=None,
     )
 
 
@@ -228,32 +249,23 @@ async def confirm(request: Request):
     upload_id = data.get("upload_id", "")
     path = _upload_path(upload_id)
     options = _options(data)
-    overrides = {}
-    for key, value in data.items():
-        if key.startswith("cat_") and key[4:].isdigit() and value and value != data.get(f"was_{key[4:]}"):
-            overrides[int(key[4:])] = value
     auto_backup(request.app.state.ledger.path, config.backup_dir())
     try:
         with ledger_session(request) as s:
-            result, statement = _run(s, path, options, dry_run=False, overrides=overrides)
+            result, statement = _run(s, path, options, dry_run=False, overrides=chosen(data))
             if result.errors:
                 s.rollback()
     except (FinanceError, ValueError) as exc:
-        _discard(upload_id)
-        with ledger_session(request) as s:
-            choices_ = choices(s)
-        return render(request, "import.html", 400, section="import", options=choices_, data=data, error=str(exc))
-    _discard(upload_id)
-    return render(
-        request, "import_result.html", section="import", result=result, statement=statement, file_name=path.name,
-        upload_id=upload_id, options=options,
-    )
+        discard_upload(upload_id)
+        return _form(request, data, str(exc), 400)
+    discard_upload(upload_id)
+    return render(request, "import_result.html", section="import", result=result, file_name=path.name)
 
 
 @router.post("/import/cancel")
 async def cancel(request: Request):
     form = await request.form()
-    _discard(str(form.get("upload_id", "")))
+    discard_upload(str(form.get("upload_id", "")))
     return redirect("/import")
 
 

@@ -9,9 +9,10 @@ from fastapi import APIRouter, Request
 
 from financeproject import config
 from financeproject.core.dates import add_months, month_start
+from financeproject.ingest import drafts
 from financeproject.ingest.learn import simple_transactions
 from financeproject.ledger.queries import find_transactions, transaction_date_range
-from financeproject.reports.alerts import alerts
+from financeproject.reports.alerts import INFO, Alert, alerts
 from financeproject.reports.balance_sheet import build_balance_sheet
 from financeproject.reports.context import load_market_data
 from financeproject.reports.income import income_statement
@@ -94,6 +95,8 @@ def dashboard(request: Request):
         data = overview(s, today, simple)
         recent = find_transactions(s, limit=8)[0]
         notes = alerts(s, data["sheet"].net_worth, today, simple)
+    if waiting := drafts.waiting(request.app.state.ledger.path):
+        notes.insert(0, Alert("drafts", INFO, {"numbers": [d.id for d in waiting]}))
     market, sheet, series, flows = data["market"], data["sheet"], data["series"], data["flows"]
     previous, this_month, last_month = data["previous"], data["this_month"], data["last_month"]
     _ = translator(config.language())

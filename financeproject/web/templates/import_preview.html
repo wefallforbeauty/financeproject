@@ -1,13 +1,25 @@
 {% extends "base.html" %}
-{% from "_macros.html" import category_choices with context %}
+{% from "_macros.html" import account_options, category_choices with context %}
 {% block title %}{{ _("Preview: {file}", file=file_name) }}{% endblock %}
 {% block content %}
 <header class="page-head">
   <div>
     <h1>{{ _("Preview: {file}", file=file_name) }}</h1>
-    <p>{{ result.source }}{% if statement %} · {{ statement.start.isoformat() }} – {{ statement.end.isoformat() }} · {{ _.n("{n} line", "{n} lines", statement.lines|length) }}{% if statement.has_balances %} · {{ _("balance {start} → {end}", start=money(statement.opening_balance), end=money(statement.closing_balance)) }}{% endif %}{% endif %}</p>
+    <p>{% if draft %}{{ draft.account|short }}{% else %}{{ result.source }}{% endif %}{% if statement %} · {{ statement.start.isoformat() }} – {{ statement.end.isoformat() }} · {{ _.n("{n} line", "{n} lines", statement.lines|length) }}{% if statement.closing_balance is not none %} · {% if statement.card %}{{ _("debt {start} → {end}", start=money(-statement.opening_balance), end=money(-statement.closing_balance)) }}{% else %}{{ _("balance {start} → {end}", start=money(statement.opening_balance), end=money(statement.closing_balance)) }}{% endif %}{% endif %}{% endif %}</p>
+    {% if draft %}<p class="small muted">{% if draft.reader %}{{ _("Read by an assistant ({reader}), {when}", reader=draft.reader, when=local_time(draft.created)) }}{% else %}{{ _("Read by an assistant, {when}", when=local_time(draft.created)) }}{% endif %}</p>{% endif %}
   </div>
 </header>
+
+{% if draft %}
+<section class="alerts" aria-label="{{ _('What the checks found') }}">
+  {% for kind, icon, tone in [("bad", "!", "critical"), ("look", "!", "warning"), ("good", "✓", "ok")] if remarks[kind] %}
+  <div class="alert {{ tone }}"><span class="icon" aria-hidden="true">{{ icon }}</span><div class="text lines">
+    {% for text, rows in remarks[kind] %}<p>{{ text }}</p>{% if rows %}<ul class="small">{% for row in rows %}<li>{{ row }}</li>{% endfor %}</ul>{% endif %}{% endfor %}
+  </div></div>
+  {% endfor %}
+</section>
+{% if remarks.note %}<p class="small muted">{{ remarks.note|map(attribute=0)|join(" ") }}</p>{% endif %}
+{% endif %}
 
 {% if result.errors %}
 <div class="alerts">
@@ -28,11 +40,36 @@
   </article>
 </section>
 {% if result.opening %}<p class="muted">{{ _("An opening balance of {value} on {on} will be added.", value=money(result.opening[1]), on=result.opening[0].isoformat()) }}</p>{% endif %}
+{% if draft and not result.errors %}
+<details class="more mb"{% if new_account and not result.opening %} open{% endif %}>
+  <summary>{{ _("Options, and comparing with the PDF") }}</summary>
+  <div class="grid two">
+    <form class="card form" method="get" action="/import/drafts/{{ draft.id }}">
+      {% if draft.card %}
+      <label class="field"><span>{{ _("The card is paid from") }}</span>
+        <select name="payments_from">{{ account_options(choices.money, options.payments_from, True, _("(leave payments as they are)")) }}</select>
+        <span class="hint">{{ _("The card's payments become transfers from this account, booked once even when its statement shows them too.") }}</span>
+      </label>
+      {% endif %}
+      {% if new_account %}<label class="check"><input type="checkbox" name="opening" value="1" {% if options.opening == "1" %}checked{% endif %}> {{ _("This is a new account: start it at the balance the statement had before its first line") }}</label>{% endif %}
+      <input type="hidden" name="learn" value="0">
+      <label class="check"><input type="checkbox" name="learn" value="1" {% if options.learn != "0" %}checked{% endif %}> {{ _("Let the learned model suggest categories (rules always apply)") }}</label>
+      <div class="actions"><button class="btn" type="submit">{{ _("Show again") }}</button></div>
+    </form>
+    <form class="card form" method="post" action="/import/drafts/{{ draft.id }}/check" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label class="field"><span>{{ _("The PDF it was read from") }}</span><input type="file" name="file" accept=".pdf" required>
+        <span class="hint">{{ _("Every date and figure is looked up in the PDF's own text, on your computer. The file is not kept.") }}</span></label>
+      <div class="actions"><button class="btn" type="submit">{{ _("Compare") }}</button></div>
+    </form>
+  </div>
+</details>
+{% endif %}
 {% if result.completed %}<p class="muted">{{ _.n("{n} line is the other side of a transaction without a category, which will become the transfer.", "{n} lines are the other sides of transactions without a category, which will become the transfers.", result.completed|length) }}</p>{% endif %}
 
-<form method="post" action="/import/confirm" id="confirm-import">
+<form method="post" action="{{ '/import/drafts/%d'|format(draft.id) if draft else '/import/confirm' }}" id="confirm-import">
   <input type="hidden" name="csrf_token" value="{{ csrf }}">
-  <input type="hidden" name="upload_id" value="{{ upload_id }}">
+  {% if not draft %}<input type="hidden" name="upload_id" value="{{ upload_id }}">{% endif %}
   {% for key, value in options.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
   <div class="card flush">
     <div class="table-wrap">
@@ -43,7 +80,8 @@
         <tr>
           <td class="sub">{{ r.line }}</td>
           <td class="nowrap">{{ r.date.isoformat() }}</td>
-          <td><span class="desc">{{ r.payee or r.description }}</span>{% if r.payee and r.payee != r.description %}<span class="sub">{{ r.description }}</span>{% endif %}</td>
+          <td><span class="desc">{{ r.payee or r.description }}</span>{% if r.payee and r.payee != r.description %}<span class="sub">{{ r.description }}</span>{% endif %}
+            {% if draft %}{% for mark in marks.get(r.line, []) %}<span class="badge warning">{{ mark }}</span> {% endfor %}{% endif %}</td>
           <td class="num {{ 'in' if r.amount > 0 else '' }}">{{ money(r.amount) }}{% if r.commodity != "TRY" %} {{ r.commodity }}{% endif %}</td>
           <td>
             {% if editable(r) %}
@@ -66,10 +104,17 @@
   {% if not result.errors and result.new %}<button class="btn primary" type="submit" form="confirm-import">{{ _.n("Import {n} transaction", "Import {n} transactions", result.new) }}</button>
   {% elif not result.errors and result.completed %}<button class="btn primary" type="submit" form="confirm-import">{{ _("Complete the transfers") }}</button>
   {% elif not result.errors %}<span class="muted">{{ _("Everything in this file is already in the ledger.") }}</span>{% endif %}
+  {% if draft %}
+  <a class="btn" href="/import">{{ _("Later") }}</a>
+  <form method="post" action="/import/drafts/{{ draft.id }}/discard" data-confirm="{{ _('Discard this draft? The ledger does not change.') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn danger" type="submit">{{ _("Discard") }}</button>
+  </form>
+  {% else %}
   <form method="post" action="/import/cancel">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <input type="hidden" name="upload_id" value="{{ upload_id }}">
     <button class="btn" type="submit">{{ _("Cancel") }}</button>
   </form>
+  {% endif %}
 </div>
 {% endblock %}

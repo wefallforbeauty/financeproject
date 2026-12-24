@@ -1008,33 +1008,27 @@ def _print_draft(draft) -> None:
         + (f" [dim](read by {escape(draft.reader)}, {draft.created.astimezone():%Y-%m-%d})[/]" if draft.reader and draft.created else "")
     )
     for r in remarks(draft):
-        text = _remark_text(r)
+        text = r.text.format(**{k: money(v) if isinstance(v, Decimal) else v for k, v in r.args.items()})
         console.print(f"  [{_REMARK_STYLE[r.level]}]{escape(text)}[/]")
-
-
-def _remark_text(remark) -> str:
-    """A remark on a draft with its amounts in the chosen number format."""
-    from financeproject.ingest.drafts import REMARKS
-
-    args = {k: money(v) if isinstance(v, Decimal) else v for k, v in remark.args.items()}
-    return REMARKS[remark.code][1].format(**args)
+        for row in r.rows:
+            console.print(f"    [dim]{escape(row)}[/]")
 
 
 @draft_app.command("list")
 @guarded
 def draft_list(ctx: typer.Context) -> None:
     """The statements that wait for you."""
-    from financeproject.ingest.drafts import remarks, waiting
+    from financeproject.ingest.drafts import level, waiting
 
     found = waiting(ctx.obj.db_path)
     if not found:
         console.print("No draft is waiting. An AI assistant connected with 'finance mcp' can read a statement for you.")
         return
     t = table("Draft>", "File", "Account", "From", "To", "Lines>", "Checks")
+    checks = {"bad": "[red]does not add up[/]", "look": "[yellow]look at it[/]", "good": "[green]ok[/]"}
     for d in found:
-        st, levels = d.statement(), {r.level for r in remarks(d)}
-        checks = "[red]does not add up[/]" if "bad" in levels else "[yellow]look at it[/]" if "look" in levels else "[green]ok[/]"
-        t.add_row(str(d.id), escape(d.file_name), escape(d.account), str(st.start), str(st.end), str(len(d.lines)), checks)
+        st = d.statement()
+        t.add_row(str(d.id), escape(d.file_name), escape(d.account), str(st.start), str(st.end), str(len(d.lines)), checks[level(d)])
     console.print(t)
     console.print("[dim]finance draft show N, finance draft import N, finance draft discard N[/]")
 

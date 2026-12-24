@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Import") }} · {{ file_name }}{% endblock %}
 {% block content %}
-<header class="page-head"><div><h1>{{ file_name }}</h1><p>{{ result.source }}</p></div></header>
+<header class="page-head"><div><h1>{{ file_name }}</h1><p>{{ _("Assistant draft") if result.source == "Assistant draft" else result.source }}</p></div></header>
 {% if result.errors %}
 <div class="alerts">
   <div class="alert error"><span class="icon" aria-hidden="true">!</span><div class="text"><strong>{{ _("Nothing was written:") }}</strong>
@@ -19,6 +19,7 @@
     {% if result.installment_purchases %}<li><span>{{ _("Installment purchases booked in full with their plans") }}</span><span class="num">{{ result.installment_purchases }}</span></li>{% endif %}
     {% if result.covered_installments %}<li><span>{{ _("Card installments of purchases already in the ledger") }}</span><span class="num">{{ result.covered_installments }}</span></li>{% endif %}
     {% if result.matched_transfers %}<li><span>{{ _("Transfers the ledger already had from the other account") }}</span><span class="num">{{ result.matched_transfers }}</span></li>{% endif %}
+    {% if result.alike %}<li><span>{{ _("Lines the ledger had in other words (same day and amount)") }}</span><span class="num">{{ result.alike }}</span></li>{% endif %}
     {% if result.completed %}<li><span>{{ _("Transactions without a category that became transfers: their other side was in this file") }}</span><span class="num">{{ result.completed|length }}</span></li>{% endif %}
     {% if result.older_installments %}<li><span>{{ _("Installments of purchases made before the ledger, booked one by one") }}</span><span class="num">{{ result.older_installments }}</span></li>{% endif %}
     {% if result.opening %}<li><span>{{ _("Opening balance on {on}", on=result.opening[0].isoformat()) }}</span><span class="num">{{ money(result.opening[1]) }}</span></li>{% endif %}
@@ -29,7 +30,8 @@
   {% set check = result.balance_check %}
   {% if check %}
   <div class="alert {{ 'ok' if check.ok else 'critical' }} mt"><span class="icon" aria-hidden="true">{{ "✓" if check.ok else "!" }}</span><div class="text">
-    {% if check.ok %}{{ _("Balance check: the bank's balance on {on} is {bank}; the ledger's is the same.", on=check.on.isoformat(), bank=money(check.bank)) }}
+    {% if check.ok and check.card %}{{ _("Balance check: the debt on the card's statement on {on} is {bank}; the ledger's is the same.", on=check.on.isoformat(), bank=money(check.bank)) }}
+    {% elif check.ok %}{{ _("Balance check: the bank's balance on {on} is {bank}; the ledger's is the same.", on=check.on.isoformat(), bank=money(check.bank)) }}
     {% else %}{{ _("Balance check: the bank's balance on {on} is {bank}, the ledger's {ledger} (difference {difference}). Missing transactions, or an opening balance to enter?", on=check.on.isoformat(), bank=money(check.bank), ledger=money(check.ledger), difference=money(check.difference)) }}{% endif %}
   </div></div>
   {% endif %}

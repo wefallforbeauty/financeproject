@@ -39,7 +39,9 @@ from financeproject.core.dates import add_months, month_end, month_start
 from financeproject.core.kinds import KINDS
 from financeproject.core.recurring import PERIODS
 from financeproject.errors import FinanceError
+from financeproject.ingest import drafts
 from financeproject.ingest.rules import add_rule
+from financeproject.ingest.statement import StatementLine
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.db import create_ledger, make_engine, session_scope
 from financeproject.ledger.models import (
@@ -60,6 +62,7 @@ from financeproject.web.app import ACTION_LABELS, create_app, templates
 from financeproject.web.forms import kind_groups, percent_value
 from financeproject.web.i18n import LANGUAGES, Translator, catalog, translator
 from financeproject.web.jobs import Jobs
+from financeproject.web.views import drafts as drafts_view
 from financeproject.web.views import imports as imports_view
 from financeproject.web.views.accounts import SECTIONS
 from financeproject.web.views.dashboard import UNITS
@@ -697,6 +700,93 @@ def test_uploaded_file_names_are_kept_plain():
     assert len(long) <= 120 and long.endswith(".xlsx")
 
 
+# --------------------------------------------------------------------------- statements an assistant read
+
+
+def statement_line(day: int, description: str, amount: str, balance: str | None = None, **more) -> StatementLine:
+    return StatementLine(LAST_MONTH + timedelta(days=day - 1), description, D(amount), D(balance) if balance else None, **more)
+
+
+def add_draft(ledger: Path, lines, account="Assets:Bank:Checking", **more) -> int:
+    with opened(ledger) as s:
+        return drafts.save(drafts.prepare(s, drafts.Sent(account, lines, "bank.pdf", **more), ledger, reader="helper 1")).id
+
+
+def test_a_draft_is_reviewed_and_imported(web, ledger, fixtures):
+    assert "Read by your assistant" not in web.get("/import").text and "your assistant read" not in web.get("/").text
+    number = add_draft(ledger, [
+        statement_line(3, "BOOKSHOP 7", "-120.00", "59880.00", category="Groceries"),
+        statement_line(5, "BAKERY", "-45.50", "59834.50"),
+    ], opening=D(60000))
+    assert "1 statement your assistant read is waiting for you." in web.get("/").text
+    page = web.get("/import").text
+    assert f'href="/import/drafts/{number}">bank.pdf</a>' in page and "✓ checked" in page
+    page = web.get(f"/import/drafts/{number}").text
+    assert "The printed balances and totals agree with all 2 amounts." in page and "Read by an assistant (helper 1)" in page
+    assert "balance 60,000.00 → 59,834.50" in page and "matches" in page and "The card is paid from" not in page
+    assert '<span class="badge ">assistant</span>' in page and "This is a new account" not in page
+    # the PDF is looked at and not kept; this one is another
+    pdf = {"file": ("x.pdf", (fixtures / "ziraat_card.pdf").read_bytes(), "application/pdf")}
+    assert post(web, f"/import/drafts/{number}/check", files=pdf).headers["location"] == f"/import/drafts/{number}"
+    page = web.get(f"/import/drafts/{number}").text
+    assert "A figure is not in the PDF&#39;s own text, line 1, 2" in page and page.count("check the amount") == 2
+    assert not any(imports_view.uploads_dir().iterdir()) and "needs a look" in web.get("/import").text
+    assert post(web, f"/import/drafts/{number}/check").status_code == 303 and "Choose a file." in web.get("/import").text
+    assert post(web, f"/import/drafts/{number}/check", files={"file": ("x.pdf", b"nothing", "application/pdf")}).status_code == 303
+    assert "Cannot read the text of x.pdf" in web.get("/import").text
+    fields = hidden_fields(page, f'/import/drafts/{number}" id="confirm-import')
+    assert (fields["was_1"], fields["was_2"], fields["learn"]) == ("Expenses:Food:Groceries", "Expenses:Uncategorized", "1")
+    page = post(web, f"/import/drafts/{number}", fields).text
+    assert "2 transactions added." in page and "Assistant draft" in page and "the ledger&#39;s is the same" in page
+    assert legs(ledger, transaction_id(ledger, "BOOKSHOP 7"))[1] == ("Expenses:Food:Groceries", D(120), "TRY")
+    assert drafts.waiting(ledger) == [] and "Assistant draft" in web.get("/imports").text
+    answer = web.get(f"/import/drafts/{number}")
+    assert answer.status_code == 404 and "it was imported or discarded" in answer.text
+
+
+def test_a_draft_that_does_not_add_up(web, ledger):
+    with opened(ledger) as s:
+        sent = drafts.Sent("Checking", [statement_line(3, "BOOKSHOP", "-120", "59880"), statement_line(5, "BAKERY", "-45", "59800")], "b.pdf")
+        number = drafts.save(drafts.prepare(s, sent, ledger, mismatch=True)).id
+    assert "does not add up" in web.get("/import").text
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Line 2: from 59,880.00 the amounts lead to 59,835.00, but 59,800.00 is printed." in page and "off by 35.00" in page
+    config.save_setting("display", "language", "tr")
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Satır 2: 59,880.00 üzerinden tutarlar 59,835.00 ediyor" in page and "asistan okudu, " in page
+    assert "tutmuyor" in web.get("/import").text and "Asistanınızın okuduğu 1 ekstre" in web.get("/").text
+    config.save_setting("display", "language", "en")
+    assert post(web, f"/import/drafts/{number}/discard").headers["location"] == "/import"
+    page = web.get("/import").text
+    assert "The draft of b.pdf was discarded." in page and "does not add up" not in page
+
+
+def test_the_draft_of_a_card_and_a_new_account(web, ledger):
+    with opened(ledger) as s:
+        create_account(s, "Liabilities:Credit Card:New", kind="credit_card")
+    lines = [
+        statement_line(4, "FRIDGE 1/3", "-300", installment=1, installment_count=3),
+        statement_line(9, "THANK YOU", "250", kind="payment"),
+    ]
+    number = add_draft(ledger, lines, "New", opening=D(250), closing=D(300))
+    page = web.get(f"/import/drafts/{number}").text
+    assert "debt 250.00 → 300.00" in page and "off by" in page and "This is a new account" in page
+    query = {"opening": "1", "payments_from": "Assets:Bank:Checking", "learn": "0"}
+    page = web.get(f"/import/drafts/{number}", params=query).text
+    assert "matches" in page and "An opening balance of 250.00" in page and "card payment" in page and "3 installments" in page
+    fields = hidden_fields(page, f'/import/drafts/{number}" id="confirm-import')
+    assert {k: fields[k] for k in query} == query
+    page = post(web, f"/import/drafts/{number}", fields).text
+    assert "the debt on the card&#39;s statement" in page and "Opening balance on" in page
+    # an account that is gone: the draft can only be discarded
+    number = add_draft(ledger, [statement_line(4, "X", "-1")], "Wallet")
+    with opened(ledger) as s:
+        find_account(s, "Wallet").path = "Assets:Cash:Purse"
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Nothing can be imported until these are fixed:" in page and "No account matches" in page
+    assert f'action="/import/drafts/{number}/discard"' in page and 'form="confirm-import"' not in page
+
+
 def test_how_each_row_was_categorized():
     _ = translator("en")
     row = lambda how, duplicate=False: SimpleNamespace(how=how, duplicate=duplicate)
@@ -709,6 +799,8 @@ def test_how_each_row_was_categorized():
     assert imports_view.how_label(row("rule #4", True), _)[0] == "already in"
     assert imports_view.how_label(row("loan Car #3"), _)[0] == "loan installment"
     assert imports_view.how_label(row("card payment"), _)[0] == "card payment"
+    assert imports_view.how_label(row("suggested; 6 installments"), _) == ("assistant · 6 installments", "")
+    assert imports_view.how_label(row("same day and amount as #8", True), _) == ("already in as #8", "accent")
     assert imports_view.how_label(row("chosen"), _)[0] == "chosen by you"
     config.save_setting("display", "language", "tr")
     assert imports_view.how_label(row("model 0.93"), translator("tr"))[0] == "öğrenilmiş, %93"
@@ -1348,7 +1440,7 @@ def interface_texts() -> tuple[set[str], set[str]]:
         summary,
     )
 
-    for module in (reports, summary, debts, investments, rules, devices, pairing, budgets, goals):
+    for module in (reports, summary, debts, investments, rules, devices, pairing, budgets, goals, drafts_view):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
