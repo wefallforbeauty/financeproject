@@ -1914,6 +1914,140 @@ def change(
         err.print(f"[yellow]Left out, no price on some days:[/] {', '.join(d.unvalued)}")
 
 
+def _parts_of_worth(d) -> list[tuple[str, Decimal]]:
+    """What a change in net worth is made of, in three parts: saved, prices, and the rest (accounts added)."""
+    saved = d.flows.get("income", Decimal(0)) + d.flows.get("expenses", Decimal(0))
+    prices = d.revaluation_total + d.flows.get("exchange", Decimal(0))
+    return [("saved", saved), ("prices", prices), ("other", d.change - saved - prices)]
+
+
+def _print_summary(r, top: int) -> None:
+    from financeproject.reports.anomalies import WHAT, label_of, what
+    from financeproject.reports.summary import AHEAD, OUTLOOK_DAYS, WEEK
+
+    p, weekly = r.period, r.period.kind == WEEK
+    noun = "week" if weekly else "month"
+    title = f"The week of {p.start} – {p.last}" if weekly else f"The month of {month_label(p.start)}"
+    console.print(f"[bold]{title}[/]" + (f", so far (to {p.end})" if p.partial else ""))
+    t = Table(show_header=False, box=None, pad_edge=False)
+    t.add_column("")
+    t.add_column("", justify="right")
+    t.add_column("")
+    regular = r.spending - r.everyday
+    t.add_row("Spent", f"[bold]{money(r.spending)}[/] TRY", f"[dim]{money(r.everyday)} everyday, {money(regular)} regular[/]")
+    t.add_row("Came in", f"{money(r.income)} TRY", escape(", ".join(k.split(":", 1)[-1] for k, _ in r.income_by[:3])))
+    t.add_row("Cash", f"{money(r.cash.end_value, 0)} TRY", f"[dim]from {money(r.cash.start_value, 0)}[/]")
+    parts = ", ".join(f"{name} {format_amount(v, 0, sign=True)}" for name, v in _parts_of_worth(r.worth) if abs(v) >= Decimal("0.5"))
+    t.add_row(
+        "Net worth", f"{money(r.worth.end_value, 0)} TRY",
+        f"[dim]{format_amount(r.worth.change, 0, sign=True)}{': ' + parts if parts else ''}[/]",
+    )
+    console.print(t)
+
+    c = r.comparison
+    if c is not None:
+        what_is = "Everyday spending" if weekly else "Spending"
+        more = c.difference >= 0
+        prices = f", in today's prices with the CPI to {r.prices_to:%Y-%m}" if r.prices_to else ""
+        console.print(
+            f"\n{what_is}: [bold]{money(c.now, 0)}[/] TRY, {money(abs(c.difference), 0)} {'more' if more else 'less'} than in "
+            f"an average {noun} ({money(c.average, 0)} over the last {c.count}{prices}); "
+            f"{'more' if more else 'less'} than in {c.beyond} of the {c.count}."
+        )
+        t = table("What made the difference", f"This {noun}>", f"Average {noun}>", "Difference>", "Mostly")
+        for part in c.parts[:top]:
+            who = ", ".join(f"{name[:24]} {money(v, 0)}" for name, v, _ in r.behind.get(part.key, [])[:2])
+            t.add_row(
+                escape(part.key), money(part.now, 0), money(part.average, 0), format_amount(part.difference, 0, sign=True), escape(who)
+            )
+        rest = c.parts[top:]
+        if rest:
+            t.add_row(
+                f"[dim]{len(rest)} more[/]", money(sum(x.now for x in rest), 0), money(sum(x.average for x in rest), 0),
+                format_amount(sum(x.difference for x in rest), 0, sign=True), "",
+            )
+        console.print(t)
+    if r.regular:
+        console.print("[bold]Regular payments[/]")
+        for x in r.regular:
+            part = f" [dim]({money(x.cost)} of it interest and taxes)[/]" if x.cost != x.amount else ""
+            console.print(f"  {x.on}  {escape(x.label)}  {money(x.amount)}{part}")
+    if r.missing:
+        console.print("[yellow]Expected by then, and not in the ledger[/]")
+        for u in r.missing:
+            console.print(f"  {u.on}  {escape(u.label)}  {money(u.amount)} {u.commodity} [dim]{escape(u.note)}[/]")
+    if r.unusual.findings:
+        console.print("[yellow]Stands out[/]")
+        for f in r.unusual.findings:
+            code, fields = what(f, money, _pct)
+            console.print(f"  {f.on}  {escape(f.label)}  {money(f.amount)} {f.commodity}: {label_of(f).lower()}. {escape(WHAT[code].format(**fields))}")
+    if r.budgets:
+        tense = [line for line in r.budgets.lines if line.status != "ok"]
+        if tense:
+            console.print(f"[yellow]Budgets of {month_label(r.budgets.month)}, to {p.end}[/]")
+            for line in tense:
+                if line.status == "tight":
+                    text = f"{money(line.left, 0)} left of {money(line.available, 0)}, {money(line.still_to_come, 0)} still expected"
+                elif line.available < 0:
+                    text = f"over by {money(-line.left, 0)}, {money(-line.available, 0)} of it from the months before"
+                else:
+                    text = f"over by {money(-line.left, 0)} (spent {money(line.spent, 0)} of {money(line.available, 0)})"
+                console.print(f"  {escape(line.path)}: {text}")
+        else:
+            console.print(f"Budgets of {month_label(r.budgets.month)}, to {p.end}: all within.")
+    ahead = [(u.on, u.label, u.amount * u.direction, u.commodity, u.note) for u in r.coming]
+    ahead += [(k.on, f"{k.label}: card bill", Decimal(str(round(k.amount, 2))), "TRY", "so far" if k.more else "statement closed") for k in r.bills]
+    console.print(f"[bold]The next {AHEAD[p.kind]} days[/]" + ("" if ahead else ": nothing expected."))
+    for on, label, value, unit, note in sorted(ahead, key=lambda x: x[0]):
+        console.print(f"  {on}  {escape(label)}  {format_amount(value, 2, sign=True)} {unit} [dim]{escape(note)}[/]")
+    if r.outlook:
+        low = r.outlook.lowest
+        console.print(
+            f"Cash is likely to be lowest around {low.day} in the next {OUTLOOK_DAYS} days, at about {money(low.median, 0)} TRY "
+            f"(80 % range {money(low.low, 0)} – {money(low.high, 0)})."
+        )
+    count, value = r.uncategorized
+    if count:
+        console.print(f"[yellow]{count} without a category[/] ({money(value)} TRY): finance categorize")
+    for account, last in r.unread:
+        console.print(f"[yellow]Read only to {last}:[/] the statements of {escape(account)}; what came after is missing here.")
+    for note in r.notes:
+        console.print(f"[dim]{escape(str(note))}[/]")
+
+
+@app.command()
+@guarded
+def week(
+    ctx: typer.Context,
+    on: Annotated[Optional[str], typer.Argument(metavar="[DATE]", help="Any day of the week (default: the last week that is over)")] = None,
+    top: Annotated[int, typer.Option(help="Categories to show under what made the difference")] = 6,
+) -> None:
+    """A week in a few figures: spending against an average week, what stands out, what comes next."""
+    from financeproject.reports.summary import WEEK, last_whole, period_of, summary
+
+    today = date.today()
+    period = period_of(WEEK, day(on), today) if on else last_whole(WEEK, today)
+    with ledger(ctx) as s:
+        _print_summary(summary(s, period), max(top, 1))
+
+
+@app.command()
+@guarded
+def month(
+    ctx: typer.Context,
+    which: Annotated[Optional[str], typer.Argument(metavar="[YYYY-MM]", help="The month (default: the last one that is over)")] = None,
+    top: Annotated[int, typer.Option(help="Categories to show under what made the difference")] = 6,
+) -> None:
+    """A month in a few figures: spending against an average month, what stands out, what comes next."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.summary import MONTH, last_whole, period_of, summary
+
+    today = date.today()
+    period = period_of(MONTH, parse_month(which), today) if which else last_whole(MONTH, today)
+    with ledger(ctx) as s:
+        _print_summary(summary(s, period), max(top, 1))
+
+
 @app.command("recurring")
 @guarded
 def recurring_cmd(

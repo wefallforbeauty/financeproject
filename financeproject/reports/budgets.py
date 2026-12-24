@@ -23,6 +23,7 @@ from financeproject.core import coicop
 from financeproject.core.dates import add_months, month_end, month_start
 from financeproject.core.recurring import LATE, STOPPED
 from financeproject.errors import FinanceError
+from financeproject.ingest.learn import simple_transactions
 from financeproject.ledger.db import UNCATEGORIZED_EXPENSE
 from financeproject.ledger.models import Budget
 from financeproject.prices.store import load_group_prices
@@ -211,13 +212,16 @@ class BudgetReport:
         return (month_end(self.month) - self.today).days + 1
 
 
-def _coming(session: Session, today: date, paths) -> dict[str, list[Coming]]:
+def _coming(session: Session, today: date, paths, until: date | None = None) -> dict[str, list[Coming]]:
     """Recurring payments still expected from ``today`` to the month's end, by the budget they count toward."""
     from financeproject.reports.recurring import recurring
 
+    simple = None
+    if until is not None:
+        simple = [row for row in simple_transactions(session) if row[0].date <= until]
     end = month_end(today)
     out: dict[str, list[Coming]] = defaultdict(list)
-    for s in recurring(session):
+    for s in recurring(session, simple=simple):
         if s.direction > 0 or s.status(today) == STOPPED:
             continue
         budget = _deepest(s.category, paths)
@@ -231,22 +235,25 @@ def _coming(session: Session, today: date, paths) -> dict[str, list[Coming]]:
     return out
 
 
-def budget_report(session: Session, month: date | None = None, today: date | None = None) -> BudgetReport:
+def budget_report(
+    session: Session, month: date | None = None, today: date | None = None, until: date | None = None
+) -> BudgetReport:
     """The budgets of ``month`` (default: this one, to ``today``): each one's amount, carry-over, spending, what is
-    left and what is still expected; and the spending without a budget."""
+    left and what is still expected; and the spending without a budget. With ``until``, as they stood on that day: what
+    the ledger holds after it is not looked at."""
     today = today or date.today()
     month = month_start(month or today)
     rows = budget_rows(session)
     prices = load_group_prices(session)
     chosen = chosen_groups(session)
     if not rows:
-        statement = income_statement(session, month, month, depth=None)
+        statement = income_statement(session, month, month, depth=None, end=until)
         unbudgeted = sorted(
             ((p, by[month]) for p, by in statement.expenses.items() if by.get(month)), key=lambda x: (-x[1], x[0])
         )
         return BudgetReport(month, today, [], unbudgeted, prices.last)
     first = min(min(r.start for r in rs) for rs in rows.values())
-    statement = income_statement(session, min(first, month), month, depth=None)
+    statement = income_statement(session, min(first, month), month, depth=None, end=until)
     carried: dict[str, Decimal] = defaultdict(Decimal)
     lines: list[BudgetLine] = []
     unbudgeted: dict[str, Decimal] = defaultdict(Decimal)
@@ -279,7 +286,7 @@ def budget_report(session: Session, month: date | None = None, today: date | Non
             unbudgeted = outside
         m = add_months(m, 1)
     if month == month_start(today):
-        coming = _coming(session, today, {line.path for line in lines})
+        coming = _coming(session, today, {line.path for line in lines}, until)
         for line in lines:
             line.coming = sorted(coming.get(line.path, []), key=lambda c: c.on)
     lines.sort(key=lambda line: (-line.available, line.path))
