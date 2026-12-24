@@ -2,19 +2,20 @@
 
 The text of most PDFs can be taken out exactly; what no program knows is which number is an amount and which a balance,
 for every bank lays its statement out in its own way. So the reading may be left to a person or a model, and the text
-used to check it: every amount, balance and date of the lines must be somewhere in it, the date near the amount. A
-figure that is not was misread or made up.
+used to check it: every amount, balance and date of the lines must be somewhere in it, the date where the dates of its
+amounts stand, and the description not next to the amount of another line. A figure that is not was misread or made up.
 
 A scanned page is a picture, without text; such a PDF cannot be checked this way.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,8 +23,8 @@ from financeproject.core.text import fold_letters
 from financeproject.errors import FinanceError
 from financeproject.ingest.statement import StatementLine
 
-AMOUNT, DATE, BALANCE = "amount", "date", "balance"
-"""What of a line was not found in the text."""
+AMOUNT, DATE, BALANCE, DESCRIPTION = "amount", "date", "balance", "description"
+"""What of a line was not found in the text; ``DESCRIPTION``: it stands next to another line's amount."""
 MAX_BYTES = 50 * 1024 * 1024
 MAX_PAGES = 200
 NEAR = 3
@@ -47,6 +48,7 @@ _NAMED = re.compile(
 _WHOLE = r"(?P<whole>\d{1,3}(?:(?P<sep>[., '\u00a0\u202f])\d{3})(?:(?P=sep)\d{3})*|\d+)"
 _ROUND = re.compile(rf"(?<![\d.,]){_WHOLE}(?!\d|[.,]\d)\s?(?:tl|try|usd|eur|gbp|[₺$€£])")
 _NOT_DIGIT = re.compile(r"[^0-9]")
+_WORD = re.compile(r"[^\W_]{3,}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,13 +58,14 @@ class TextRow:
     """The dates in it: year (``None`` when it is not printed), month, day."""
     values: frozenset[Decimal]
     """The amounts in it, without signs."""
+    words: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
 class PdfCheck:
     pages: int
     missing: tuple[tuple[str, ...], ...]
-    """For every line what of it is not in the text (``AMOUNT``, ``DATE``, ``BALANCE``)."""
+    """For every line what of it is not in the text (``AMOUNT``, ``DATE``, ``BALANCE``, ``DESCRIPTION``)."""
     figures: tuple[str, ...]
     """The names of the balances and totals given with the lines that are not in the text."""
     left: tuple[str, ...]
@@ -122,11 +125,16 @@ def _month_first(texts: Sequence[str]) -> bool:
     return second > first
 
 
+def words_in(text: str) -> frozenset[str]:
+    """The words and numbers of three characters or more in ``text`` (letters folded)."""
+    return frozenset(_WORD.findall(text))
+
+
 def rows_of(texts: Sequence[str], decimals: int = 2) -> list[TextRow]:
     folded = [fold_letters(t) for t in texts]
     month_first = _month_first(folded)
     return [
-        TextRow(" ".join(t.split()), frozenset(_days_in(f, month_first)), frozenset(amounts_in(f, decimals)))
+        TextRow(" ".join(t.split()), frozenset(_days_in(f, month_first)), frozenset(amounts_in(f, decimals)), words_in(f))
         for t, f in zip(texts, folded)
         if t.strip()
     ]
@@ -162,8 +170,52 @@ def pdf_rows(path: Path, decimals: int = 2) -> tuple[int, list[TextRow]]:
         raise FinanceError(f"Cannot read the text of {path.name}: {type(exc).__name__}.") from exc
 
 
-def _is_on(row: TextRow, day: date) -> bool:
-    return (day.year, day.month, day.day) in row.days or (None, day.month, day.day) in row.days
+def _is_on(row: TextRow, day: date, years: frozenset[int]) -> bool:
+    if (day.year, day.month, day.day) in row.days:
+        return True
+    # a day without a year is of one of the document's own years; those of a law or a contract say nothing
+    other_year = day.year not in years and bool(years & {day.year - 1, day.year + 1})
+    return (None, day.month, day.day) in row.days and not other_year
+
+
+def _ways(rows: Sequence[TextRow]) -> list[tuple[bool, list[int | None]]]:
+    """Where the date of a row may stand, the likeliest places first: in the row itself; up to ``NEAR`` rows above or
+    below; or in a heading over the lines of a day (``True``): the nearest row above that has a date, or one with a year."""
+    n = len(rows)
+    away = sorted(range(-NEAR, NEAR + 1), key=abs)
+    ways: list[tuple[bool, list[int | None]]] = [
+        (False, [k + x if 0 <= k + x < n else None for k in range(n)]) for x in away
+    ]
+    for with_year in (True, False):
+        last, above = None, []
+        for k, row in enumerate(rows):
+            if any(y is not None or not with_year for y, _, _ in row.days):
+                last = k
+            above.append(last)
+        ways.append((True, above))
+    return ways
+
+
+def _next_to_another(words: Sequence[frozenset[str]], beside: dict[int, frozenset[str]]) -> set[int]:
+    """The lines whose descriptions stand next to another line's amount rather than next to their own. ``beside``: the
+    words that stand next to the amount of a line. One counts for the more the fewer amounts it stands next to, and for
+    nothing when it stands next to most of them."""
+    found: dict[str, list[int]] = {}
+    for i, there in beside.items():
+        for word in there:
+            found.setdefault(word, []).append(i)
+    telling = {word: (math.log(len(beside) / len(at)), at) for word, at in found.items() if 2 * len(at) <= len(beside)}
+    own, best = {}, {}
+    for i in beside:
+        fit: Counter[int] = Counter()
+        for word in words[i] & telling.keys():
+            weight, at = telling[word]
+            for j in at:
+                fit[j] += weight
+        own[i], best[i] = fit[i], max(fit.values(), default=0.0)
+    if 2 * sum(1 for x in best.values() if x > 0) < len(beside):
+        return set()  # in this document the descriptions do not stand next to the amounts
+    return {i for i in beside if best[i] > own[i] + 1e-9}
 
 
 def look_up(
@@ -171,54 +223,91 @@ def look_up(
 ) -> PdfCheck:
     """Look every line up in the rows, each row for one line; ``figures`` are the balances and totals by name.
 
-    A line's date is looked for in the row of its amount, and as far above or below it as it usually stands in this
-    document: at a distance at which it stands for a tenth of the lines, and for two of them at least.
+    A line's date is looked for where the dates of this document stand (:func:`_ways`): where most of the lines have
+    theirs, and in another place only if a tenth of the lines, and two at least, have it there and not in the first.
     """
     by_value: dict[Decimal, list[int]] = {}
     for k, row in enumerate(rows):
         for value in row.values:
             by_value.setdefault(value, []).append(k)
-    near = range(-NEAR, NEAR + 1)
+    years = frozenset(y for row in rows for y, _, _ in row.days if y is not None)
+    headings, ways = zip(*_ways(rows))
+    words = [words_in(fold_letters(line.description)) for line in lines]
 
-    def at(k: int, away: int, day: date) -> bool:
-        return 0 <= k + away < len(rows) and _is_on(rows[k + away], day)
+    def places(line: StatementLine, way: int) -> list[int]:
+        """The rows with the line's amount that have its date in this way."""
+        found = by_value.get(abs(line.amount), ())
+        return [k for k in found if ways[way][k] is not None and _is_on(rows[ways[way][k]], line.date, years)]
 
-    votes: Counter[int] = Counter()
-    for line in lines:
-        places = by_value.get(abs(line.amount), ())
-        votes.update({away for k in places for away in near if at(k, away, line.date)})
-    least = max(2, len(lines) / 10)
-    usual = [away for away, n in sorted(votes.items(), key=lambda x: (-x[1], abs(x[0]))) if n >= least or away == 0]
-    if not usual and votes:
-        usual = [min(votes, key=lambda away: (-votes[away], abs(away)))]
+    fitting = [{way for way in range(len(ways)) if places(line, way)} for line in lines]
+    usual: list[int] = []
+    rest = [x for x in fitting if x]
+    while rest:
+        votes = Counter(way for x in rest for way in x)
+        way = min(votes, key=lambda w: (-votes[w], w))
+        if usual and votes[way] < max(2, len(lines) / 10):
+            break
+        usual.append(way)
+        rest = [x for x in rest if way not in x]
 
-    used: set[int] = set()  # the lines whose amounts have a row
-    taken: set[int] = set()  # those rows
-    for away in usual:
+    def there(k: int, way: int) -> frozenset[str]:
+        """The words next to an amount: in its row, in those between it and its date (unless that is a heading), and in the
+        rows of words alone around them, over which a long description runs."""
+        j = k if headings[way] else ways[way][k]
+        first, last = min(j, k), max(j, k)
+        for _ in range(NEAR):
+            first -= first > 0 and not rows[first - 1].values and not rows[first - 1].days
+            last += last + 1 < len(rows) and not rows[last + 1].values and not rows[last + 1].days
+        return frozenset().union(*(row.words for row in rows[first:last + 1]))
+
+    beside: dict[int, frozenset[str]] = {}  # line → the words next to its amount
+    taken: set[int] = set()  # the rows of the amounts
+    for way in usual:
         for i, line in enumerate(lines):
-            if i not in used:
-                places = by_value.get(abs(line.amount), ())
-                place = next((k for k in places if k not in taken and at(k, away, line.date)), None)
-                if place is not None:
-                    used.add(i)
-                    taken.add(place)
+            if i not in beside and (free := [k for k in places(line, way) if k not in taken]):
+                k = max(free, key=lambda k: (len(words[i] & there(k, way)), -k))
+                beside[i] = there(k, way)
+                taken.add(k)
+    elsewhere = _next_to_another(words, beside)
     missing = []
     for i, line in enumerate(lines):
         what = []
         if abs(line.amount) not in by_value:
             what.append(AMOUNT)
-        elif i not in used:
+        elif i not in beside:
             what.append(DATE)
+        elif i in elsewhere:
+            what.append(DESCRIPTION)
         if line.balance is not None and abs(line.balance) not in by_value:
             what.append(BALANCE)
         missing.append(tuple(what))
     named = {abs(value) for value in (figures or {}).values()}
-    left = tuple(
-        row.text[:160] for k, row in enumerate(rows)
-        if k not in taken and row.values and not row.values & named and any(y is not None for y, _, _ in row.days)
-    )
     absent = tuple(name for name, value in (figures or {}).items() if value != 0 and abs(value) not in by_value)
-    return PdfCheck(pages, tuple(missing), absent, left[:MAX_LEFT])
+    main = usual[0] if usual else 0
+    like = _dated_like(lines, rows, ways[main], taken, headings[main])
+    left = [k for k in like if k not in taken and (values := _besides_days(rows[k])) and not values & named]
+    return PdfCheck(pages, tuple(missing), absent, tuple(rows[k].text[:160] for k in left[:MAX_LEFT]))
+
+
+def _besides_days(row: TextRow) -> frozenset[Decimal]:
+    """The amounts of a row without those that are its days: 03.10 is the third of October, not three liras and ten."""
+    return row.values - {Decimal(f"{a}.{b:02}") for y, m, d in row.days if y is None for a, b in ((d, m), (m, d))}
+
+
+def _dated_like(
+    lines: Sequence[StatementLine], rows: Sequence[TextRow], way: Sequence[int | None], taken: set[int], headings: bool,
+) -> list[int]:
+    """The rows with a date where most of the lines have theirs (``way``): one with a year; or, if most of theirs have
+    none, one of the lines' days, give or take a month. Under headings, the rows from the first line to the last."""
+    def days(k: int) -> frozenset[tuple[int | None, int, int]]:
+        return frozenset() if way[k] is None else rows[way[k]].days
+
+    near = set()
+    if 2 * sum(1 for k in taken if all(y is None for y, _, _ in days(k))) > len(taken):
+        first, last = min(x.date for x in lines) - timedelta(days=31), max(x.date for x in lines) + timedelta(days=31)
+        near = {(d.month, d.day) for n in range(min((last - first).days, 366) + 1) for d in [first + timedelta(days=n)]}
+    among = range(min(taken), max(taken) + 1) if headings and taken else range(len(rows))
+    return [k for k in among if any(y is not None or (m, d) in near for y, m, d in days(k))]
 
 
 def check_pdf(path: Path, lines: Sequence[StatementLine], figures: dict[str, Decimal] | None = None, decimals: int = 2) -> PdfCheck | None:

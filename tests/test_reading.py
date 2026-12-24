@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+import reading_bench as bench
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -17,6 +19,7 @@ from financeproject.ingest.pdfcheck import (
     AMOUNT,
     BALANCE,
     DATE,
+    DESCRIPTION,
     amounts_in,
     check_pdf,
     look_up,
@@ -161,8 +164,6 @@ def test_what_was_misread_is_told():
     rows = rows_of(text_of(lines, opening))
 
     def misread(k: int, **changes):
-        from dataclasses import replace
-
         return look_up([*lines[:k], replace(lines[k], **changes), *lines[k + 1:]], rows).missing[k]
 
     assert misread(5, amount=lines[5].amount + D("0.10")) == (AMOUNT,)
@@ -182,6 +183,82 @@ def test_a_date_that_stands_below_its_amount_in_every_line():
     moved = [StatementLine(x.date + timedelta(days=100), x.description, x.amount) for x in lines[:1]]
     check = look_up(moved + [StatementLine(x.date, x.description, x.amount) for x in lines[1:]], rows_of(text))
     assert check.missing[0] == (DATE,) and check.found == 11
+
+
+HOUSEHOLD = [
+    StatementLine(date(2026, 10, 2), "BAKERY 14 ISTANBUL", D("-85")), StatementLine(date(2026, 10, 2), "PHARMACY 7 ISTANBUL", D("-240.5")),
+    StatementLine(date(2026, 10, 2), "FUEL 31 ISTANBUL", D("-1900")), StatementLine(date(2026, 10, 3), "CINEMA 2 ISTANBUL", D("-320")),
+    StatementLine(date(2026, 10, 5), "MARKET 9 ISTANBUL", D("-1250.4")), StatementLine(date(2026, 10, 5), "CAFE 5 ISTANBUL", D("-110")),
+]
+PERIOD = "Dönem 01.10.2026 - 31.10.2026"
+
+
+def changed(k: int, **changes) -> list[StatementLine]:
+    return [replace(x, **changes) if i == k else x for i, x in enumerate(HOUSEHOLD)]
+
+
+def under_days(shown: str) -> list[str]:
+    """The lines of a day under a heading with its date."""
+    rows, before = [PERIOD], None
+    for x in HOUSEHOLD:
+        rows += [*([f"{x.date:{shown}}"] if x.date != before else []), f"{x.description} {printed(x.amount)}"]
+        before = x.date
+    return rows
+
+
+@pytest.mark.parametrize("shown", ["%d.%m.%Y", "%d.%m"])
+def test_the_lines_of_a_day_under_its_date(shown):
+    rows = rows_of(under_days(shown))
+    check = look_up(HOUSEHOLD, rows)
+    assert check.ok and check.left == ()  # "03.10" alone is a day, not an amount of 3.10
+    assert look_up(changed(2, date=date(2026, 10, 3)), rows).missing[2] == (DATE,)
+    assert look_up([*HOUSEHOLD[:3], *HOUSEHOLD[4:]], rows).left == ("CINEMA 2 ISTANBUL -320,00",)
+
+
+def test_days_without_a_year_are_of_the_document_s():
+    text = [f"{x.date:%d.%m}  {x.description}  {printed(x.amount)}" for x in HOUSEHOLD]
+    early = [replace(x, date=x.date.replace(year=2025)) for x in HOUSEHOLD]
+    assert look_up(HOUSEHOLD, rows_of([PERIOD, *text])).ok
+    assert look_up(early, rows_of([PERIOD, *text])).missing == ((DATE,),) * 6
+    assert look_up(early, rows_of(text)).ok  # no year is printed anywhere
+    assert look_up(HOUSEHOLD, rows_of(["Kanun 23.02.2006", *text])).ok  # a year of something else says nothing
+    # a line left out is told without its year too; a fraction of installments is no day of the statement
+    check = look_up(HOUSEHOLD[1:], rows_of([PERIOD, *text, "3/6 taksit 500,00"]))
+    assert check.ok and check.left == ("02.10 BAKERY 14 ISTANBUL -85,00",)
+
+
+def test_an_amount_next_to_the_description_of_another_line():
+    text = [f"{x.date:%d.%m.%Y}  {x.description}  {printed(x.amount)}" for x in HOUSEHOLD]
+    exchanged = changed(0, amount=D("-240.5"))
+    exchanged[1] = replace(exchanged[1], amount=D("-85"))
+    assert look_up(exchanged, rows_of(text)).missing == ((DESCRIPTION,), (DESCRIPTION,), (), (), (), ())
+    # as somebody may shorten them, the descriptions still fit their own rows best
+    short = [replace(x, description=x.description.split()[0].title()) for x in HOUSEHOLD]
+    assert look_up(short, rows_of(text)).ok
+    # the description above its amount, and one that runs over three rows with the amount in the middle
+    stacked = [row for x in HOUSEHOLD for row in (f"{x.date:%d.%m.%Y} {x.description}", f"POS {printed(x.amount)}")]
+    assert look_up(HOUSEHOLD, rows_of(stacked)).ok and look_up(exchanged, rows_of(stacked)).missing[:2] == ((DESCRIPTION,), (DESCRIPTION,))
+    long = list(text)
+    long[4:5] = ["MARKET", f"05.10.2026  9  {printed(HOUSEHOLD[4].amount)}", "ISTANBUL"]
+    assert look_up(HOUSEHOLD, rows_of([*long, f"06.10.2026 MARKET 9 {printed(D(77))}"])).ok
+    # descriptions that stand nowhere near the amounts are not compared
+    assert look_up(exchanged, rows_of([f"{x.date:%d.%m.%Y}  {printed(x.amount)}" for x in HOUSEHOLD])).ok
+
+
+def test_mistakes_of_reading_that_are_planted_are_found():
+    """tests/reading_bench.py on a few statements of each kind; docs/METHOD.md §40 has the table of many more."""
+    found = {key: (figures / n, text / n) for key, (n, figures, text) in bench.run(8, seed=3).items() if n}
+    adds_up = {"two amounts exchanged", "a wrong day", "the wrong year", "an amount, made to fit", "no mistake"}
+    for (mistake, kind), (figures, text) in found.items():
+        if mistake == "no mistake":
+            assert figures == text == 0, kind  # no false alarm
+        elif kind == bench.NOTHING and mistake == "the sign":
+            assert figures == text == 0  # nothing printed tells it: the draft says so
+        elif kind == bench.BALANCES and mistake == "two amounts exchanged" or kind != bench.NOTHING and mistake not in adds_up:
+            assert figures == text == 1, (mistake, kind)
+        else:
+            assert text >= 0.75, (mistake, kind)
+    assert found["an amount, made to fit", bench.CARD] == (0, 1)
 
 
 def test_two_payments_alike_need_two_rows():

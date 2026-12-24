@@ -1170,6 +1170,7 @@
   "The dates and figures were not looked up in the PDF's own text.": "Tarihler ve sayılar PDF'in kendi metninde aranmadı.",
   "The days between one forecast and the next.": "Bir tahminle sonraki arasındaki gün sayısı.",
   "The days shown": "Gösterilen günler",
+  "The description stands next to another amount in the PDF's own text, line {lines}: compare with the statement.": "Açıklama, PDF'in kendi metninde başka bir tutarın yanında duruyor, satır {lines}: ekstreyle karşılaştırın.",
   "The dollar": "Dolar",
   "The dollar and the euro beyond prices": "Fiyatların ötesinde dolar ve avro",
   "the dollar and the euro cost {change} more in {month}": "dolar ve avro {month} ayında {change} daha pahalı",

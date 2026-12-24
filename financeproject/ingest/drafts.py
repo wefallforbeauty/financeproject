@@ -38,6 +38,7 @@ from financeproject.ingest.pdfcheck import (
     AMOUNT,
     BALANCE,
     DATE,
+    DESCRIPTION,
     PdfCheck,
     look_up,
     pdf_rows,
@@ -75,6 +76,7 @@ REMARKS = {
     "not_in_text": (LOOK, "A figure is not in the PDF's own text, line {lines}: compare with the statement."),
     "figure_not_in_text": (LOOK, "Not in the PDF's own text: {name}."),
     "date_apart": (LOOK, "The date is not next to the amount in the PDF's own text, line {lines}: compare with the statement."),
+    "words_apart": (LOOK, "The description stands next to another amount in the PDF's own text, line {lines}: compare with the statement."),
     "left": (LOOK, "Rows of the PDF with a date and an amount that are none of the lines (some may be sums):"),
     "scan": (NOTE, "The PDF is a picture without text: its dates and figures could not be looked up."),
     "no_pdf": (NOTE, "The dates and figures were not looked up in the PDF's own text."),
@@ -477,11 +479,14 @@ def _text_remarks(draft: Draft, check: PdfCheck, r: reading.Reading) -> list[Rem
     out = []
     amounts = [k + 1 for k, what in enumerate(check.missing) if AMOUNT in what or BALANCE in what]
     apart = [k + 1 for k, what in enumerate(check.missing) if DATE in what]
+    elsewhere = [k + 1 for k, what in enumerate(check.missing) if DESCRIPTION in what]
     if amounts:
         out.append(Remark("not_in_text", {"lines": ", ".join(map(str, amounts))}))
     out += [Remark("figure_not_in_text", {"name": FIGURES[name]}) for name in check.figures]
     if apart:
         out.append(Remark("date_apart", {"lines": ", ".join(map(str, apart))}))
+    if elsewhere:
+        out.append(Remark("words_apart", {"lines": ", ".join(map(str, elsewhere))}))
     if check.ok:
         out.append(Remark("in_text"))
     # lines the figures confirm are complete: then the other rows are not missing lines
@@ -498,12 +503,15 @@ def level(draft: Draft) -> str:
 
 def flags(draft: Draft) -> dict[int, tuple[str, ...]]:
     """What of the lines to compare with the statement (``AMOUNT``, ``DATE``, ``BALANCE``), by line number (from 1, as
-    in the preview): it was not found in the PDF's text, or the date does not fit its neighbours or the period."""
+    in the preview): it was not found in the PDF's text, or stands next to another line's description there, or the
+    date does not fit its neighbours or the period."""
     out: dict[int, tuple[str, ...]] = {}
     for k, line in enumerate(draft.lines):
         what = set(draft.pdf.missing[k]) if draft.pdf else set()
         if k in draft.misplaced or (draft.period and not draft.period[0] <= line.date <= draft.period[1]):
             what.add(DATE)
+        if DESCRIPTION in what:
+            what.add(AMOUNT)
         if what:
             out[k + 1] = tuple(x for x in (DATE, AMOUNT, BALANCE) if x in what)
     return out
