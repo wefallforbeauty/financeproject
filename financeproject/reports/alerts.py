@@ -10,7 +10,8 @@ Each alert has a code, a severity and its numbers; the interface words it.
 - ``stale_price``: holdings valued with a price older than a week.
 - ``bank_difference``: the ledger's balance at the end of the last imported
   statement of an account differs from the bank's (a transaction was deleted
-  or changed since, or one is missing).
+  or changed since, or one is missing). A card's statement is compared with
+  what the card has billed by then, without the installments to come.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from decimal import Decimal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from financeproject.core.kinds import BALANCE_SHEET_TYPES
+from financeproject.core.kinds import BALANCE_SHEET_TYPES, LIABILITY
 from financeproject.core.valuation import NetWorth
+from financeproject.ledger.installments import not_billed_by
 from financeproject.ledger.models import Account, ImportBatch, Transaction
 from financeproject.ledger.queries import account_balance, uncategorized_count
 from financeproject.reports.anomalies import WARNING as UNUSUAL
@@ -51,8 +53,10 @@ def bank_differences(session: Session) -> list[tuple[ImportBatch, Decimal]]:
         latest[batch.account_id] = batch
     out = []
     for batch in latest.values():
-        commodity = batch.account.commodity_code or "TRY"
-        ledger = account_balance(session, batch.account, batch.statement_end).get(commodity, Decimal(0))
+        account, commodity = batch.account, batch.account.commodity_code or "TRY"
+        ledger = account_balance(session, account, batch.statement_end).get(commodity, Decimal(0))
+        if account.type == LIABILITY:  # a card's statement owes only what it has billed of the purchases in installments
+            ledger += not_billed_by(session, account, batch.statement_end)
         if ledger != batch.statement_balance:
             out.append((batch, ledger - batch.statement_balance))
     return out

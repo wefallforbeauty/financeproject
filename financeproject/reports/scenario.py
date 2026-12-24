@@ -377,6 +377,10 @@ def _start_day(setup: Setup, on: date | None) -> int:
     return max((day - setup.origin).days, 1)
 
 
+def _named(what: str, names: Sequence[str]) -> str:
+    return f"{what}: {', '.join(names)}." if names else f"{what}: none found."
+
+
 def apply(setup: Setup, events: Sequence[Event]) -> Applied:
     """The plan, the central path and the shocks of the markets with ``events``."""
     plan = setup.plan
@@ -412,6 +416,8 @@ def apply(setup: Setup, events: Sequence[Event]) -> Applied:
                 end = add_months(setup.grid.months[k], event.count)
                 last = (end - origin).days - 1
             factor = 0.0 if kind == "stop" else 1.0 + event.value
+            if event.label and event.label not in setup.incomes:
+                raise FinanceError(f"There is no regular income {event.label!r}. {_named('The regular incomes', setup.incomes)}")
             for i, s in enumerate(streams):
                 if s.line != "income" or s.direction < 0 or (event.label and s.label != event.label):
                     continue
@@ -434,7 +440,10 @@ def apply(setup: Setup, events: Sequence[Event]) -> Applied:
                         found = True
             if not found:
                 after = origin + timedelta(days=first)
-                raise FinanceError(f"No amount {event.label!r} that stays the same comes on or after {after}.")
+                raise FinanceError(
+                    f"No amount {event.label!r} that stays the same comes on or after {after}. "
+                    f"{_named('Those that stay the same', setup.raisable)}"
+                )
         elif kind == "payment":
             line = "investing" if event.keep else "expenses"
             streams.append(

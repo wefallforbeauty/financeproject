@@ -1,4 +1,5 @@
-"""Settings: display, prices, the ledger in use (yours or the demo), backups, the EVDS key, the shortcut, stopping."""
+"""Settings: display, prices, the ledger in use (yours or the demo), backups, the EVDS key, the shortcut, connecting an AI
+assistant, stopping."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from sqlalchemy import func, select
 from starlette.background import BackgroundTask
 
 from financeproject import config
+from financeproject.assistant import connect
 from financeproject.core.dates import add_months, month_start
 from financeproject.core.money import set_number_format
 from financeproject.errors import FinanceError
@@ -51,6 +53,17 @@ def _price_dates(request: Request) -> list[tuple[str, date]]:
     return [(source, last) for source, last in rows]
 
 
+def _assistant(request: Request) -> dict:
+    """How an AI assistant is told about the ledger in use."""
+    path = request.app.state.ledger.path
+    db = None if path == config.default_db_path() else path.resolve()
+    return {
+        "install": None if connect.installed() else connect.install_command(),
+        "claude_code": connect.claude_code(db),
+        "settings": connect.settings(db),
+    }
+
+
 @router.get("/settings")
 def settings_page(request: Request):
     state = request.app.state
@@ -75,6 +88,7 @@ def settings_page(request: Request):
         job=state.jobs.current,
         data_dir=config.data_dir(),
         python=sys.executable,
+        assistant=_assistant(request),
     )
 
 

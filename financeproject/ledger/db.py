@@ -9,9 +9,10 @@ from contextlib import closing, contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from financeproject import __version__
 from financeproject.core.kinds import EQUITY, EXPENSE, INCOME
@@ -42,6 +43,12 @@ DEFAULT_ACCOUNTS = (
 )
 
 
+def _prepare(dbapi_conn: sqlite3.Connection) -> None:
+    dbapi_conn.execute("PRAGMA foreign_keys=ON")
+    # fold(text): the matching key of core.text.fold, for searches that ignore case and Turkish letters
+    dbapi_conn.create_function("fold", 1, lambda value: fold(value) if value is not None else None, deterministic=True)
+
+
 def make_engine(path: Path | str, echo: bool = False) -> Engine:
     """SQLite engine with foreign keys enforced. ``":memory:"`` for tests."""
     if str(path) == ":memory:":
@@ -51,16 +58,40 @@ def make_engine(path: Path | str, echo: bool = False) -> Engine:
         p.parent.mkdir(parents=True, exist_ok=True)
         url = f"sqlite+pysqlite:///{p}"
     engine = create_engine(url, echo=echo)
-
-    @event.listens_for(engine, "connect")
-    def _sqlite_pragmas(dbapi_conn, _record):  # pragma: no cover - trivial
-        cur = dbapi_conn.cursor()
-        cur.execute("PRAGMA foreign_keys=ON")
-        cur.close()
-        # fold(text): the matching key of core.text.fold, for searches that ignore case and Turkish letters
-        dbapi_conn.create_function("fold", 1, lambda value: fold(value) if value is not None else None, deterministic=True)
-
+    event.listen(engine, "connect", lambda dbapi_conn, _record: _prepare(dbapi_conn))
     return engine
+
+
+@contextmanager
+def read_only(path: Path | str) -> Iterator[Session]:
+    """A session that cannot change the ledger: SQLite itself opens the file for reading only.
+
+    Nothing is prepared or upgraded, so a ledger that an older version of the program used last is refused.
+    """
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise FinanceError(f"No ledger at {path}\nCreate one first: finance init")
+
+    def connect() -> sqlite3.Connection:
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False)
+        _prepare(connection)
+        connection.execute("PRAGMA query_only=ON")
+        return connection
+
+    engine = create_engine("sqlite+pysqlite://", creator=connect, poolclass=NullPool)
+    try:
+        if not is_initialised(engine):
+            raise FinanceError(f"{path} is not a financeproject ledger.")
+        _check_version(engine)
+        if set(Base.metadata.tables) - set(inspect(engine).get_table_names()):
+            raise FinanceError(
+                "An older version of the program used this ledger last. Open it once with this version, "
+                "for example with: finance ui"
+            )
+        with Session(engine) as session:
+            yield session
+    finally:
+        engine.dispose()
 
 
 def init_db(engine: Engine) -> None:
@@ -93,14 +124,18 @@ def schema_version(engine: Engine) -> str | None:
         return meta.value if meta else None
 
 
-def open_ledger(engine: Engine) -> None:
-    """Check that an existing ledger can be used, and add tables that newer versions need."""
+def _check_version(engine: Engine) -> None:
     version = schema_version(engine)
     if version != SCHEMA_VERSION:
         raise FinanceError(
             f"This ledger has schema version {version}, this program needs {SCHEMA_VERSION}. "
             "Ledgers made by version 00 (Turkish account names) cannot be opened; create a new one."
         )
+
+
+def open_ledger(engine: Engine) -> None:
+    """Check that an existing ledger can be used, and add tables that newer versions need."""
+    _check_version(engine)
     Base.metadata.create_all(engine)
 
 

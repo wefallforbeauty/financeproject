@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% from "_macros.html" import subtabs, error_box with context %}
+{% block title %}{{ _("Summary") }}{% endblock %}
+{% macro difference(part) -%}
+  <tr>
+    <td><span class="desc">{{ part.key|short }}</span>
+      {%- for name, value, count in r.behind.get(part.key, [])[:2] %}<span class="sub">{{ name }} {{ money(value, 0) }}{% if count > 1 %} ({{ count }}×){% endif %}</span>{% endfor %}</td>
+    <td class="num wide-only">{{ money(part.now, 0) }}</td>
+    <td class="num wide-only">{{ money(part.average, 0) }}</td>
+    <td class="num">{{ signed(part.difference, 0) }}<span class="sub narrow-only">{{ money(part.now, 0) }} / {{ money(part.average, 0) }}</span></td>
+  </tr>
+{%- endmacro %}
+{% block content %}
+<header class="page-head"><div><h1>{{ _("Reports") }}</h1><p>{{ _("A week or a month in a few figures: what was spent against what is usual, what stands out, what comes next.") }}</p></div></header>
+{{ subtabs(tabs, tab, _("Reports")) }}
+<nav class="period" aria-label="{{ _('The days shown') }}">
+  <div class="segmented">
+    <a href="/reports/summary?kind=week" {% if kind == "week" %}aria-current="page"{% endif %}>{{ _("Week") }}</a>
+    <a href="/reports/summary?kind=month" {% if kind == "month" %}aria-current="page"{% endif %}>{{ _("Month") }}</a>
+  </div>
+  {% if r %}{% set p = period %}
+  <a class="btn ghost" href="/reports/summary?kind={{ kind }}&date={{ previous.isoformat() }}" aria-label="{{ _('The one before') }}">←</a>
+  <strong class="nowrap">{% if kind == "week" %}{{ p.start.isoformat() }} – {{ p.last.isoformat() }}{% else %}{{ p.start.strftime("%Y-%m") }}{% endif %}</strong>
+  {% if following %}<a class="btn ghost" href="/reports/summary?kind={{ kind }}&date={{ following.isoformat() }}" aria-label="{{ _('The one after') }}">→</a>{% endif %}
+  {% endif %}
+</nav>
+{{ error_box(error) }}
+{% if r %}{% set p = period %}
+<section class="grid four">
+  <article class="card stat">
+    <h2 class="label">{{ _("Spent") }}</h2>
+    <p class="stat-value">{{ money(r.spending, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("{everyday} everyday, {regular} regular", everyday=money(r.everyday, 0), regular=money(r.spending - r.everyday, 0)) }}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Everyday spending, against an average week") if kind == "week" else _("Against an average month") }}</h2>
+    {% if c %}
+    <p class="stat-value">{{ signed(c.difference, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if c.difference >= 0 %}{{ _("more than in {n} of the last {count}", n=c.beyond, count=c.count) }}{% else %}{{ _("less than in {n} of the last {count}", n=c.beyond, count=c.count) }}{% endif %}</p>
+    {% else %}<p class="stat-value">—</p><p class="delta">{{ _("nothing to compare yet") }}</p>{% endif %}
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Came in") }}</h2>
+    <p class="stat-value">{{ money(r.income, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{% if r.income_by %}{{ r.income_by[:2]|map(attribute=0)|map("short")|join(", ") }}{% else %}{{ _("no income in these days") }}{% endif %}</p>
+  </article>
+  <article class="card stat">
+    <h2 class="label">{{ _("Cash at the end") }}</h2>
+    <p class="stat-value">{{ money(r.cash.end_value, 0) }}<span class="unit">TRY</span></p>
+    <p class="delta">{{ _("{amount} since the start", amount=signed(r.cash.change, 0)) }}</p>
+  </article>
+</section>
+
+{% if notes or missing or unusual or over or tight or r.uncategorized[0] or r.unread %}
+<section class="alerts" aria-label="{{ _('Needs attention') }}">
+  {% for account, last in r.unread %}
+  <div class="alert warning"><span class="icon" aria-hidden="true">!</span><div class="text">{{ _("{account}: read from its statements only to {last}; what came after is missing here.", account=account|short, last=last.isoformat()) }}</div><a href="/import">{{ _("Import a file") }}</a></div>
+  {% endfor %}
+  {% if r.uncategorized[0] %}
+  <div class="alert warning"><span class="icon" aria-hidden="true">!</span><div class="text">{{ _.n("{n} transaction needs a category.", "{n} transactions need a category.", r.uncategorized[0]) }}</div><a href="/categorize">{{ _("Review") }}</a></div>
+  {% endif %}
+  {% for u, label, note in missing %}
+  <div class="alert warning"><span class="icon" aria-hidden="true">!</span><div class="text">{{ _("Expected on {on} and not in the ledger: {what}, {amount}", on=u.on.isoformat(), what=label, amount=money(u.amount) ~ ("" if u.commodity == "TRY" else " " ~ u.commodity)) }}</div></div>
+  {% endfor %}
+  {% for item in unusual %}
+  <div class="alert {{ 'warning' if item.f.severity == 'warning' else 'info' }}"><span class="icon" aria-hidden="true">{{ "!" if item.f.severity == "warning" else "i" }}</span><div class="text"><strong>{{ item.f.label }}</strong>, {{ money(item.f.amount) }}{% if item.f.commodity != "TRY" %} {{ item.f.commodity }}{% endif %}: {{ item.label }}. {{ item.text }}</div><a href="/transactions/{{ item.f.transaction_id }}">{{ _("Look") }}</a></div>
+  {% endfor %}
+  {% if over %}
+  <div class="alert warning"><span class="icon" aria-hidden="true">!</span><div class="text">{{ _("Over budget in {month}:", month=r.budgets.month.strftime("%Y-%m")) }} {% for line in over %}{{ line.path|short }} {{ money(-line.left, 0) }}{% if not loop.last %}; {% endif %}{% endfor %}</div><a href="/budgets?month={{ r.budgets.month.strftime('%Y-%m') }}">{{ _("Look") }}</a></div>
+  {% endif %}
+  {% if tight %}
+  <div class="alert info"><span class="icon" aria-hidden="true">i</span><div class="text">{{ _("Less left in {month} than is still expected:", month=r.budgets.month.strftime("%Y-%m")) }} {% for line in tight %}{{ line.path|short }} {{ money(line.left, 0) }} / {{ money(line.still_to_come, 0) }}{% if not loop.last %}; {% endif %}{% endfor %}</div><a href="/budgets?month={{ r.budgets.month.strftime('%Y-%m') }}">{{ _("Look") }}</a></div>
+  {% endif %}
+  {% for text in notes %}
+  <div class="alert info"><span class="icon" aria-hidden="true">i</span><div class="text">{{ text }}</div></div>
+  {% endfor %}
+</section>
+{% endif %}
+
+<section class="grid {{ 'side' if c else 'two' }}">
+  {% if c %}
+  <article class="card flush">
+    <div class="card-head"><h2>{{ _("What made the difference") }}</h2></div>
+    <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>{{ _("Category") }}</th><th class="num wide-only">{{ _("The week") if kind == "week" else _("The month") }}</th><th class="num wide-only">{{ _("Average week") if kind == "week" else _("Average month") }}</th><th class="num">{{ _("Difference") }}</th></tr></thead>
+      <tbody>
+        {% for part in c.parts[:top] %}{{ difference(part) }}{% endfor %}
+        {% if c.parts|length > top %}{% set rest = c.parts[top:] %}
+        <tr><td class="sub">{{ _("{n} more", n=rest|length) }}</td><td class="num wide-only">{{ money(rest|sum(attribute="now"), 0) }}</td><td class="num wide-only">{{ money(rest|sum(attribute="average"), 0) }}</td><td class="num">{{ signed(rest|sum(attribute="difference"), 0) }}</td></tr>
+        {% endif %}
+      </tbody>
+      <tfoot><tr><td>{{ _("Total") }}</td><td class="num wide-only">{{ money(c.now, 0) }}</td><td class="num wide-only">{{ money(c.average, 0) }}</td><td class="num">{{ signed(c.difference, 0) }}</td></tr></tfoot>
+    </table>
+    </div>
+  </article>
+  {% endif %}
+  <article class="card">
+    <div class="card-head"><h2>{{ _.n("The next {n} day", "The next {n} days", days) }}</h2></div>
+    {% if ahead %}
+    <ul class="list">
+      {% for item in ahead %}
+      <li><span><span class="desc">{{ item.label }}</span><span class="sub">{{ item.on.isoformat() }} · {{ item.note }}</span></span>
+        <span class="num {{ 'in' if item.amount > 0 else '' }}">{{ signed(item.amount) }}{% if item.unit != "TRY" %} {{ item.unit }}{% endif %}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">{{ _("Nothing expected.") }}</p>{% endif %}
+    {% if r.outlook %}{% set low = r.outlook.lowest %}
+    <p class="small muted mt">{{ _("Cash is likely to be lowest around {day} in the next {n} days, at about {amount} TRY ({share} range {low} – {high}).", day=low.day.isoformat(), n=outlook_days, amount=money(low.median, 0), share=percent(0.8, 0), low=money(low.low, 0), high=money(low.high, 0)) }} <a href="/reports/forecast">{{ _("Forecast") }}</a></p>
+    {% endif %}
+  </article>
+</section>
+
+<details class="more">
+  <summary>{{ _("More details") }}</summary>
+  <section class="grid two">
+    <article class="card">
+      <h2>{{ _("Regular payments") }}</h2>
+      {% if r.regular %}
+      <ul class="list">{% for x in r.regular %}<li><span><a class="desc" href="/transactions/{{ x.id }}">{{ x.label }}</a><span class="sub">{{ x.on.isoformat() }} · {{ x.category|short }}{% if x.cost != x.amount %} · {{ _("{amount} of it interest and taxes", amount=money(x.cost)) }}{% endif %}</span></span><span class="num">{{ money(x.amount) }}</span></li>{% endfor %}</ul>
+      {% else %}<p class="muted">{{ _("None in these days.") }}</p>{% endif %}
+    </article>
+    <article class="card">
+      <h2>{{ _("The largest of the others") }}</h2>
+      {% if r.largest %}
+      <ul class="list">{% for x in r.largest %}<li><span><a class="desc" href="/transactions/{{ x.id }}">{{ x.label }}</a><span class="sub">{{ x.on.isoformat() }} · {{ x.category|short }}</span></span><span class="num">{{ money(x.amount) }}</span></li>{% endfor %}</ul>
+      {% else %}<p class="muted">{{ _("None in these days.") }}</p>{% endif %}
+    </article>
+    {% if c and c.parts|length > top %}
+    <article class="card flush">
+      <div class="card-head"><h2>{{ _("The other categories") }}</h2></div>
+      <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>{{ _("Category") }}</th><th class="num wide-only">{{ _("The week") if kind == "week" else _("The month") }}</th><th class="num wide-only">{{ _("Average week") if kind == "week" else _("Average month") }}</th><th class="num">{{ _("Difference") }}</th></tr></thead>
+        <tbody>{% for part in c.parts[top:] %}{{ difference(part) }}{% endfor %}</tbody>
+      </table>
+      </div>
+    </article>
+    {% endif %}
+    <article class="card">
+      <h2>{{ _("Net worth") }}</h2>
+      <dl class="kv">
+        <dt>{{ r.worth.start.isoformat() }}</dt><dd>{{ money(r.worth.start_value, 0) }} TRY</dd>
+        <dt>{{ _("Saved") }}</dt><dd>{{ signed(saved, 0) }}</dd>
+        <dt>{{ _("Prices of what is held") }}</dt><dd>{{ signed(prices, 0) }}</dd>
+        {% if other|abs >= 1 %}<dt>{{ _("Accounts added, and the rest") }}</dt><dd>{{ signed(other, 0) }}</dd>{% endif %}
+        <dt>{{ p.end.isoformat() }}</dt><dd>{{ money(r.worth.end_value, 0) }} TRY</dd>
+      </dl>
+      <p class="small mt"><a href="/reports/change?start={{ r.worth.start.isoformat() }}&end={{ p.end.isoformat() }}">{{ _("Change in net worth") }}</a></p>
+    </article>
+  </section>
+  <article class="card mb">
+    <h2>{{ _("How this is made") }}</h2>
+    <p class="small muted">{{ _("A payment that comes back less than once a week (a rent, a bill, a subscription) and a loan's installment are regular; the rest is everyday spending. A week is compared by its everyday spending, for the rent falls in one week out of four; a month by all of its spending.") }}</p>
+    {% if c %}<p class="small muted">{% if kind == "week" %}{{ _("The average is that of the {n} weeks before, a year at most, so that every season is in it; what each category differs by adds up to the whole difference.", n=c.count) }}{% else %}{{ _("The average is that of the {n} months before, a year at most, so that every season is in it; what each category differs by adds up to the whole difference.", n=c.count) }}{% endif %} {% if r.prices_to %}{{ _("Earlier spending is put in today's prices with the CPI, known to {month}.", month=r.prices_to.strftime("%Y-%m")) }}{% endif %}</p>{% endif %}
+    <p class="small muted">{{ _("A past week or month is told from what the ledger held by its end, so it reads the same later, unless its entries are changed.") }}</p>
+  </article>
+</details>
+{% elif not error %}
+<article class="card"><div class="empty">
+  {% if first %}<p>{{ _("The ledger begins on {day}, after these days.", day=first.isoformat()) }}</p>
+  {% else %}<p>{{ _("No transactions yet. Import a bank statement, or add one by hand.") }}</p><p><a class="btn primary" href="/import">{{ _("Import a file") }}</a></p>{% endif %}
+</div></article>
+{% endif %}
+{% endblock %}

@@ -62,8 +62,9 @@ def _statement_of(tx: Transaction) -> int | None:
     return tx.import_link.batch.account_id if tx.import_link else None
 
 
-def pair(session: Session, movements: list[Movement]) -> dict[int, OtherSide]:
-    """The movements (by their place in the list) whose other side is in the ledger.
+def pair(session: Session, movements: list[Movement], spoken_for: Iterable[int] = ()) -> dict[int, OtherSide]:
+    """The movements (by their place in the list) whose other side is in the ledger, in a transaction that is not one of
+    ``spoken_for``.
 
     Movements with a known other end choose first, then the nearest day; no
     transaction is the other side of two movements. Without a known other end
@@ -118,7 +119,7 @@ def pair(session: Session, movements: list[Movement]) -> dict[int, OtherSide]:
                 order = (m.counter is None, side.open_leg is not None, apart, i, side.transaction.id)
                 found.append((order, i, side))
     out: dict[int, OtherSide] = {}
-    taken: set[int] = set()
+    taken = set(spoken_for)
     for _, i, side in sorted(found, key=lambda x: x[0]):
         if i not in out and side.transaction.id not in taken:
             out[i] = side

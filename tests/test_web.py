@@ -39,7 +39,9 @@ from financeproject.core.dates import add_months, month_end, month_start
 from financeproject.core.kinds import KINDS
 from financeproject.core.recurring import PERIODS
 from financeproject.errors import FinanceError
+from financeproject.ingest import drafts
 from financeproject.ingest.rules import add_rule
+from financeproject.ingest.statement import StatementLine
 from financeproject.ledger.accounts import create_account, find_account
 from financeproject.ledger.db import create_ledger, make_engine, session_scope
 from financeproject.ledger.models import (
@@ -60,6 +62,7 @@ from financeproject.web.app import ACTION_LABELS, create_app, templates
 from financeproject.web.forms import kind_groups, percent_value
 from financeproject.web.i18n import LANGUAGES, Translator, catalog, translator
 from financeproject.web.jobs import Jobs
+from financeproject.web.views import drafts as drafts_view
 from financeproject.web.views import imports as imports_view
 from financeproject.web.views.accounts import SECTIONS
 from financeproject.web.views.dashboard import UNITS
@@ -697,6 +700,105 @@ def test_uploaded_file_names_are_kept_plain():
     assert len(long) <= 120 and long.endswith(".xlsx")
 
 
+# --------------------------------------------------------------------------- statements an assistant read
+
+
+def statement_line(day: int, description: str, amount: str, balance: str | None = None, **more) -> StatementLine:
+    return StatementLine(LAST_MONTH + timedelta(days=day - 1), description, D(amount), D(balance) if balance else None, **more)
+
+
+def add_draft(ledger: Path, lines, account="Assets:Bank:Checking", **more) -> int:
+    with opened(ledger) as s:
+        return drafts.save(drafts.prepare(s, drafts.Sent(account, lines, "bank.pdf", **more), ledger, reader="helper 1")).id
+
+
+def test_a_draft_is_reviewed_and_imported(web, ledger, fixtures):
+    assert "Read by your assistant" not in web.get("/import").text and "your assistant read" not in web.get("/").text
+    number = add_draft(ledger, [
+        statement_line(3, "BOOKSHOP 7", "-120.00", "59880.00", category="Groceries"),
+        statement_line(5, "BAKERY", "-45.50", "59834.50"),
+    ], opening=D(60000))
+    assert "1 statement your assistant read is waiting for you." in web.get("/").text
+    page = web.get("/import").text
+    assert f'href="/import/drafts/{number}">bank.pdf</a>' in page and "✓ checked" in page
+    page = web.get(f"/import/drafts/{number}").text
+    assert "The printed balances and totals agree with all 2 amounts." in page and "Read by an assistant (helper 1)" in page
+    assert "balance 60,000.00 → 59,834.50" in page and "matches" in page and "The card is paid from" not in page
+    assert '<span class="badge ">assistant</span>' in page and "This is a new account" not in page
+    # the PDF is looked at and not kept; this one is another
+    pdf = {"file": ("x.pdf", (fixtures / "ziraat_card.pdf").read_bytes(), "application/pdf")}
+    assert post(web, f"/import/drafts/{number}/check", files=pdf).headers["location"] == f"/import/drafts/{number}"
+    page = web.get(f"/import/drafts/{number}").text
+    assert "A figure is not in the PDF&#39;s own text, line 1, 2" in page and page.count("check the amount") == 2
+    assert not any(imports_view.uploads_dir().iterdir()) and "needs a look" in web.get("/import").text
+    assert post(web, f"/import/drafts/{number}/check").status_code == 303 and "Choose a file." in web.get("/import").text
+    assert post(web, f"/import/drafts/{number}/check", files={"file": ("x.pdf", b"nothing", "application/pdf")}).status_code == 303
+    assert "Cannot read the text of x.pdf" in web.get("/import").text
+    fields = hidden_fields(page, f'/import/drafts/{number}" id="confirm-import')
+    assert (fields["was_1"], fields["was_2"], fields["learn"]) == ("Expenses:Food:Groceries", "Expenses:Uncategorized", "1")
+    page = post(web, f"/import/drafts/{number}", fields).text
+    assert "2 transactions added." in page and "Assistant draft" in page and "the ledger&#39;s is the same" in page
+    assert legs(ledger, transaction_id(ledger, "BOOKSHOP 7"))[1] == ("Expenses:Food:Groceries", D(120), "TRY")
+    assert drafts.waiting(ledger) == [] and "Assistant draft" in web.get("/imports").text
+    answer = web.get(f"/import/drafts/{number}")
+    assert answer.status_code == 404 and "it was imported or discarded" in answer.text
+
+
+def test_a_statement_read_again_is_not_imported_unseen(web, ledger):
+    first = add_draft(ledger, [statement_line(3, "BOOKSHOP 7", "-120.00")])
+    fields = hidden_fields(web.get(f"/import/drafts/{first}").text, f'/import/drafts/{first}" id="confirm-import')
+    with opened(ledger) as s:  # the page is open, and the assistant hands the statement in again
+        sent = drafts.Sent("Assets:Bank:Checking", [statement_line(3, "BOOKSHOP 7", "-1200.00")], "bank.pdf")
+        second = drafts.save(drafts.prepare(s, sent, ledger), replaces=first).id
+    answer = post(web, f"/import/drafts/{first}", fields)
+    assert answer.status_code == 404 and "your assistant has read the statement again" in answer.text
+    assert [d.id for d in drafts.waiting(ledger)] == [second] and "BOOKSHOP 7" not in web.get("/transactions").text
+    assert f'href="/import/drafts/{second}">bank.pdf</a>' in web.get("/import").text
+
+
+def test_a_draft_that_does_not_add_up(web, ledger):
+    with opened(ledger) as s:
+        sent = drafts.Sent("Checking", [statement_line(3, "BOOKSHOP", "-120", "59880"), statement_line(5, "BAKERY", "-45", "59800")], "b.pdf")
+        number = drafts.save(drafts.prepare(s, sent, ledger, mismatch=True)).id
+    assert "does not add up" in web.get("/import").text
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Line 2: from 59,880.00 the amounts lead to 59,835.00, but 59,800.00 is printed." in page and "off by 35.00" in page
+    config.save_setting("display", "language", "tr")
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Satır 2: 59,880.00 üzerinden tutarlar 59,835.00 ediyor" in page and "asistan okudu, " in page
+    assert "tutmuyor" in web.get("/import").text and "Asistanınızın okuduğu 1 ekstre" in web.get("/").text
+    config.save_setting("display", "language", "en")
+    assert post(web, f"/import/drafts/{number}/discard").headers["location"] == "/import"
+    page = web.get("/import").text
+    assert "The draft of b.pdf was discarded." in page and "does not add up" not in page
+
+
+def test_the_draft_of_a_card_and_a_new_account(web, ledger):
+    with opened(ledger) as s:
+        create_account(s, "Liabilities:Credit Card:New", kind="credit_card")
+    lines = [
+        statement_line(4, "FRIDGE 1/3", "-300", installment=1, installment_count=3),
+        statement_line(9, "THANK YOU", "250", kind="payment"),
+    ]
+    number = add_draft(ledger, lines, "New", opening=D(250), closing=D(300))
+    page = web.get(f"/import/drafts/{number}").text
+    assert "debt 250.00 → 300.00" in page and "off by" in page and "This is a new account" in page
+    query = {"opening": "1", "payments_from": "Assets:Bank:Checking", "learn": "0"}
+    page = web.get(f"/import/drafts/{number}", params=query).text
+    assert "matches" in page and "An opening balance of 250.00" in page and "card payment" in page and "3 installments" in page
+    fields = hidden_fields(page, f'/import/drafts/{number}" id="confirm-import')
+    assert {k: fields[k] for k in query} == query
+    page = post(web, f"/import/drafts/{number}", fields).text
+    assert "the debt on the card&#39;s statement" in page and "Opening balance on" in page
+    # an account that is gone: the draft can only be discarded
+    number = add_draft(ledger, [statement_line(4, "X", "-1")], "Wallet")
+    with opened(ledger) as s:
+        find_account(s, "Wallet").path = "Assets:Cash:Purse"
+    page = web.get(f"/import/drafts/{number}").text
+    assert "Nothing can be imported until these are fixed:" in page and "No account matches" in page
+    assert f'action="/import/drafts/{number}/discard"' in page and 'form="confirm-import"' not in page
+
+
 def test_how_each_row_was_categorized():
     _ = translator("en")
     row = lambda how, duplicate=False: SimpleNamespace(how=how, duplicate=duplicate)
@@ -709,6 +811,8 @@ def test_how_each_row_was_categorized():
     assert imports_view.how_label(row("rule #4", True), _)[0] == "already in"
     assert imports_view.how_label(row("loan Car #3"), _)[0] == "loan installment"
     assert imports_view.how_label(row("card payment"), _)[0] == "card payment"
+    assert imports_view.how_label(row("suggested; 6 installments"), _) == ("assistant · 6 installments", "")
+    assert imports_view.how_label(row("same day and amount as #8", True), _) == ("already in as #8", "accent")
     assert imports_view.how_label(row("chosen"), _)[0] == "chosen by you"
     config.save_setting("display", "language", "tr")
     assert imports_view.how_label(row("model 0.93"), translator("tr"))[0] == "öğrenilmiş, %93"
@@ -954,6 +1058,24 @@ def test_the_shortcut_from_settings(web, monkeypatch):
     assert "Shortcut created: " in web.get("/settings").text
 
 
+def test_settings_tell_how_to_connect_an_assistant(web, monkeypatch, tmp_path):
+    from financeproject.assistant import connect
+
+    monkeypatch.setattr(connect, "installed", lambda: True)
+    page = unescape(web.get("/settings").text)
+    # the ledger of the interface is the default one, which needs no path
+    assert connect.claude_code() in page and connect.settings() in page and "--db" not in page
+    assert "First install the package" not in page and "demo household, which is in use now" not in page
+    # another ledger has one; the demo is named as such; the package may be missing
+    own = web.app.state.ledger.path
+    monkeypatch.setattr(config, "default_db_path", lambda: tmp_path / "other.sqlite")
+    monkeypatch.setattr(web.app.state, "demo_path", own)
+    monkeypatch.setattr(connect, "installed", lambda: False)
+    page = unescape(web.get("/settings").text)
+    assert connect.claude_code(own.resolve()) in page and "--db" in page and connect.install_command() in page
+    assert "demo household, which is in use now" in page
+
+
 def test_stopping_the_interface(web):
     web.app.state.server = SimpleNamespace(should_exit=False)
     answer = post(web, "/quit")
@@ -1110,6 +1232,7 @@ def demo_web(demo_file) -> TestClient:
 
 
 REPORT_PAGES = [
+    "/reports/summary", "/reports/summary?kind=month", "/reports/summary?kind=month&date=" + TODAY.isoformat(),
     "/reports/balance-sheet", "/reports/income", "/reports/income?real=1&depth=1&months=3", "/reports/cash-flow",
     "/reports/cash-flow?real=1", "/reports/sankey", "/reports/change", "/reports/change?unit=usd", "/reports/change?unit=real",
     "/reports/ratios", "/reports/inflation", "/reports/recurring", "/reports/recurring?all=1", "/reports/forecast",
@@ -1127,7 +1250,7 @@ REPORT_PAGES = [
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_every_report_page_renders(demo_web, language):
     config.save_setting("display", "language", language)
-    assert demo_web.get("/reports", follow_redirects=False).headers["location"] == "/reports/balance-sheet"
+    assert demo_web.get("/reports", follow_redirects=False).headers["location"] == "/reports/summary"
     loan = demo_web.get("/debts").text
     loans = sorted(set(re.findall(r'href="/debts/loans/(\d+)"', loan)))
     assert loans, "the demo has a loan"
@@ -1344,9 +1467,10 @@ def interface_texts() -> tuple[set[str], set[str]]:
         pairing,
         reports,
         rules,
+        summary,
     )
 
-    for module in (reports, debts, investments, rules, devices, pairing, budgets, goals):
+    for module in (reports, summary, debts, investments, rules, devices, pairing, budgets, goals, drafts_view):
         texts |= set(module.TEXTS)
     texts |= set(SOURCE_LABELS.values())
     return texts, singular
@@ -1390,6 +1514,44 @@ def test_your_inflation_page(demo_web):
     config.save_setting("display", "language", "tr")
     page = demo_web.get("/reports/inflation").text
     assert "Enflasyonunuz" in page and "Konut, su, elektrik, gaz ve diğer yakıtlar" in page
+
+
+def test_the_summary_page(demo_web):
+    page = demo_web.get("/reports/summary").text
+    monday = TODAY - timedelta(days=TODAY.weekday() + 7)
+    assert f"{monday} – {monday + timedelta(days=6)}" in page and "Everyday spending, against an average week" in page
+    assert "What made the difference" in page and "The next 7 days" in page
+    assert re.search(r"(more|less) than in \d+ of the last 5[0-2]<", page)  # the demo is a year long, more or less
+    assert '<a href="/reports/summary" aria-current="page">Summary</a>' in page
+    assert f'href="/reports/summary?kind=week&date={monday - timedelta(days=7)}"' in page
+    # the figures shown add up: the categories to the whole difference
+    rows = re.search(r"What made the difference.*?<tbody>(.*?)</tbody>\s*<tfoot>(.*?)</tfoot>", page, re.DOTALL)
+    numbers = [[int(n.replace(",", "").replace("−", "-").replace("+", "")) for n in re.findall(r'<td class="num[^"]*">([^<]+)', r)]
+               for r in (*re.findall(r"<tr>.*?</tr>", rows.group(1), re.DOTALL), rows.group(2))]
+    assert len(numbers) >= 6 and all(abs(sum(r[k] for r in numbers[:-1]) - numbers[-1][k]) <= len(numbers) for k in range(3))
+    month = demo_web.get("/reports/summary", params={"kind": "month", "date": LAST_MONTH.isoformat()}).text
+    assert f"{LAST_MONTH:%Y-%m}</strong>" in month and "The next 30 days" in month and "Landlord" in month
+    assert "Sample Card: card bill" in month and "Regular payments" in month and "How this is made" in month
+    now = demo_web.get("/reports/summary", params={"date": TODAY.isoformat()}).text
+    assert "The week is not over" in now or TODAY.weekday() == 6
+    assert 'aria-label="The one after"' not in now  # the next week has not begun
+    answer = demo_web.get("/reports/summary", params={"date": (TODAY + timedelta(days=14)).isoformat()})
+    assert answer.status_code == 400 and "has not begun yet" in answer.text
+    assert demo_web.get("/reports/summary", params={"date": "soon"}).status_code == 400
+    assert demo_web.get("/reports/summary", params={"kind": "decade"}).status_code == 200
+    assert '<a class="btn ghost" href="/reports/summary">Last week in short</a>' in demo_web.get("/").text
+
+
+def test_the_summary_of_a_young_ledger(web, ledger):
+    month = web.get("/reports/summary", params={"kind": "month"}).text
+    assert "A comparison needs at least 3 earlier months" in month and "nothing to compare yet" in month
+    assert "1 transaction needs a category." in month and "Salary" in month
+    before = web.get("/reports/summary", params={"kind": "month", "date": add_months(LAST_MONTH, -5).isoformat()})
+    assert before.status_code == 200 and "The ledger begins on" in before.text
+    empty = config.data_dir() / "empty.sqlite"
+    create_ledger(empty)
+    page = make_client(empty).get("/reports/summary")
+    assert page.status_code == 200 and "No transactions yet." in page.text
 
 
 def test_the_budgets_page(demo_web):

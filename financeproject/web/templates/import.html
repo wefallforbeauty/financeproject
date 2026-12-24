@@ -7,6 +7,17 @@
   <div class="actions"><a class="btn" href="/imports">{{ _("Earlier imports") }}</a></div>
 </header>
 {% if error %}<div class="alerts"><div class="alert error"><span class="icon" aria-hidden="true">!</span><div class="text">{{ error }}</div></div></div>{% endif %}
+{% if drafts %}
+<article class="card mb" id="drafts">
+  <h2>{{ _("Read by your assistant, waiting for you") }}</h2>
+  <ul class="list">
+    {% for d, level in drafts %}
+    <li><span><a class="desc" href="/import/drafts/{{ d.id }}">{{ d.file_name }}</a><span class="sub">{{ d.account|short }} · {{ d.lines[0].date.isoformat() }} – {{ d.lines[-1].date.isoformat() }} · {{ _.n("{n} line", "{n} lines", d.lines|length) }}</span></span>
+      {% if level == "bad" %}<span class="badge critical">{{ _("does not add up") }}</span>{% elif level == "look" %}<span class="badge warning">{{ _("needs a look") }}</span>{% else %}<span class="badge good">✓ {{ _("checked") }}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</article>
+{% endif %}
 <div class="grid side">
 <article class="card">
   <form class="form" method="post" action="/import/preview" enctype="multipart/form-data">

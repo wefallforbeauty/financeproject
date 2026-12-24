@@ -49,6 +49,8 @@ class StatementLine:
     """For a card installment: the amount of the whole purchase."""
     purchase_date: date | None = None
     """For a card installment: the day of the purchase, when the card list gives it."""
+    category: str | None = None
+    """The other account the reader of the line suggests (a draft: ``ingest.drafts``)."""
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,12 @@ class Statement:
     """Sum of the money-in lines as printed by the bank."""
     card: bool = False
     """A credit card's list: the lines change the card's debt (spending negative, payments positive)."""
+    opening: Decimal | None = None
+    """The balance printed before the first line, apart from those of the lines."""
+    closing: Decimal | None = None
+    """The balance printed after the last line, apart from those of the lines."""
+    drafted: bool = False
+    """Read by an assistant (``ingest.drafts``): the words of a line may differ from those of the bank's own files."""
 
     @property
     def has_balances(self) -> bool:
@@ -72,15 +80,20 @@ class Statement:
 
     @property
     def opening_balance(self) -> Decimal | None:
-        """Balance before the first line."""
-        if not self.has_balances:
-            return None
-        first = self.lines[0]
-        return first.balance - first.amount
+        """Balance before the first line: as it is printed, or worked back from the first balance there is."""
+        if self.opening is not None:
+            return self.opening
+        lines = Decimal(0)
+        for line in self.lines:
+            lines += line.amount
+            if line.balance is not None:
+                return line.balance - lines
+        return None if self.closing is None else self.closing - lines
 
     @property
     def closing_balance(self) -> Decimal | None:
-        return self.lines[-1].balance if self.has_balances else None
+        """Balance after the last line, as it is printed."""
+        return self.closing if self.closing is not None else self.lines[-1].balance if self.lines else None
 
     @property
     def start(self) -> date:

@@ -1,4 +1,4 @@
-# financeproject 09
+# financeproject 10
 
 A personal finance program for a household in Türkiye. The goal covers the
 personal balance sheet and net worth, transactions and cash flow, cash-flow
@@ -77,8 +77,17 @@ difference; `finance budget` gives a category an amount a month that follows the
 prices of its group, can carry over what is left and counts the payments still
 expected this month; `finance goal` keeps amounts to have by a month, in today's
 prices, and says what each needs a month and in how many of the futures of 08 it
-is reached. What changed in this version:
-[UPDATE_LOG.md](UPDATE_LOG.md).
+is reached. **10** puts a week or a month in short, and lets an AI assistant ask
+the rest: `finance week` and `finance month` set the spending next to that of an
+average week or month in the same prices, with what made the difference, what is
+missing or stands out and what comes next; `finance mcp` lets an assistant you
+already have (Claude Code, Claude Desktop or another that speaks the Model
+Context Protocol) answer questions from the ledger, for reading only; and a
+statement of any bank that the assistant reads for you, from a PDF or a photo,
+is checked against its own balances and totals and against the text of the PDF,
+and waits as a draft until you import it. The program itself calls no AI
+service, and everything else in it works without one. What changed in this
+version: [UPDATE_LOG.md](UPDATE_LOG.md).
 Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md).
 
@@ -198,12 +207,29 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   net worth: what is there for each now, what each needs a month to be there in
   time, in how many of the thousand futures of the scenarios it is reached, and
   by when in half of them.
-- **Reports:** balance sheet, net worth over time, income statement, cash flow
-  statement, Sankey diagram, change in net worth split into saving, exchange
-  results and revaluation, household ratios against published benchmarks,
-  recurring and upcoming payments, debts, returns, risk, concentration,
-  portfolios and their out-of-sample test, the cash forecast and its
-  backtest, unusual payments, scenarios with what-ifs, past crises and what
+- **A week or a month in short:** what came in and was spent; how that compares
+  with the average of the weeks (up to 52) or months (up to 12) before it in the
+  same prices, and in how many of them less was spent; the categories that made
+  the difference, and who was paid; what was expected and is not in the ledger;
+  what stands out; the budgets; and the days ahead, with the lowest the cash is
+  likely to get. A past week reads the same whenever it is looked at.
+- **An AI assistant of your own, if you want one** (`finance mcp`): eighteen
+  tools that read the ledger, its reports, forecasts and scenarios, over the
+  Model Context Protocol. The program does the arithmetic and the assistant the
+  explaining. It cannot change the ledger, and nothing leaves the computer
+  unless you connect an assistant and ask it something.
+- **Statements of any bank, read by the assistant:** the lines must lead from
+  one printed balance to the next and add up to the printed totals, and the
+  PDF's own text is searched for every date and figure. What contradicts the
+  statement is sent back to be read again; the rest waits as a draft
+  (`finance draft`, or the Import page), with the places to look at marked,
+  until you import it.
+- **Reports:** a week or a month in short, balance sheet, net worth over time,
+  income statement, cash flow statement, Sankey diagram, change in net worth
+  split into saving, exchange results and revaluation, household ratios against
+  published benchmarks, recurring and upcoming payments, debts, returns, risk,
+  concentration, portfolios and their out-of-sample test, the cash forecast and
+  its backtest, unusual payments, scenarios with what-ifs, past crises and what
   matters most, your inflation next to the CPI's.
 - **Data sources:** the daily exchange rate bulletin of the Central Bank of the
   Republic of Türkiye (TCMB), Frankfurter XAU/USD for gold, the Turkish CPI from
@@ -212,7 +238,7 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   Ministry of Treasury and Finance, TEFAS for funds, Yahoo Finance for Borsa
   İstanbul shares, and copies of the CPI and its groups, the policy rate and the
   markets month by month since 2005 shipped with the package.
-- **Tests:** 649 pytest tests, among them property tests on random ledgers
+- **Tests:** 774 pytest tests, among them property tests on random ledgers
   (Hypothesis), a check of the CPI against TurkStat's real series, a bank's
   published example of the annual cost rate, the spreadsheet function XIRR's
   example, Kupiec's acceptance regions as tabulated by Jorion, made-up bank
@@ -242,7 +268,13 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
   against figures worked out by hand, the ministry's workbook read from a sample
   and refused when its groups do not add up, budgets with carry-over and
   payments still to come worked out by hand, and goals over made-up futures
-  whose chances are known.
+  whose chances are known; and the summary: differences that add up for any
+  spending (Hypothesis), and a past week read in its own time and again months
+  later; and the drafts: misreadings planted in made-up statements of four
+  layouts, what is refused and what is pointed out; and the assistant's tools:
+  their answers against the reports they come from, a ledger file that is the
+  same byte for byte after every one of them, and the real command talked to as
+  an assistant's program does.
 
 ![The interface: the overview of the demo household (made-up household, real exchange rates and gold prices)](docs/interface_overview.png)
 
@@ -266,6 +298,10 @@ Methods and references: [docs/METHOD.md](docs/METHOD.md). Data sources:
 
 ![The interface: the demo household's goals, with what each needs a month and the chance of reaching it (made-up household, real prices of the past)](docs/interface_goals.png)
 
+![The interface: a week of the demo household in short, against an average one (made-up household)](docs/interface_summary.png)
+
+![The interface: a statement an assistant has read, with the two lines to compare with the PDF marked (made-up statement; their amounts were exchanged on purpose)](docs/interface_draft.png)
+
 ## Quick start
 
 Requires Python 3.11 or newer. Create a virtual environment and install the
@@ -278,7 +314,7 @@ python -m venv .venv
 #   macOS and Linux:       source .venv/bin/activate
 pip install -e ".[dev]"     # sqlalchemy, pandas, numpy, httpx, typer, rich, platformdirs, python-calamine, pypdf,
                             # fastapi, uvicorn, jinja2, python-multipart, cryptography, segno,
-                            # matplotlib, pytest, hypothesis
+                            # matplotlib, mcp, pytest, hypothesis
 ```
 
 With the environment active:
@@ -317,18 +353,18 @@ instead of starting another one.
 
 | Page | What it does |
 |---|---|
-| Overview | Net worth in four units and its change since the end of last month; net worth month by month in TRY, real TRY, dollars or grams of gold, also as a table; this and last month's income, spending and savings rate; the payments of the next 30 days; the latest transactions; what needs attention (transactions without a category, payments that stand out, a ledger that differs from the bank, missing or old prices) |
+| Overview | Net worth in four units and its change since the end of last month; a link to the last week in short; net worth month by month in TRY, real TRY, dollars or grams of gold, also as a table; this and last month's income, spending and savings rate; the payments of the next 30 days; the latest transactions; what needs attention (transactions without a category, payments that stand out, a ledger that differs from the bank, missing or old prices, a statement an assistant has read that waits for you) |
 | Transactions | Search by text or amount while typing, filters by account, category and dates. One transaction shows its legs, its installment plan and its history, and can be edited (the date, description, payee and note; for a simple one also the amount, category and account) or deleted. New ones: an expense (also in installments), income, a transfer, buying or selling currency, gold or funds |
-| Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories, or the account at the other end of a transfer, can be chosen right there. Every import is recorded and can be undone, all its transactions at once |
+| Import | A statement, card list or CSV file is shown line by line before anything is written: what is new, what is in the ledger already, how each line got its category, the balance check. Categories, or the account at the other end of a transfer, can be chosen right there. Every import is recorded and can be undone, all its transactions at once. A statement an AI assistant has read for you waits here as a draft: it opens in the same preview, with what the checks found on top and the lines to compare with the statement marked; the PDF can be given to look its figures up |
 | Categorize | The transactions without a category, each with a suggestion from a rule or the learned model (with its probability): save them one by one, accept all confident ones, or make a rule from a line. A transfer between your own accounts is chosen the same way, and joined with the other account's line when the ledger has it. The rules in the order they are tried: add, delete, apply them to the transactions without a category |
 | Accounts | Balances by kind, in their own unit and in TRY; a new account or category with its balance today; closing an account |
-| Reports | The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it; scenarios: the cash and net worth at the end of every month for up to five years, with their ranges over a thousand futures and what-ifs folded under "What if" and "More options", next to the same futures without them, the past crises one by one and every past start, and what the outcome depends on most; your inflation: over twelve months next to the CPI's, month by month on a chart, each group's weight in your basket and in the CPI's, its change in prices and what it adds to each, and the group of each category to choose (folded) |
+| Reports | A week or a month in short, the first page: what was spent, against an average one, and what made the difference; what needs a look; the next days; the lists behind them folded under "More details". The balance sheet on any day, with liquidity and each owner's share; the income statement by category and month, with a chart of income and expenses, also in real TRY; the cash flow of the cash, checking and currency accounts; where the money went (a Sankey diagram of a month or a period, also as a table); why net worth changed (saving, exchange results, revaluation), in four units; household ratios against their benchmarks; recurring payments, what falls due in the next 60 days and what should have come but is not entered; the cash forecast: the balance to expect on each of the next days with its ranges, the lowest point, the chance of going under an amount you keep, the months, the payments expected, and a backtest of such forecasts; the payments that stand out, each with the reason and a link to it; scenarios: the cash and net worth at the end of every month for up to five years, with their ranges over a thousand futures and what-ifs folded under "What if" and "More options", next to the same futures without them, the past crises one by one and every past start, and what the outcome depends on most; your inflation: over twelve months next to the CPI's, month by month on a chart, each group's weight in your basket and in the CPI's, its change in prices and what it adds to each, and the group of each category to choose (folded) |
 | Budgets | A month's budgets, with the months before and after: what each category has (with what it carried over), has spent and has left, the recurring payments still expected this month, and whether it is ok, tight or over; what was spent without a budget. Folded: setting a budget (following prices or fixed in lira, with carry-over or not, from a month on), suggestions from the last year's spending to take with one click, every budget with its changes, and how budgets work |
 | Goals | The savings now, a steady amount a month that reaches every goal, and what the savings grow a month in the middle of the futures; each goal with its month and its amount in today's prices, what is there for it, what it needs a month, the chance of reaching it and the month by which half the futures do. Folded: adding or changing a goal, every goal as it was set, and how it is made |
 | Debts | Every debt with its monthly rate, annual cost rate, real rate and what is left to pay in today's money. A loan added from its papers (the rate or the installment; new, taken before the ledger, or already in the ledger), with its payment plan, its payments (also early repayments) and deleting its terms. Card installments by month and each card's balance split; paying several debts off (avalanche or snowball); the annual cost rate of a credit offer; cash or installments |
 | Investments | Returns of the portfolio and of each account, time- and money-weighted, in TRY, real TRY, dollars and grams of gold, next to what lira cash earned at the policy rate; volatility, the largest fall, the value at risk with its backtest, correlations; shares by holding, bank and currency, and deposits against the TMSF insurance limit. **Portfolios:** what is held next to equal weights, least risk, the best return for its risk and hierarchical risk parity, on a chart of risk against return above cash with the efficient frontier; the range each holding's mean can lie in and the range of each weight over resampled histories. **Out of sample:** each portfolio chosen from the past only, against equal weights, as a table and one small chart each. Both pages fold the rest away: "More options" (unit, a cap per holding, other estimates of the means, holdings not held, trading costs) and "More details" (equal risk contribution, where each portfolio's risk comes from, the robust test). For every investment account or the ones chosen |
 | History | What was edited, recategorized, deleted, imported or undone, newest first |
-| Settings | Language (English or Turkish), theme (as the system, light, dark) and number format; updating prices in the background, also from an earlier day; your ledger or the demo household, and building the demo again; backups to make and download; the EVDS key; the desktop shortcut; stopping. **Phones and monitor:** the household's password, opening to the home network, pairing and removing devices, the certificate, guest mode |
+| Settings | Language (English or Turkish), theme (as the system, light, dark) and number format; updating prices in the background, also from an earlier day; your ledger or the demo household, and building the demo again; backups to make and download; the EVDS key; the desktop shortcut; how to connect an AI assistant; stopping. **Phones and monitor:** the household's password, opening to the home network, pairing and removing devices, the certificate, guest mode |
 
 A backup of the ledger is made before every import, undo and deletion (the
 newest 20 are kept). The search, the category review and a background task's
@@ -534,6 +570,45 @@ The delimiter, the decimal separator and the encoding (UTF-8, Windows-1254,
 ISO-8859-9) are detected; `--delimiter`, `--decimal` and `--encoding` set them.
 If any row is invalid, nothing is written and all errors are listed.
 
+### Importing a statement an assistant has read
+
+The files of other banks have no template yet. An AI assistant you use can read
+such a statement, a PDF or a photo, and hand it in once it is connected
+([below](#an-ai-assistant)): "Read statement.pdf for me, it belongs to my
+savings account." It becomes a draft, and nothing of it is in the ledger until
+you import it:
+
+```sh
+finance draft list                     # the drafts that wait for you
+finance draft show 1                   # what the checks found, and the lines with the categories they would get
+finance draft check 1 statement.pdf    # look its dates and figures up in the PDF, if the assistant did not name the file
+finance draft import 1                 # into the ledger; --opening for a new account, --payments-from for a card
+finance draft discard 1                # delete it
+```
+
+- **The figures must add up.** The amounts have to lead from one printed balance
+  to the next, and to the printed totals. Lines that do not are refused, with
+  the place, and the assistant reads that place again. If the statement is
+  printed so, it says so, and you see how much is missing and where.
+- **The PDF's own text is searched** for every date and figure. A line whose
+  date or description stands next to another amount there is marked, and rows
+  that are none of the lines are listed. A scan has no text; then only the
+  balances and totals can tell.
+- **What you looked at is what you import:** a statement the assistant hands in
+  again is a new draft with a new number, and the one before is gone.
+- **Categories:** your rules go first, then what the assistant suggests, then
+  the learned model.
+- **The same line is booked once:** one with the day and the amount of a
+  transaction the account already has is that transaction, whoever read it.
+- An installment printed with the day of its purchase goes to the month it is
+  billed in. A receipt can be a draft of one line.
+
+How well the checks find mistakes is measured with mistakes planted in made-up
+statements (`python tests/reading_bench.py`, METHOD §40.5). Where a balance or a
+total is printed, every wrong amount and sign was found, and two exchanged
+amounts in at least 97 of 100 statements if the PDF has a text. Where none is
+printed, a wrong sign is not. Look at the draft before you import it.
+
 ### Categories
 
 Every imported row gets its counter account from, in this order: the file
@@ -677,6 +752,8 @@ finance backtest --cost 0.5 --more         # 0.5 % of every amount traded; equal
 ### Reports
 
 ```sh
+finance week                            # the last week in short, against an average one; finance week 2026-09-23 for another
+finance month                           # the last month in short; finance month 2026-09
 finance balance-sheet                   # today's balance sheet; --date, --owner Dad
 finance networth --frequency month      # net worth over time in four units; --csv
 finance chart                           # networth.png in the output folder
@@ -734,6 +811,35 @@ Food:Restaurants, the restaurants count toward the second. A row from a later
 month changes a budget from then on. A goal's amount is in today's prices and
 grows with the CPI; the goals take their turn in the order of their months, so
 the money of an earlier goal is not counted again for a later one.
+
+### An AI assistant
+
+The ledger can answer to an AI assistant you already have, over the Model
+Context Protocol (MCP): how was my last week, why did I spend more in May, would
+the money last if the salary stopped for half a year?
+
+```sh
+pip install -e ".[mcp]"        # the package it needs; ".[dev]" has it too
+finance mcp --setup            # what to paste into Claude Code, Claude Desktop, Cursor or another program
+```
+
+Settings → AI assistant shows the same lines. The assistant's program starts
+`finance mcp` by itself and ends it; nothing listens on the network. The
+assistant gets eighteen tools that read (the overview, accounts, categories, a
+search of the transactions, income and spending, net worth and what changed it,
+a week or a month in short, payments to come, regular and unusual ones, the
+forecast, scenarios, budgets, goals, your inflation, debts, investments), one to
+hand in a statement as a draft and one to see the drafts that wait, and three
+ready requests: my week, why did this month change, read a statement for me.
+
+- **It only reads.** The ledger is opened for reading at every call; the one
+  thing the assistant can hand in is a draft.
+- **The figures are the program's.** Sums, averages, differences and simulations
+  are worked out here and not by the language model.
+- **What it reads goes to the company that runs it**: see
+  [Data and privacy](#data-and-privacy) before you connect one. To try it with
+  nobody's money, connect it to the demo household: `finance demo` first, then
+  `finance -d <path printed by demo> mcp --setup`.
 
 ### EVDS key (optional)
 
@@ -1445,20 +1551,90 @@ from a day long after the ledger's last transaction, the futures do not know
 what came in since and the savings fall in them; the command warns of an old
 ledger. Hence `--date` here, as for the scenarios.
 
+### A week in short
+
+The same household, the week of a Wednesday: `finance week 2026-09-23`
+
+```text
+The week of 2026-09-21 – 2026-09-27
+Spent      2,554.44 TRY  2,554.44 everyday, 0.00 regular
+Came in        0.00 TRY
+Cash        203,013 TRY  from 204,519
+Net worth   681,452 TRY  +726: saved -2,554, prices +3,281
+
+Everyday spending: 2,554 TRY, 3,545 less than in an average week (6,100 over the last 50, in today's prices with the CPI
+to 2026-09); less than in 39 of the 50.
+┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ What made the difference  ┃ This week ┃ Average week ┃ Difference ┃ Mostly                ┃
+┡━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━┩
+│ Expenses:Food:Groceries   │         0 │        1,714 │     -1,714 │                       │
+│ Expenses:Home             │     2,554 │        1,293 │     +1,261 │ FURNITURE STORE 2,554 │
+│ Expenses:Electronics      │         0 │          919 │       -919 │                       │
+│ Expenses:Clothing         │         0 │          763 │       -763 │                       │
+│ Expenses:Health           │         0 │          525 │       -525 │                       │
+│ Expenses:Food:Restaurants │         0 │          357 │       -357 │                       │
+│ 2 more                    │         0 │          530 │       -530 │                       │
+└───────────────────────────┴───────────┴──────────────┴────────────┴───────────────────────┘
+Budgets of September 2026, to 2026-09-27
+  Expenses:Clothing: over by 2,500, 2,500 of it from the months before
+The next 7 days
+  2026-09-28  Time deposit interest  +6,427.00 TRY monthly, about
+  2026-10-01  SAMPLE EMPLOYER LTD  +87,257.41 TRY monthly, about
+  2026-10-01  Card installments (Sample Card)  -3,177.04 TRY due this month
+  2026-10-03  Landlord  -31,163.36 TRY monthly, about
+Cash is likely to be lowest around 2026-10-27 in the next 30 days, at about 198,347 TRY (80 % range 196,052 – 199,989).
+```
+
+The rent, the bills and the loan are left out of the comparison of a week, for
+each falls into one week of the month; a month is compared by all of its
+spending. The average of 6,100 is not a typical week: a few large purchases lift
+it, and most weeks are below it. So the count beside it says more: less was
+spent than in 39 of the 50 weeks before. In made-up households that go on as
+before, a week is among the dearest tenth about as often as chance would have it
+(10.2 % of the time against 9.5 %). If earlier spending were taken as it was
+paid, and not in today's prices, a month would be among them twice as often as
+that (METHOD §39.6).
+
+### A question to an assistant
+
+"What made May 2026 dearer than my average month? Keep it short." Asked of the
+same household through Claude Code with its smallest model (Claude Haiku 5.5),
+which looked at the month in short and at income and spending by month:
+
+> May 2026 spending was 82,724 against an average of 64,435, so about 18,300
+> more. Almost all of that is one purchase:
+>
+> - **Home: +30,411.** A 28,593 payment to APPLIANCE STORE on 22 May, the first
+>   time you've paid that shop, plus 4,932 at HOME DECOR.
+> - **Groceries: +4,906.** Greengrocer and discount market, 11,567 in total
+>   against about 6,661 usually.
+>
+> Partly offsetting that, you spent nothing on electronics (usually about
+> 7,200), clothing (about 4,000), restaurants (about 1,500) or transport (about
+> 1,400) this month, and the gas bill was low at 624.
+>
+> Savings were 6,928 for the month, about 7% of income.
+
+The amounts are the program's, some of them rounded. The share in the last line
+is the model's own, and it should say about 8 % (7.7): the month in short did
+not have that share yet, and does now. That is why the tools hand figures over
+ready-made, and why the pages show the same ones to compare with.
+
 ## Layout
 
 | Module | Contents |
 |---|---|
-| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), the paths of the markets, the household along them and Sobol indices (`scenario`), the CPI's groups, their chaining and each group's part of a change (`coicop`), HTML tables (`htmltable`) |
+| `financeproject/core/` | Pure calculations, no database or network: amounts (`money`), dates, text folding, account kinds (`kinds`), the price book (`prices`), CPI (`inflation`), valuation (`valuation`), the split of a change in value (`decompose`), recurring series (`recurring`), loans and the annual cost rate (`loans`), returns (`returns`), risk (`risk`), cash at a rate that changes (`rates`), portfolio theory with its optimizer (`portfolio`), the mathematics of the cash forecast: scheduled flows, card statements, blocks of weeks, scores (`forecast`), that of the unusual payments (`anomaly`), the paths of the markets, the household along them and Sobol indices (`scenario`), the CPI's groups, their chaining and each group's part of a change (`coicop`), a period against the ones before it (`compare`), a statement's lines against its balances and totals (`reading`), HTML tables (`htmltable`) |
 | `financeproject/ledger/` | SQLAlchemy models, database and backups, accounts, transaction rules, splits and edits (`transactions`), the change history (`history`), installments, loans and their payments (`loans`), balance queries and the transaction search (`queries`) |
 | `financeproject/prices/` | Clients for the TCMB XML, Frankfurter, EVDS3, the TCMB CPI table, the TCMB policy rate page (`tcmb_rates`), the prices workbook of the Ministry of Treasury and Finance (`hmb`), TEFAS and Yahoo Finance; storing and updating, also the splits a price source reports |
-| `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), the two sides of a transfer (`transfers`), rules, the learned categorizer (`learn`), the category review (`review`) |
-| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), the scenarios, past crises and what matters most (`scenario`), your inflation and its basket (`basket`), budgets (`budgets`), goals (`goals`), what needs attention (`alerts`) |
+| `financeproject/ingest/` | Reading files (`tables`, `pdf`), bank statements (`statement`) and their templates (`banks/`: account statements, card lists), CSV, writing imports and undoing them (`importer`), the two sides of a transfer (`transfers`), rules, the learned categorizer (`learn`), the category review (`review`), the statements an assistant has read (`drafts`) and their look-up in the text of the PDF (`pdfcheck`) |
+| `financeproject/reports/` | Balance sheet, net worth series and chart, change in net worth (`change`), income statement (`income`), cash flow, Sankey, ratios, recurring payments, debts (`debt`), investments: returns, risk, concentration (`investments`), the holdings' portfolios and their out-of-sample test (`portfolio`), the cash forecast and its backtest (`forecast`), the unusual payments (`anomalies`), the scenarios, past crises and what matters most (`scenario`), your inflation and its basket (`basket`), budgets (`budgets`), goals (`goals`), a week or a month in short (`summary`), what needs attention (`alerts`) |
+| `financeproject/assistant/` | The ledger for an AI assistant: the tools that read (`tools`), handing in a statement (`statements`), the server (`server`), what connects a program to it (`connect`) |
 | `financeproject/web/` | The interface: the application (`app`), its security checks (`security`), the pages (`views/`, `templates/`), styles, scripts, icons and the bundled HTMX and ECharts (`static/`), the Turkish texts (`locales/`), the server (`server`), the home network (`lan`), paired devices and pairing codes (`devices`), the certificates (`tls`), background tasks (`jobs`), the desktop shortcut (`shortcut`) |
 | `financeproject/cli.py` | Command line (`finance`) |
 | `financeproject/demo.py` | The made-up demo household |
 | `financeproject/data/` | Public data shipped with the package: the copies of the CPI and of its groups with their weights, of the policy rate and of the markets month by month ([description](financeproject/data/README.md)) |
-| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold, `scenario_bench.py` how often the markets fell inside the ranges of the scenarios |
+| `tests/` | pytest + Hypothesis; `fixtures/` holds saved real TCMB and Frankfurter answers, a shortened copy of the TCMB policy rate page, and made-up Ziraat Bankası statements and a card list; `test_web.py` runs the interface in the test process; `anomaly_bench.py` measures how many planted anomalies are found, `forecast_bench.py` how often the ranges of the forecast hold, `scenario_bench.py` how often the markets fell inside the ranges of the scenarios, `summary_bench.py` whether the comparison of a week or a month leans to one side, `reading_bench.py` which mistakes of reading the checks of a draft find |
 | `docs/` | Method, data sources, example figures, pictures of the interface |
 
 ## Data and privacy
@@ -1481,6 +1657,17 @@ The repository is public, so **personal data never goes into it**.
   in a statement's header and the name above a card list are not stored. The
   statements and the card list under `tests/fixtures` are made up, and so are
   all names, numbers and amounts in the examples.
+- **An AI assistant,** only if you connect one (`finance mcp`): what it asks for
+  (amounts, payees, balances, reports) goes to the company that runs it, under
+  that company's terms, like everything you write to it; so does a statement you
+  give it to read. The program itself sends nothing to an AI service and logs
+  nothing of what is asked. The descriptions of transactions are written by
+  others, and a text in them may pose as an instruction. The assistant is told
+  not to follow such a text, and the tools can neither change the ledger nor
+  send anything, but its other tools can: do not let it read web pages or
+  e-mails, or run commands without asking you, in the same conversation. The
+  drafts of the statements it read wait in the data directory's `drafts` folder,
+  readable only by you, until you import or discard them.
 - **Prices:** `finance price update` asks TCMB (exchange rates, the CPI, the
   policy rate), the Ministry of Treasury and Finance (the CPI's groups),
   Frankfurter, TEFAS and Yahoo Finance. The last two learn which fund and share
@@ -1549,6 +1736,9 @@ them:
    - **07b:** a transfer is booked once whichever of its statements comes first;
      an amount that can be read two ways is refused instead of guessed; a form
      saves only what was changed in it.
+   - **10:** a statement no template knows can be read by an AI assistant, but
+     only into a draft: what contradicts the bank's figures is refused, what the
+     text of the PDF does not confirm is marked, and the import is yours.
 2. **The efficient frontier is fragile at household scale** (Michaud 1989;
    DeMiguel et al. 2009). 05 shows it that way: the correlations are shrunk
    (Ledoit-Wolf), every mean comes with the range it can lie in and every
@@ -1577,7 +1767,8 @@ them:
    income statement and cash flow have `--real`, the change in net worth shows
    how much inflation took from the lira held, every loan has a real interest
    rate, and 03 gives every return in real TRY, dollars and gold as well.
-5. **Privacy.** See "Data and privacy" above.
+5. **Privacy.** See "Data and privacy" above. That the ledger never leaves the
+   computer stays the rule; an AI assistant is an exception you make yourself.
 
 ## Roadmap
 
@@ -1596,8 +1787,8 @@ them:
 | **07** | Anomaly detection: a fixed amount that changed, a bill, a salary or a purchase far from its usual (or from its season), an amount charged twice, a large first payment to somebody new; a budget of false alarms, measured on made-up households with planted anomalies | ✅ |
 | **07b** | A second look at all of the above: transfers booked once whichever statement comes first, amounts that can be read two ways, raises in the expected payments and the forecast, forecast ranges that hold about as often as they say, half as many false alarms, ratios over whole months, price sources that fail one by one, faster pages | ✅ |
 | **08** | Scenario engine: the household month by month for up to five years over a thousand futures of the markets, drawn a year at a time from their past since 2005 (Monte Carlo); what-ifs next to the same futures without them; eight past crises and every past start (historical stress tests); which of six assumptions matters most (Sobol indices); a bench of how often the markets fell inside the ranges | ✅ |
-| **09** | Your inflation: the CPI's thirteen groups weighed by the household's own spending, chained every December as TurkStat chains them, and what each group adds (Ribe's contributions); budgets that follow the prices of their group, with carry-over, the payments still to come and suggestions; goals in today's prices, one after another, with what each needs a month and the chance of reaching it over the futures of 08 | ✅ this version |
-| **10** | AI: MCP server, weekly summary, reading PDF statements | ⏸ deferred for now (card lists in PDF came in 03) |
+| **09** | Your inflation: the CPI's thirteen groups weighed by the household's own spending, chained every December as TurkStat chains them, and what each group adds (Ribe's contributions); budgets that follow the prices of their group, with carry-over, the payments still to come and suggestions; goals in today's prices, one after another, with what each needs a month and the chance of reaching it over the futures of 08 | ✅ |
+| **10** | A week or a month in short, against the average of a year in the same prices; the ledger for an AI assistant of your own over the Model Context Protocol, for reading only; statements of any bank read by the assistant into drafts, checked against their balances and totals and the text of the PDF, with a bench of planted misreadings | ✅ this version |
 
 ## Idea pool: what to take from similar apps
 
@@ -1610,8 +1801,8 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | Monarch Money | Sankey cash-flow diagram | 01 / 04b | ✅ `finance sankey`, and in the interface |
 | | Bill and subscription calendar | 01 / 02 | ◐ recurring payments, card and loan installments are listed ahead (`upcoming`); no reminders |
 | | Shared household use | 00 | ◐ account owners and per-person balance sheets; no separate logins |
-| | "Why did this month change?" | 01 / 10 | ◐ the numbers are there (`finance change`); an AI-written explanation in 10 |
-| | Weekly summary | 10 | ⏸ |
+| | "Why did this month change?" | 01 / 10 | ✅ `finance change`, `finance month`; an assistant puts it into words (`finance mcp`) |
+| | Weekly summary | 10 | ✅ `finance week`, and in the interface (Reports); it waits to be opened and is not sent |
 | | Forecasts | 06 | ✅ `finance forecast`, and in the interface (Reports → Forecast) |
 | Firefly III | Double-entry ledger | 00 | ✅ |
 | | Liabilities with interest (loans, debts, mortgages) | 02 | ✅ `finance loan`: terms, payment plans, payments split into principal, interest and taxes |
@@ -1619,12 +1810,12 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | | Expected bills | 01 | ◐ found from the ledger, not entered by hand |
 | | Savings goals ("piggy banks") | 09 | ◐ goals with an amount, a month and the chance of reaching them (`finance goal`); no money set aside for one in an account of its own |
 | | REST API | later | ☐ the interface works on the library directly |
-| | Separate import tool | 00 / 01 / 03 | ◐ CSV with column mapping, the Ziraat Bankası account statements and card lists; more banks as samples arrive |
+| | Separate import tool | 00 / 01 / 03 | ◐ CSV with column mapping, the Ziraat Bankası account statements and card lists, statements of other banks read by an assistant; more banks as samples arrive |
 | Actual Budget | Envelope budgeting | 09 | ◐ monthly budgets that follow prices, with carry-over (`finance budget`); the income is not given out to envelopes |
 | | Scheduled transactions | 06 | ◐ the forecast schedules what is detected and the loans' installments; confirming a bill and booking it ahead is open |
 | | Custom reports | later | ☐ |
 | Sure (Maybe) | Modern net worth interface | 04a / 04b | ✅ the overview (net worth in four units, month by month, what needs attention) and the reports, debts and investments as pages |
-| | Access for AI agents | 10 | ⏸ |
+| | Access for AI agents | 10 | ✅ `finance mcp`, for reading only |
 | Ghostfolio | X-ray: concentration rules (institution, currency, single asset; TMSF deposit insurance limit) | 03 | ✅ `finance concentration` |
 | | Hiding the numbers (Zen mode) | 04c | ✅ the wall monitor's guest mode |
 | Wealthfolio | TWR and MWR side by side | 03 | ✅ `finance returns` |
@@ -1639,13 +1830,64 @@ not to fit will be changed or reworked. Status: ✅ done, ◐ partly, ☐ planne
 | | Goals | 09 | ✅ `finance goal`, and in the interface (Goals) |
 | | Spreadsheet on ledger data | later | ☐ |
 | ezBookkeeping | Light enough for a Raspberry Pi | 04c | ⏸ |
-| | Receipt scanning (OCR), MCP | 10 | ⏸ |
+| | Receipt scanning (OCR), MCP | 10 | ◐ an assistant reads a receipt or a statement into a draft; a receipt is one line, not split by what was bought |
 | Rotki | Encrypted ledger (SQLCipher) | later | ☐ for now disk encryption and owner-only files |
 | | Keeping non-sensitive price data apart | later | ☐ |
 | ProjectionLab | Monte Carlo and historical backtests | 08 | ✅ `finance scenario`, `finance stress`, and in the interface (Reports → Scenarios) |
 | | Inspecting single runs, probability of reaching a goal | 08 / 09 | ✅ every past crisis and every past start one by one, the chance of the cash going under an amount, and of reaching each goal (`finance goal`) |
 
 ## Not done in this version
+
+### Not done in 10
+
+- **Tried on made-up data only,** as 05 to 09: the assistant on the demo
+  household and on five made-up statements, with one small model, a handful of
+  times. Real statements are laid out in more ways than the four of the bench.
+- **The assistant's tools change nothing:** they do not enter or correct a
+  transaction, nor categorize one that is in the ledger already.
+- **A receipt is one line.** It is not split by what was bought.
+- **A loan's installment in a draft** goes to one category; it is split into
+  principal, interest and taxes only from the bank's own file, or on the loan's
+  page.
+- **The same movement with two days,** one in the PDF and one in the bank's own
+  file, is booked twice.
+- **What the PDF's text cannot tell:** whole amounts without decimals or a
+  currency; anything on a scan; a wrong sign where neither a balance nor a total
+  is printed; a first or last line left out where the days stand as headings and
+  no balance is printed.
+- **A refused statement is handed in whole again,** which takes the assistant a
+  while when it is long.
+- **The summary waits to be opened:** no notification and no e-mail. It does not
+  know the holidays that move through the year.
+- **Everything the assistant asks for goes to its company.** There is no mode
+  that gives it totals without payees.
+
+### Found while building 10
+
+- **A what-if with an unknown name was ignored.** `finance scenario
+  --no-income 6 --income-of NAME` with a name no income has ran as if nothing
+  had been asked, and said nothing. It is an error now, with the names there
+  are.
+- **A card's statement was compared with the whole debt.** The ledger books a
+  purchase in installments whole, and a statement owes only what it has billed:
+  the check after the import of a draft, and the start page, told of a
+  difference that was none.
+- **What the first checks of a draft let through,** as `tests/reading_bench.py`
+  showed: 90 to 98 of 100 pairs of exchanged amounts, 3 to 5 of 100 wrong days,
+  and in a statement that prints its days without a year every wrong year. The
+  PDF's text is now searched with the date and the words around each amount: 2
+  to 3 of 100 pairs and less than one wrong day of 100 are left. It also became
+  faster: 2,000 lines take 0.1 seconds, not 5.
+- **What led the assistant astray** in the trials: a loan's installment listed
+  whole next to a total that counts only its interest ("these figures do not add
+  up"), the cash that fell without a reason (the card had been paid), and a
+  scenario's figures that did not say they are those of the month's end. The
+  tools say it now.
+- **"Check the date"** stood next to a line whose amount was the wrong one: the
+  two were not next to each other in the PDF. Now both are marked, unless the
+  balances around the line settle its amount.
+- **A draft read again kept its number,** so a page that was open could have
+  imported lines nobody had looked at. Every reading has its own number now.
 
 ### Not done in 09
 
@@ -1982,5 +2224,7 @@ test (see the next part). What is left:
    views of your own in Black-Litterman, tax on gains in the costs.
 8. **Turkish for the messages of the program's core** (an import's errors, an
    amount that is refused), which the Turkish interface shows in English.
-9. **10, AI:** an MCP server for the ledger, a weekly summary and reading PDF
-   statements, deferred for now.
+9. **The assistant, if using it shows the need:** a mode that gives it totals
+   without payees; suggesting categories for transactions already in the ledger,
+   for you to accept; a statement read without an assistant, from the balances
+   in the text of its PDF; a summary that arrives by itself.

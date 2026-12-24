@@ -15,7 +15,7 @@
     <tr>
       <td class="sub">{{ v.id }}</td>
       <td class="nowrap">{{ local_time(v.at) }}</td>
-      <td><span class="desc">{{ v.file_name }}</span><span class="sub">{{ v.source }}{% if v.statement_end %} · {{ _("to {on}", on=v.statement_end.isoformat()) }}{% endif %}</span></td>
+      <td><span class="desc">{{ v.file_name }}</span><span class="sub">{{ _("Assistant draft") if v.source == "Assistant draft" else v.source }}{% if v.statement_end %} · {{ _("to {on}", on=v.statement_end.isoformat()) }}{% endif %}</span></td>
       <td class="sub">{{ v.account or _("(per row)") }}</td>
       <td class="num">{{ v.added }}</td>
       <td class="num">{% if v.left %}<a href="/transactions?import={{ v.id }}">{{ v.left }}</a>{% else %}0{% endif %}</td>

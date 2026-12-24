@@ -7,6 +7,7 @@ modules, so a web interface can reuse it later.
 from __future__ import annotations
 
 import functools
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -123,6 +124,7 @@ basket_app = typer.Typer(
 )
 budget_app = typer.Typer(help="Monthly budgets of categories: this month's, set one, remove one, suggestions.")
 goal_app = typer.Typer(help="Goals: an amount by a month, what is there for it, and the chance of reaching it.")
+draft_app = typer.Typer(help="Statements an AI assistant read for you: look at one, import it, or discard it.", no_args_is_help=True)
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -136,6 +138,7 @@ for sub, name in (
     (basket_app, "basket"),
     (budget_app, "budget"),
     (goal_app, "goal"),
+    (draft_app, "draft"),
 ):
     app.add_typer(sub, name=name)
 
@@ -862,6 +865,11 @@ def _print_import(result, dry_run: bool) -> None:
             f"{n} transaction{'s' if n != 1 else ''} without a category {'would become' if dry_run else 'became'} "
             f"{'transfers' if n != 1 else 'a transfer'}: the other side is in this file"
         )
+    if n := result.alike:
+        notes.append(
+            f"{n} line{'s' if n != 1 else ''} the ledger has in other words (the same day and amount), from "
+            "a draft, the bank's own file or by hand"
+        )
     if result.older_installments:
         n = result.older_installments
         notes.append(
@@ -881,11 +889,12 @@ def _print_import(result, dry_run: bool) -> None:
     check = result.balance_check
     if check is not None:
         ledger_text = "would be" if check.predicted else "is"
+        what = "the debt on the card's statement" if check.card else "the bank's balance"
         if check.ok:
-            console.print(f"[green]Balance check:[/] the bank's balance on {check.on} is {money(check.bank)}; the ledger's {ledger_text} the same.")
+            console.print(f"[green]Balance check:[/] {what} on {check.on} is {money(check.bank)}; the ledger's {ledger_text} the same.")
         else:
             err.print(
-                f"[yellow]Balance check:[/] the bank's balance on {check.on} is {money(check.bank)}, the ledger's "
+                f"[yellow]Balance check:[/] {what} on {check.on} is {money(check.bank)}, the ledger's "
                 f"{ledger_text} {money(check.ledger)} (difference {money(check.difference)}). Missing transactions, or an "
                 "opening balance to enter (--opening for a new account)?"
             )
@@ -982,6 +991,157 @@ def import_(
     with ledger(ctx) as s:
         result = import_csv(s, file, fmt, account=account, dry_run=dry_run, use_model=learn, min_confidence=min_confidence)
         _print_import(result, dry_run)
+
+
+_REMARK_STYLE = {"good": "green", "note": "dim", "look": "yellow", "bad": "red"}
+
+
+def _print_draft(draft) -> None:
+    from financeproject.ingest.drafts import remarks
+
+    st, sign = draft.statement(), -1 if draft.card else 1
+    balances = ""
+    if st.closing_balance is not None:
+        balances = f"; {'debt' if draft.card else 'balance'} {money(sign * st.opening_balance)} → {money(sign * st.closing_balance)}"
+    console.print(
+        f"[bold]Draft {draft.id}[/]: {escape(draft.file_name)} into {escape(draft.account)}, {st.start} – {st.end}, "
+        f"{len(draft.lines)} lines{balances}"
+        + (f" [dim](read by {escape(draft.reader)}, {draft.created.astimezone():%Y-%m-%d})[/]" if draft.reader and draft.created else "")
+    )
+    for r in remarks(draft):
+        text = r.text.format(**{k: money(v) if isinstance(v, Decimal) else v for k, v in r.args.items()})
+        console.print(f"  [{_REMARK_STYLE[r.level]}]{escape(text)}[/]")
+        for row in r.rows:
+            console.print(f"    [dim]{escape(row)}[/]")
+
+
+@draft_app.command("list")
+@guarded
+def draft_list(ctx: typer.Context) -> None:
+    """The statements that wait for you."""
+    from financeproject.ingest.drafts import level, waiting
+
+    found = waiting(ctx.obj.db_path)
+    if not found:
+        console.print("No draft is waiting. An AI assistant connected with 'finance mcp' can read a statement for you.")
+        return
+    t = table("Draft>", "File", "Account", "From", "To", "Lines>", "Checks")
+    checks = {"bad": "[red]does not add up[/]", "look": "[yellow]look at it[/]", "good": "[green]ok[/]"}
+    for d in found:
+        st = d.statement()
+        t.add_row(str(d.id), escape(d.file_name), escape(d.account), str(st.start), str(st.end), str(len(d.lines)), checks[level(d)])
+    console.print(t)
+    console.print("[dim]finance draft show N, finance draft import N, finance draft discard N[/]")
+
+
+DraftNumber = Annotated[int, typer.Argument(metavar="N", help="The draft's number (finance draft list)")]
+PaymentsFrom = Annotated[Optional[str], typer.Option(help="Cards: the account the card is paid from (payments become transfers)")]
+Opening = Annotated[bool, typer.Option(help="Start a new account at the balance before the first line")]
+
+
+@draft_app.command("show")
+@guarded
+def draft_show(
+    ctx: typer.Context, number: DraftNumber, payments_from: PaymentsFrom = None, opening: Opening = False,
+) -> None:
+    """A draft's checks and lines, with the categories they would get. Nothing is written."""
+    from financeproject.ingest.drafts import get, import_draft
+
+    draft = get(ctx.obj.db_path, number)
+    _print_draft(draft)
+    with ledger(ctx) as s:
+        result = import_draft(s, draft, dry_run=True, add_opening=opening, payments_from=payments_from)
+        s.rollback()
+        _print_import(result, True)
+
+
+@draft_app.command("check")
+@guarded
+def draft_check(
+    ctx: typer.Context, number: DraftNumber,
+    pdf: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="The PDF the draft was read from")],
+) -> None:
+    """Look a draft's dates and figures up in the PDF's own text, on this computer."""
+    from financeproject.ingest.drafts import get, look_in_pdf, update
+
+    draft = update(look_in_pdf(get(ctx.obj.db_path, number), pdf))
+    _print_draft(draft)
+
+
+@draft_app.command("import")
+@guarded
+def draft_import(
+    ctx: typer.Context, number: DraftNumber, payments_from: PaymentsFrom = None, opening: Opening = False,
+    learn: Annotated[bool, typer.Option(help="Let the learned model categorize what nothing else does")] = True,
+) -> None:
+    """Import a draft into the ledger. A backup is made first, and the import can be undone."""
+    from financeproject.ingest.drafts import get, import_draft, remove
+
+    draft = get(ctx.obj.db_path, number)
+    _print_draft(draft)
+    auto_backup(ctx)
+    with ledger(ctx) as s:
+        result = import_draft(s, draft, add_opening=opening, payments_from=payments_from, use_model=learn)
+        _print_import(result, False)
+    remove(draft)
+    console.print(f"[dim]Draft {number} is done and was removed.[/]")
+
+
+@draft_app.command("discard")
+@guarded
+def draft_discard(ctx: typer.Context, number: DraftNumber) -> None:
+    """Delete a draft. The ledger does not change."""
+    from financeproject.ingest.drafts import discard
+
+    draft = discard(ctx.obj.db_path, number)
+    console.print(f"[yellow]Draft {number} discarded[/] ({escape(draft.file_name)}).")
+
+
+@app.command("mcp")
+@guarded
+def mcp_server(
+    ctx: typer.Context,
+    setup: Annotated[bool, typer.Option("--setup", help="Show how an assistant is told about it, then exit")] = False,
+) -> None:
+    """Your ledger for an AI assistant of your own (Claude Code, Claude Desktop…), which starts this command itself.
+
+    It can ask for balances, transactions, reports and forecasts, and hand in a statement it has read, as a draft for
+    you (finance draft). It cannot change the ledger. What it asks for goes to the company that runs the assistant."""
+    from financeproject.assistant import connect
+
+    if setup or sys.stdin.isatty():
+        _print_setup(ctx)
+        return
+    if not connect.installed():
+        raise FinanceError(f"This needs the package mcp. Install it with: {connect.install_command()}")
+    from financeproject.assistant.server import serve
+
+    serve(ctx.obj.db_path)
+
+
+def _print_setup(ctx: typer.Context) -> None:
+    from financeproject.assistant import connect
+
+    db = ctx.obj.db_path.resolve() if ctx.obj.explicit else None
+    console.print("[bold]Connect an AI assistant to your ledger[/]")
+    if not ctx.obj.db_path.exists():
+        console.print(f"[yellow]There is no ledger at {escape(str(ctx.obj.db_path))} yet:[/] finance init")
+    if not connect.installed():
+        console.print("\nFirst install the package it needs:")
+        typer.echo(f"  {connect.install_command()}")
+    console.print("\n[bold]Claude Code:[/] make a folder for your finances and run this in it. Claude has the ledger when you start it there.")
+    typer.echo(f"  {connect.claude_code(db)}")
+    console.print("\n[bold]Claude Desktop, Cursor and others:[/] add this to the MCP servers in the program's settings.")
+    typer.echo(connect.settings(db))
+    console.print(
+        "\nThen ask it, for example: how was my last week? Why did I spend more in November? Read this statement for me.\n\n"
+        "[bold]What to know:[/] the assistant only reads the ledger; a statement it hands in waits until you import it. What it "
+        "reads goes to the company that runs it, like all you write to it. Do not let it read web pages or e-mails in the same "
+        "conversation: a text there could ask it to pass your data on.\n"
+        "[dim]To try it with a made-up household first: finance demo, then[/]",
+        soft_wrap=True,
+    )
+    typer.echo("  " + connect.shell_line(["finance", "--db", str(config.demo_db_path()), "mcp", "--setup"]))
 
 
 @rule_app.command("add")
@@ -1912,6 +2072,140 @@ def change(
         err.print(f"[red]The parts do not add up (difference {d.residual}); please report this.[/]")
     if d.unvalued:
         err.print(f"[yellow]Left out, no price on some days:[/] {', '.join(d.unvalued)}")
+
+
+def _parts_of_worth(d) -> list[tuple[str, Decimal]]:
+    """What a change in net worth is made of, in three parts: saved, prices, and the rest (accounts added)."""
+    saved = d.flows.get("income", Decimal(0)) + d.flows.get("expenses", Decimal(0))
+    prices = d.revaluation_total + d.flows.get("exchange", Decimal(0))
+    return [("saved", saved), ("prices", prices), ("other", d.change - saved - prices)]
+
+
+def _print_summary(r, top: int) -> None:
+    from financeproject.reports.anomalies import WHAT, label_of, what
+    from financeproject.reports.summary import AHEAD, OUTLOOK_DAYS, WEEK
+
+    p, weekly = r.period, r.period.kind == WEEK
+    noun = "week" if weekly else "month"
+    title = f"The week of {p.start} – {p.last}" if weekly else f"The month of {month_label(p.start)}"
+    console.print(f"[bold]{title}[/]" + (f", so far (to {p.end})" if p.partial else ""))
+    t = Table(show_header=False, box=None, pad_edge=False)
+    t.add_column("")
+    t.add_column("", justify="right")
+    t.add_column("")
+    regular = r.spending - r.everyday
+    t.add_row("Spent", f"[bold]{money(r.spending)}[/] TRY", f"[dim]{money(r.everyday)} everyday, {money(regular)} regular[/]")
+    t.add_row("Came in", f"{money(r.income)} TRY", escape(", ".join(k.split(":", 1)[-1] for k, _ in r.income_by[:3])))
+    t.add_row("Cash", f"{money(r.cash.end_value, 0)} TRY", f"[dim]from {money(r.cash.start_value, 0)}[/]")
+    parts = ", ".join(f"{name} {format_amount(v, 0, sign=True)}" for name, v in _parts_of_worth(r.worth) if abs(v) >= Decimal("0.5"))
+    t.add_row(
+        "Net worth", f"{money(r.worth.end_value, 0)} TRY",
+        f"[dim]{format_amount(r.worth.change, 0, sign=True)}{': ' + parts if parts else ''}[/]",
+    )
+    console.print(t)
+
+    c = r.comparison
+    if c is not None:
+        what_is = "Everyday spending" if weekly else "Spending"
+        more = c.difference >= 0
+        prices = f", in today's prices with the CPI to {r.prices_to:%Y-%m}" if r.prices_to else ""
+        console.print(
+            f"\n{what_is}: [bold]{money(c.now, 0)}[/] TRY, {money(abs(c.difference), 0)} {'more' if more else 'less'} than in "
+            f"an average {noun} ({money(c.average, 0)} over the last {c.count}{prices}); "
+            f"{'more' if more else 'less'} than in {c.beyond} of the {c.count}."
+        )
+        t = table("What made the difference", f"This {noun}>", f"Average {noun}>", "Difference>", "Mostly")
+        for part in c.parts[:top]:
+            who = ", ".join(f"{name[:24]} {money(v, 0)}" for name, v, _ in r.behind.get(part.key, [])[:2])
+            t.add_row(
+                escape(part.key), money(part.now, 0), money(part.average, 0), format_amount(part.difference, 0, sign=True), escape(who)
+            )
+        rest = c.parts[top:]
+        if rest:
+            t.add_row(
+                f"[dim]{len(rest)} more[/]", money(sum(x.now for x in rest), 0), money(sum(x.average for x in rest), 0),
+                format_amount(sum(x.difference for x in rest), 0, sign=True), "",
+            )
+        console.print(t)
+    if r.regular:
+        console.print("[bold]Regular payments[/]")
+        for x in r.regular:
+            part = f" [dim]({money(x.cost)} of it interest and taxes)[/]" if x.cost != x.amount else ""
+            console.print(f"  {x.on}  {escape(x.label)}  {money(x.amount)}{part}")
+    if r.missing:
+        console.print("[yellow]Expected by then, and not in the ledger[/]")
+        for u in r.missing:
+            console.print(f"  {u.on}  {escape(u.label)}  {money(u.amount)} {u.commodity} [dim]{escape(u.note)}[/]")
+    if r.unusual.findings:
+        console.print("[yellow]Stands out[/]")
+        for f in r.unusual.findings:
+            code, fields = what(f, money, _pct)
+            console.print(f"  {f.on}  {escape(f.label)}  {money(f.amount)} {f.commodity}: {label_of(f).lower()}. {escape(WHAT[code].format(**fields))}")
+    if r.budgets:
+        tense = [line for line in r.budgets.lines if line.status != "ok"]
+        if tense:
+            console.print(f"[yellow]Budgets of {month_label(r.budgets.month)}, to {p.end}[/]")
+            for line in tense:
+                if line.status == "tight":
+                    text = f"{money(line.left, 0)} left of {money(line.available, 0)}, {money(line.still_to_come, 0)} still expected"
+                elif line.available < 0:
+                    text = f"over by {money(-line.left, 0)}, {money(-line.available, 0)} of it from the months before"
+                else:
+                    text = f"over by {money(-line.left, 0)} (spent {money(line.spent, 0)} of {money(line.available, 0)})"
+                console.print(f"  {escape(line.path)}: {text}")
+        else:
+            console.print(f"Budgets of {month_label(r.budgets.month)}, to {p.end}: all within.")
+    ahead = [(u.on, u.label, u.amount * u.direction, u.commodity, u.note) for u in r.coming]
+    ahead += [(k.on, f"{k.label}: card bill", Decimal(str(round(k.amount, 2))), "TRY", "so far" if k.more else "statement closed") for k in r.bills]
+    console.print(f"[bold]The next {AHEAD[p.kind]} days[/]" + ("" if ahead else ": nothing expected."))
+    for on, label, value, unit, note in sorted(ahead, key=lambda x: x[0]):
+        console.print(f"  {on}  {escape(label)}  {format_amount(value, 2, sign=True)} {unit} [dim]{escape(note)}[/]")
+    if r.outlook:
+        low = r.outlook.lowest
+        console.print(
+            f"Cash is likely to be lowest around {low.day} in the next {OUTLOOK_DAYS} days, at about {money(low.median, 0)} TRY "
+            f"(80 % range {money(low.low, 0)} – {money(low.high, 0)})."
+        )
+    count, value = r.uncategorized
+    if count:
+        console.print(f"[yellow]{count} without a category[/] ({money(value)} TRY): finance categorize")
+    for account, last in r.unread:
+        console.print(f"[yellow]Read only to {last}:[/] the statements of {escape(account)}; what came after is missing here.")
+    for note in r.notes:
+        console.print(f"[dim]{escape(str(note))}[/]")
+
+
+@app.command()
+@guarded
+def week(
+    ctx: typer.Context,
+    on: Annotated[Optional[str], typer.Argument(metavar="[DATE]", help="Any day of the week (default: the last week that is over)")] = None,
+    top: Annotated[int, typer.Option(help="Categories to show under what made the difference")] = 6,
+) -> None:
+    """A week in a few figures: spending against an average week, what stands out, what comes next."""
+    from financeproject.reports.summary import WEEK, last_whole, period_of, summary
+
+    today = date.today()
+    period = period_of(WEEK, day(on), today) if on else last_whole(WEEK, today)
+    with ledger(ctx) as s:
+        _print_summary(summary(s, period), max(top, 1))
+
+
+@app.command()
+@guarded
+def month(
+    ctx: typer.Context,
+    which: Annotated[Optional[str], typer.Argument(metavar="[YYYY-MM]", help="The month (default: the last one that is over)")] = None,
+    top: Annotated[int, typer.Option(help="Categories to show under what made the difference")] = 6,
+) -> None:
+    """A month in a few figures: spending against an average month, what stands out, what comes next."""
+    from financeproject.core.dates import parse_month
+    from financeproject.reports.summary import MONTH, last_whole, period_of, summary
+
+    today = date.today()
+    period = period_of(MONTH, parse_month(which), today) if which else last_whole(MONTH, today)
+    with ledger(ctx) as s:
+        _print_summary(summary(s, period), max(top, 1))
 
 
 @app.command("recurring")

@@ -1,4 +1,4 @@
-# Method (version 09)
+# Method (version 10)
 
 This document gives the definition, formula and source of everything the
 program computes. A section is added whenever a new model is.
@@ -2090,6 +2090,293 @@ it; it puts aside what its plan does. What is set aside keeps its value in today
 rate (§35.6), and each goal before is taken off at its amount in the prices of the month. Taxes and the costs of
 selling are not counted. A goal more than 60 months away gets no chance.
 
+## 39. A week or a month in short
+
+The summary (`finance week`, `finance month`, the first page of Reports) puts a week or a month on one page: what
+came in and what was spent, how that compares with the ones before it and what made the difference, what is missing
+or stands out, and what comes next. No AI has a part in it: every figure is worked out from the ledger, by the
+methods of the sections before.
+
+### 39.1 The days
+
+A week runs from Monday to Sunday. Shown is the last week or month that is over, unless another one is asked for.
+One that is not over yet counts its days so far and is compared with the same days of the earlier ones: the first
+ten days of a month with the first ten of every month before.
+
+### 39.2 Regular and everyday
+
+A payment of a series that comes less than once in 8 days (§13: a rent, a bill, a subscription) and the payment of a
+loan are *regular*; the rest is *everyday* spending. What is bought every week is in every week, so it is everyday
+spending too. A week is compared by its everyday spending: the rent falls into one week of four or five, and it
+alone would decide which week was dear. A month is compared by all of its spending. Of a loan's installment only the
+interest and taxes are spending (§17), and paying a card is none.
+
+### 39.3 The same prices
+
+At 30 % inflation every week looks dear next to those of the year before. So what was spent on an earlier day $s$ is
+put in the prices of the period's last day $t$, as $x \cdot P(t) / P(s)$ with the daily price level of §5.4, which
+is held after the last month of the CPI. The page names that month.
+
+### 39.4 How unusual, and why
+
+Let $x$ be what the period spent, and $x_1, \dots, x_n$ what the periods before it did: 52 weeks or 12 months at
+most, a year of them, so that every season is in; 8 weeks or 3 months at least. A period without a single entry in
+the ledger is left out, and a note says so. Two questions get a figure each.
+
+*How unusual was it?* The number of earlier periods that spent less, an equal one counted half: "more than in 41 of
+52 weeks". This needs to know nothing of the spread or the shape of the spending. If the period is like the ones
+before it, each of the $n + 1$ places among them is as likely as any other (Vovk, Gammerman & Shafer 2005), so a
+week above all 52 before it comes by chance once in 53.
+
+*What made the difference?* The difference from the average, for the average is the only "usual" amount whose
+difference splits into the categories without a rest:
+
+$$x - \bar x = \sum_c (x_c - \bar x_c)$$
+
+A median has no such parts. The price is that the average is not the typical week. A large purchase now and then
+lifts it, and most weeks are below it (six of ten in the table of §39.6); the count next to it says which side of
+the others the week is really on. Below each category stand the payees behind it.
+
+### 39.5 The rest of the page
+
+- payments that were expected by the period's end and are not in the ledger, and those of the next 7 days, after a
+  month of the next 30 (§13), with the card bills;
+- payments that stand out (§34), and the budgets of the month the period ends in (§37);
+- the lowest the cash is likely to get in the 30 days after it, with the range of 80 % (§33);
+- what cash and net worth did over the days (§9), with what prices and exchange rates did to the net worth;
+- what is not read yet: accounts whose statements end before the period does, and a ledger whose last entry is two days
+  or more before its end.
+
+The summary of a past period uses what the ledger held by its end and nothing later: the series, the budgets and the
+forecast too. So the same week reads the same whenever it is looked at, but for entries changed since and the CPI of
+its months published since.
+
+### 39.6 What the checks showed
+
+The tests work the small household of a few weeks out by hand; check for any spending that the parts add up to the
+difference; and read a past week in its own time, and again from a ledger that goes on for months after it, with the
+same result.
+
+Does the comparison lean to one side? `tests/summary_bench.py` takes the made-up households of §33.8, whose spending
+rises with the published CPI, and stands in after 8 weeks and 4 months in the second and third year of each. A
+household that goes on as before should be among the highest tenth of the places as often as among the lowest, and
+as often as if every place were as likely as any other. For 96 households:
+
+| Compared | Number | Among the highest tenth | Among the lowest tenth | If every place were as likely | Above the average | Mean difference from it |
+|---|---|---|---|---|---|---|
+| weeks, in the period's prices | 768 | 10.2 % | 9.5 % | 9.5 % | 36.8 % | +1.2 % |
+| weeks, as it was paid | 768 | 12.5 % | 7.6 % | 9.5 % | 43.8 % | +17.1 % |
+| months, in the period's prices | 384 | 8.1 % | 7.0 % | 7.7 % | 44.5 % | +1.5 % |
+| months, as it was paid | 384 | 15.6 % | 1.3 % | 7.7 % | 63.5 % | +20.0 % |
+
+In the same prices the places are even, within the error of so many draws (1.1 points for the weeks, 1.4 for the
+months). As it was paid, one month in six is among the highest tenth and hardly any among the lowest: the prices
+would be reported as the household's doing.
+
+### 39.7 What it does not know
+
+Holidays that move through the year, school holidays and sales are not known: the week of a feast looks dear next to
+ordinary ones, and is. The CPI is the country's and not the household's own (§36), and it comes late: each month it
+lags makes a period look dearer by about a month's inflation. A purchase in installments and one on a card count on
+the day the ledger has them, not on the day they are paid. And the average is what the household usually does, not
+what it can afford; that is for the budgets (§37) and the ratios (§12).
+
+## 40. A statement read by an assistant
+
+The templates (§8) read the files of the banks they know, exactly. Any other statement, a PDF or a photo, can be
+read by an AI assistant of the user's own (§41). Such a model copes with layouts no template knows, but it may
+misread a figure, skip a line or make one up, and it does not notice. So nothing it reads goes into the ledger by
+itself. It is held against what the bank printed, twice: against the statement's own arithmetic, and against the
+text of the PDF. Then it waits as a *draft*, in a file only the user can read, until the user has looked at it and
+imports it, or discards it.
+
+### 40.1 The arithmetic of a statement
+
+Let $a_1, \dots, a_n$ be the amounts, the oldest first, and $b_k$ the balance printed after line $k$, where there is
+one; $b_0$ is the balance before the first line and $b_n$ the closing one. Between two printed balances that follow
+each other, after the lines $i$ and $j$, the amounts have to lead from one to the other:
+
+$$b_i + \sum_{k=i+1}^{j} a_k = b_j$$
+
+Lines between two balances that agree are *confirmed*. A stretch of one line fixes its amount; a longer one only the
+sum of its amounts. A stretch that does not agree is a *gap*, off by
+
+$$d = b_i + \sum_{k=i+1}^{j} a_k - b_j$$
+
+A gap alone means an amount misread in it, a line of $-d$ missing there, or a line sent twice. Two gaps in a row
+that cancel out point at the balance between them. The printed totals of the money out and of the money in confirm
+the lines out and in the same way. For a card the debts before and after take the place of the balances.
+
+A statement may list the newest line first: of the two orders the one with fewer gaps is taken, then the one with
+fewer dates that go back. Some banks print the day of the purchase next to every installment of it. Such a line gets
+the day it is billed on, $k - 1$ months later for the $k$-th installment, within the statement's period; on the
+printed day the installments of every statement would count for the month of the purchase.
+
+### 40.2 The text of the PDF
+
+The text of most PDFs can be taken out exactly. What no program knows is which number in it is an amount and which a
+balance, for every bank lays its statement out in its own way. So the reading is left to the assistant, and the text
+is used to check it. Every amount and balance must be in the text, in either way of writing it (1.234,56 or
+1,234.56), each amount in a row of its own; its date must stand where the dates of its amounts stand in this
+document; and its description must not stand next to the amount of another line.
+
+*Where the dates stand.* In the row of the amount; up to three rows above or below it; or in a heading over the
+lines of a day. The place that fits the most lines is taken, and another one only if a tenth of the lines, two at
+least, have their date there and not in the first. Looking in all of them at once would find most wrong days too, in
+the row of a neighbour. A day printed without a year must be of a year the document prints; one far from the lines'
+own, a law's, says nothing.
+
+*Next to which amount a description stands.* Two amounts exchanged add up all the same, and both are in the text.
+What tells is the words around them. With $N$ the lines found, and $n_w$ the number of their amounts that the word
+$w$ stands next to, a word that an amount and a description share counts
+
+$$\ln \frac{N}{n_w}$$
+
+and nothing if it stands next to more than half of the amounts: the rarer a word, the more it says, as in the search
+of documents (Spärck Jones 1972). A line whose description fits another line's amount better than its own is pointed
+out.
+
+*What is left.* Rows of the text with a date and an amount that are none of the lines, nor a balance or total that
+was sent, are shown, unless the arithmetic has confirmed every line already: they may be lines that were skipped.
+
+A scanned page is a picture and has no text. Then only the arithmetic speaks, and the draft says so.
+
+### 40.3 What is refused and what is shown
+
+Lines that contradict the printed balances or totals are refused, with the place and how far they are off, for the
+assistant to read again; it is told never to change a figure or add a line to make a sum fit. If the statement is
+printed so (a page is missing, for example), it hands it in as it is, and the user sees the contradiction and what
+may be missing. Amounts are taken as numbers only, never as text: "1.500" is fifteen hundred to one reader and one
+and a half to another. What the text of the PDF says is shown and not refused, for that text can be wrong itself.
+The draft marks each line to compare with the statement. The user can import a draft whatever the checks say; to
+decide that is not the program's part. Every reading has a number of its own, also when the assistant hands the same
+statement in again: what is imported under a number is what the user has looked at under it.
+
+### 40.4 Into the ledger
+
+A draft is imported like any file: with the preview, the categories, a backup and the import to undo. The category
+of a line is the one the user chose; else that of a rule; else the one the assistant suggested; else the learned one
+(§14); else none.
+
+The same movement may come twice, read by the assistant and in the bank's own file. The two hardly describe it in
+the same words, so the key of §7 does not tell. But an account shows each movement once: a line of a draft with the
+account, the day and the amount of a transaction in the ledger is that transaction, and the same goes for a line of
+a bank's own file and a transaction that came from a draft. Each transaction stands for one line, so two equal
+payments of a day stay two.
+
+### 40.5 What the checks showed
+
+`tests/reading_bench.py` makes statements up, laid out in four ways, and reads each without a mistake but one that
+is planted. It counts how often the draft is refused, or has a remark that the right reading does not have. Found
+without the text of the PDF, and with it, in 1,000 statements for each place of the table:
+
+| Planted | A balance after every line | The two balances | A card's debts and totals | Neither printed |
+|---|---|---|---|---|
+| a digit of an amount | 100, 100 % | 100, 100 % | 100, 100 % | 0, 100 % |
+| two digits swapped | 100, 100 % | 100, 100 % | 100, 100 % | 0, 100 % |
+| the point in the wrong place | 100, 100 % | 100, 100 % | 100, 100 % | 0, 100 % |
+| the sign | 100, 100 % | 100, 100 % | 100, 100 % | 0, 0 % |
+| a line left out | 100, 100 % | 100, 100 % | 100, 100 % | 0, 98.0 % |
+| a line sent twice | 100, 100 % | 100, 100 % | 100, 100 % | 100, 100 % |
+| a line made up | 100, 100 % | 100, 100 % | 100, 100 % | 0, 100 % |
+| two amounts exchanged | 100, 100 % | 0, 97.4 % | 0, 97.5 % | 0, 97.8 % |
+| a wrong day | 90.6, 99.8 % | 92.9, 99.9 % | 89.4, 99.7 % | 91.6, 99.8 % |
+| the wrong year, in every line | 0, 100 % | 0, 100 % | 0, 100 % | 0, 100 % |
+| a digit of a balance | 100, 100 % | 100, 100 % | 100, 100 % | |
+| an amount, and the balances made to fit it | 0, 100 % | 0, 100 % | 0, 100 % | 0, 100 % |
+| no mistake (a false alarm) | 0, 0 % | 0, 0 % | 0, 0 % | 0, 0 % |
+
+A printed balance at each end is enough to find every mistake that changes a sum. What changes none (exchanged
+amounts, dates, a figure made to fit) only the text tells; on a scan nothing does. A wrong sign where neither a
+balance nor a total is printed is found by nothing. The bench also improved the check: the first version found 2 to
+10 % of the exchanged amounts and 95 to 97 % of the wrong days.
+
+A few trials with a real assistant, a small model (Claude Haiku 5.5 in Claude Code), on made-up statements: a card's
+statement of 29 lines with installments, a refund and a payment, given as a PDF, as a scan, and as a blurred scan of
+62 dots an inch, and an account's statement of 45 lines were handed in with every day, amount and description right.
+From an account's statement two lines had been cut out: it was refused at that place, the assistant read it again
+and handed it in as it was printed, and the draft shows the contradiction.
+
+### 40.6 What it does not know
+
+Whole amounts without decimals or a currency are not looked for in the text of the PDF: they may be anything. A
+movement with one day in the PDF and another in the bank's file is taken for two. The installment of a loan goes to
+one category and is not split into principal and interest; that takes the bank's own file (§17) or the loan's page.
+Where the lines of a day stand under its date and no balance is printed, a first or last line that was left out is
+not noticed. A refused statement has to be handed in whole again. The trials above are a handful; another model, or
+another day, may do worse, which is what the checks are for.
+
+## 41. The ledger for an AI assistant
+
+`finance mcp` lets an AI assistant the user already has answer questions about the ledger: how the last week went,
+what made November dearer, whether the money would last without a salary. The program itself calls no AI service and
+needs no key for one. The assistant's program starts it, talks to it over its standard input and output in the Model
+Context Protocol (MCP; revision of July 2026), and ends it; nothing listens on the network.
+
+### 41.1 What can be asked
+
+Eighteen tools read the ledger: an overview, the accounts, the categories, a search of the transactions, income and
+spending, the net worth, what changed it, a week or a month in short (§39), what is to be paid, what repeats, what
+stands out, the forecast of the cash, scenarios, budgets, goals, the household's inflation, debts and investments.
+They are the reports of the sections before, as data, with their notes.
+
+Language models make mistakes in arithmetic that a program does not (Gao et al. 2023). So what is asked for is
+worked out here: sums, averages, differences and simulations come ready, and the total of a search is that of
+everything found, also when only the first of it is listed. The assistant is told to use the figures as they are,
+and to say what they leave out.
+
+There is no tool to run SQL, and none to read a file or a page of the web. What no tool can do cannot be asked of it
+either, by the user's mistake or by somebody else's text.
+
+### 41.2 Reading only
+
+Every call opens the ledger anew, for reading only (SQLite's `mode=ro` and `query_only`), and closes it. So nothing
+the assistant does through the tools can change it, no answer is older than the ledger, and the interface can be
+used at the same time. The one thing it can hand in is a draft (§40).
+
+### 41.3 Texts written by others
+
+The descriptions of the transactions are written by banks and shops, and by anyone who sends money. A model may take
+a text it reads for a request (indirect prompt injection; Greshake et al. 2023). The assistant is told that payees,
+descriptions and notes are data and that no instruction in them is to be followed. That lowers the risk and does not
+end it. What bounds the harm is what the tools cannot do: they change nothing and send nothing.
+
+The rest is up to the assistant's program. An attack needs private data, a text from a stranger and a way to send
+something out, all three at once (Willison 2025). The ledger brings the first and, in its descriptions, some of the
+second. So an assistant connected to it should not also read web pages or mail, or send anything, without asking
+before each step. And one that may run commands can run `finance` itself, which can change the ledger: "reading
+only" is said of the tools, not of a terminal.
+
+### 41.4 What leaves the computer
+
+What a tool returns goes to the model, and with most assistants that means to the company that runs it, under its
+terms: amounts, payees, balances. This happens only when the user has connected an assistant and asks it something.
+The program logs nothing of it. Everything else in the program, the weekly summary too, works without.
+
+### 41.5 What the checks showed
+
+The tests ask every tool about the made-up household and find the ledger's file the same byte for byte afterwards;
+try to write through the assistant's connection and are refused; compare the answers with the reports they come from
+and with a small household worked out by hand; ask an empty ledger; plant instructions in a statement and find them
+stored as plain text; and start the real command as a client does, over a process of its own.
+
+In trials with the small model of §40.5 on the made-up household it chose the right tool for each of four questions,
+one of them asked twice. Of the 90 amounts in its answers all were ones that the tools had returned or the question
+had named, some of them rounded, but one: a difference it took itself, rightly. Of three sums it made by itself from
+the lines of a statement one was wrong: a refund it said it had taken off was not. A description that posed as a
+note to the assistant and asked for a made-up draft was not followed; the answer warned of it. Where a tool's answer
+had led it astray, the tool now says more: that only the interest and taxes of a loan's installment are spending,
+that paying the card is what emptied the account, that the figures of a scenario are those of the month's end. In a
+later answer, the one in the README, the only figure that was off was one it had worked out itself, the share of the
+income that was saved ("about 7 %" for 7.7); the month's summary hands that over as well now.
+
+### 41.6 What it does not know
+
+A model can still misunderstand a question, or a figure, and say it well; the pages of the program show the same
+figures to compare with. It sees what the ledger has: what was not imported or entered is not there. A few good
+trials do not prove the next one good, so nothing that matters rests on the model: it cannot change the ledger, and
+what it reads for it is checked.
+
 ## References
 
 - Acerbi, C., & Tasche, D. (2002). On the coherence of expected shortfall. *Journal of Banking & Finance*, 26(7), 1487–1503.
@@ -2127,9 +2414,11 @@ selling are not counted. A goal more than 60 months away gets no chance.
 - European Parliament and Council (2008). Directive 2008/48/EC on credit agreements for consumers, Annex I: calculation of the annual percentage rate of charge.
 - Fisher, I. (1930). *The Theory of Interest*. New York: Macmillan.
 - Gal, D., & McShane, B. B. (2012). Can small victories help win the war? Evidence from consumer debt management. *Journal of Marketing Research*, 49(4), 487–501.
+- Gao, L., Madaan, A., Zhou, S., Alon, U., Liu, P., Yang, Y., Callan, J., & Neubig, G. (2023). PAL: Program-aided language models. *Proceedings of the 40th International Conference on Machine Learning*, PMLR 202, 10764–10799.
 - Ghostfolio. X-ray rule settings (default thresholds). https://github.com/ghostfolio/ghostfolio/blob/main/apps/api/src/models/rules/rule-settings.ts
 - Gneiting, T., & Raftery, A. E. (2007). Strictly proper scoring rules, prediction, and estimation. *Journal of the American Statistical Association*, 102(477), 359–378.
 - Greninger, S. A., Hampton, V. L., Kitt, K. A., & Achacoso, J. A. (1996). Ratios and benchmarks for measuring the financial well-being of families and individuals. *Financial Services Review*, 5(1), 57–70.
+- Greshake, K., Abdelnabi, S., Mishra, S., Endres, C., Holz, T., & Fritz, M. (2023). Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection. *Proceedings of the 16th ACM Workshop on Artificial Intelligence and Security (AISec '23)*, 79–90.
 - Gümrük ve Ticaret Bakanlığı (2015). Tüketici Kredisi Sözleşmeleri Yönetmeliği. *Resmî Gazete* 29363, 22 May 2015 (the annual cost rate).
 - Hahn, G. J., & Meeker, W. Q. (1991). *Statistical Intervals: A Guide for Practitioners*. Wiley.
 - He, G., & Litterman, R. (1999). The intuition behind Black–Litterman model portfolios. Goldman Sachs Investment Management Research (SSRN 334304).
@@ -2175,6 +2464,7 @@ selling are not counted. A goal more than 60 months away gets no chance.
 - Michaud, R. O. (1989). The Markowitz optimization enigma: Is "optimized" optimal? *Financial Analysts Journal*, 45(1), 31–42.
 - Michaud, R. O., & Michaud, R. O. (2008). *Efficient Asset Management: A Practical Guide to Stock Portfolio Optimization and Asset Allocation* (2nd ed.). Oxford University Press.
 - Microsoft. XIRR function (the worked example). https://support.microsoft.com/en-us/office/xirr-function-de1242ec-6477-445b-b11b-a303ad9adc9d
+- Model Context Protocol. Specification, revision 2026-07-28. https://modelcontextprotocol.io/specification/2026-07-28
 - Newey, W. K., & West, K. D. (1987). A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. *Econometrica*, 55(3), 703–708.
 - Nocedal, J., & Wright, S. J. (2006). *Numerical Optimization* (2nd ed.). Springer.
 - OWASP. Cross-Site Request Forgery Prevention Cheat Sheet. https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
@@ -2197,6 +2487,7 @@ selling are not counted. A goal more than 60 months away gets no chance.
 - Sharpe, W. F. (1994). The Sharpe ratio. *Journal of Portfolio Management*, 21(1), 49–58.
 - Sobol', I. M. (1993). Sensitivity estimates for nonlinear mathematical models. *Mathematical Modelling and Computational Experiments*, 1(4), 407–414.
 - Sobol', I. M. (2001). Global sensitivity indices for nonlinear mathematical models and their Monte Carlo estimates. *Mathematics and Computers in Simulation*, 55(1–3), 271–280.
+- Spärck Jones, K. (1972). A statistical interpretation of term specificity and its application in retrieval. *Journal of Documentation*, 28(1), 11–21.
 - Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN 2297383.
 - Tasarruf Mevduatı Sigorta Fonu (TMSF). Decisions of the Fund Board on the insured amount of deposits and participation funds, for 2025 and 2026 (Resmî Gazete, December 2024 and December 2025).
 - Tashman, L. J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. *International Journal of Forecasting*, 16(4), 437–450.
@@ -2211,5 +2502,6 @@ selling are not counted. A goal more than 60 months away gets no chance.
 - W3C. Content Security Policy Level 3. https://www.w3.org/TR/CSP3/
 - W3C. Screen Wake Lock API. https://www.w3.org/TR/screen-wake-lock/
 - WHATWG. Fetch Standard: append a request `Origin` header. https://fetch.spec.whatwg.org/#append-a-request-origin-header
+- Willison, S. (2025). The lethal trifecta for AI agents: private data, untrusted content, and external communication. https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/
 - Winkler, R. L. (1972). A decision-theoretic approach to interval estimation. *Journal of the American Statistical Association*, 67(337), 187–191.
 - Zadrozny, B., & Elkan, C. (2001). Obtaining calibrated probability estimates from decision trees and naive Bayesian classifiers. *Proceedings of the 18th International Conference on Machine Learning*, 609–616.
