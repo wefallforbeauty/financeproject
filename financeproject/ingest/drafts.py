@@ -69,7 +69,8 @@ REMARKS = {
     "some_in_sum": (NOTE, "The printed balances and totals agree with {confirmed} of the {count} amounts; the others are in no sum."),
     "none_confirmed": (LOOK, "No balance or total confirms the amounts: compare them with the statement."),
     "no_sum": (NOTE, "No balance or total is printed that would show a wrong sign or a missing line."),
-    "gap": (BAD, "Line {lines}: from {start} the amounts lead to {reached}, but {end} is printed."),
+    "gap": (BAD, "Line {lines}: from {start} the amounts lead to {reached}, but {end} is printed. A line of {missing} may be missing there, or a figure was misread."),
+    "gap_balance": (BAD, "Line {lines}: from {start} the amounts lead to {reached}, but {end} is printed. The balance of line {line} looks misread."),
     "out_total": (BAD, "The money out adds up to {lines_total}, but the printed total is {printed}."),
     "in_total": (BAD, "The money in adds up to {lines_total}, but the printed total is {printed}."),
     "in_text": (GOOD, "Every date and figure is in the PDF's own text."),
@@ -433,8 +434,10 @@ def remarks(draft: Draft) -> list[Remark]:
 
     for gap in r.gaps:
         where = numbers([gap.first]) if gap.first >= gap.last else f"{gap.first + 1}–{gap.last + 1}"
-        out.append(Remark("gap", {
+        misread = r.misread_balance(gap)
+        out.append(Remark("gap" if misread is None else "gap_balance", {
             "lines": where, "start": sign * gap.start, "reached": sign * (gap.start + gap.lines), "end": sign * gap.end,
+            **({"missing": -gap.difference} if misread is None else {"line": misread + 1}),
         }))
     if not r.out_agrees:
         out.append(Remark("out_total", {"lines_total": -r.out_lines, "printed": -r.out_total}))

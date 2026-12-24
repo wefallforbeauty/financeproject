@@ -521,7 +521,7 @@ def summary(
         return [
             tidy(
                 date=x.on, payee=x.label, category=x.category, amount=number(x.amount),
-                interest_and_taxes=number(x.cost) if x.cost != x.amount else None,
+                counted_as_spending=number(x.cost) if x.cost != x.amount else None,
             )
             for x in rows
         ]
@@ -544,7 +544,13 @@ def summary(
             month=_month(r.budgets.month), not_within=[_budget(line) for line in r.budgets.lines if line.status != OK],
             within=sum(1 for line in r.budgets.lines if line.status == OK),
         ) if r.budgets else None,
-        cash=tidy(at_the_end=number(r.cash.end_value), change=number(r.cash.change)),
+        cash=tidy(
+            at_the_end=number(r.cash.end_value), change=number(r.cash.change),
+            of_it=tidy(**{
+                **{FLOWS.get(name, name): number(total) for name, total in r.cash.flows.items() if total},
+                "exchange rates": number(r.cash.revaluation_total) or None,
+            }),
+        ),
         net_worth=tidy(
             at_the_end=number(r.worth.end_value), change=number(r.worth.change), by_prices_and_exchange_rates=number(r.worth.revaluation_total),
         ),
@@ -555,7 +561,11 @@ def summary(
         ) if r.outlook else None,
         without_a_category=tidy(count=count, amount=number(value)) if count else None,
         statements_read_only_to={account: last for account, last in r.unread},
-        notes=[str(n) for n in r.notes],
+        notes=[
+            *(["Of a loan's installment only the interest and taxes are spending; the rest pays back the debt."]
+              if any(x.cost != x.amount for x in r.regular) else []),
+            *(str(n) for n in r.notes),
+        ],
     )
 
 

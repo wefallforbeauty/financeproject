@@ -121,7 +121,16 @@ def test_a_misread_line_is_refused_with_its_place(books):
         prepare(books, sent([replace(x, amount=-x.amount) for x in LINES]), LEDGER, today=TODAY)
     # its reader looked again, and it is printed so: the user is told
     draft = prepare(books, sent(wrong), LEDGER, today=TODAY, mismatch=True)
-    assert [r.level for r in remarks(draft)][:2] == [BAD, BAD] and str(remarks(draft)[0]) == "Line 2: from 45000.00 the amounts lead to 30000.00, but 3000.00 is printed."
+    assert [r.level for r in remarks(draft)][:2] == [BAD, BAD]
+    assert str(remarks(draft)[0]) == "Line 2: from 45000.00 the amounts lead to 30000.00, but 3000.00 is printed. The balance of line 2 looks misread."
+    # what may be missing has the sign its line would have, on a card too, where the debt is printed without one
+    draft = prepare(books, sent([*LINES[:2], *LINES[3:]]), LEDGER, today=TODAY, mismatch=True)
+    assert str(remarks(draft)[0]) == (
+        "Line 3: from 30000.00 the amounts lead to 28749.60, but 27499.20 is printed. A line of -1250.40 may be missing there, or a figure was misread."
+    )
+    on_card = [line(3, "MARKET", -200), line(5, "CAFE", -50)]
+    draft = prepare(books, sent(on_card, CARD, opening=D(1000), closing=D(1330)), LEDGER, today=TODAY, mismatch=True)
+    assert "from 1000.00 the amounts lead to 1250.00, but 1330.00 is printed. A line of -80.00 may be missing there" in str(remarks(draft)[0])
 
 
 @pytest.mark.parametrize(

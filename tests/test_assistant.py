@@ -359,6 +359,8 @@ def test_a_month_in_short(books):
     week = ask(books, summary)
     assert week["week"] == "2026-10-05 to 2026-10-11" and "so_far_to" not in week
     assert [(p["date"], p["what"], p["amount"]) for p in week["next_7_days"]] == [("2026-10-14", "MARKET", -1000.0)]
+    # paying the card empties the account without being spending: the answer says where the money went
+    assert week["cash"]["change"] == -4730.0 and week["cash"]["of_it"] == {"spending": -730.0, "card payments": -4000.0}
     now = ask(books, summary, day=TODAY)
     assert now["so_far_to"] == "2026-10-14" and now["spending"] == 1000.0 and "next_7_days" not in now
 
@@ -404,6 +406,14 @@ def test_budgets_goals_and_debts_of_the_demo(demo):
     assert all(0 <= x["chance_percent"] <= 100 and x["counts"] in ("savings", "net worth") for x in g)
     loan = next(x for x in ask(demo, debts, DEMO_DAY)["debts"] if "installments_left" in x)
     assert loan["still_to_pay"] > loan["owed"] and loan["next_installment"]["date"] > "2026-12"
+
+
+def test_what_of_a_loan_installment_is_spending(demo):
+    r = ask(demo, summary, DEMO_DAY, day=DEMO_DAY)
+    (loan,) = [p for p in r["regular_payments"] if "counted_as_spending" in p]
+    assert 0 < loan["counted_as_spending"] < loan["amount"] and "pays back the debt" in r["notes"][0]
+    assert sum(p.get("counted_as_spending", p["amount"]) for p in r["regular_payments"]) == pytest.approx(r["regular_payments_total"], abs=0.01)
+    assert r["cash"]["change"] == pytest.approx(sum(r["cash"]["of_it"].values()), abs=0.02)
 
 
 def test_a_scenario_is_the_report_s(demo):

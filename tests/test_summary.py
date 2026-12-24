@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+import summary_bench as bench
 from hypothesis import given
 from hypothesis import strategies as st
 from typer.testing import CliRunner
@@ -163,6 +164,19 @@ def test_earlier_spending_is_put_in_the_same_prices(session):
     average = (sum(1000 * end / level(d) for d in markets) + 300 * end / level(date(2026, 4, 10))) / 14
     assert r.comparison.average == pytest.approx(average) and average > 1021.43
     assert r.comparison.now == 1600 and r.prices_to == max(index) and r.notes == []
+
+
+def test_the_comparison_leans_to_no_side():
+    """tests/summary_bench.py on a few households; docs/METHOD.md §39 has the table of many more."""
+    found = bench.run(range(3), weeks=6, months=3)
+    for kind, count in ((WEEK, 18), (MONTH, 9)):
+        level, paid = found[kind, bench.PRICES], found[kind, bench.AS_PAID]
+        assert len(level) == len(paid) == count and all(0 <= rank <= n for rank, n, _ in level + paid)
+        # rising prices make every week and month look dear, unless earlier spending is put in the same prices
+        assert all(a[2] < b[2] and a[0] <= b[0] for a, b in zip(level, paid))
+    assert bench.places([(k, 52, 0.0) for k in range(53)]) == pytest.approx(
+        {"highest": 5 / 53, "lowest": 5 / 53, "even": 5 / 53, "over": 0.0, "difference": 0.0}
+    )
 
 
 def test_a_week_that_is_not_over_and_weeks_without_entries(session):

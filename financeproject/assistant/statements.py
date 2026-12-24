@@ -104,9 +104,9 @@ def draft_statement(
     the user looks at the draft and imports it.
 
     Copy every line and every figure as it is printed, in the printed order. Compute nothing, leave nothing out, and leave a
-    field empty when it is not printed. Never change a figure to make a sum fit. Write amounts as numbers with a decimal
-    point: 1.234,56 is 1234.56. A card's debt, balances and totals are written without a sign, as they are printed; only an
-    overdrawn account has a negative balance.
+    field empty when it is not printed. Never change a figure or add a line to make a sum fit. Write amounts as numbers with
+    a decimal point: 1.234,56 is 1234.56. A card's debt, balances and totals are written without a sign, as they are
+    printed; only an overdrawn account has a negative balance.
 
     The amounts are then compared with the printed balances and totals. If they contradict each other, nothing is saved and
     the answer says where to read again. Give every balance and total that is printed: without them nothing can be checked."""
@@ -209,6 +209,7 @@ def refusal(error: DraftError) -> str:
         return f"Nothing was saved:\n{places}"
     return (
         f"Nothing was saved, for the figures contradict each other:\n{places}\n"
-        "Read these places of the statement again and hand the whole statement in once more. Do not change a figure to make "
-        "a sum fit: if it is printed like this, hand it in as it is with accept_mismatch=true, and the user sees the difference."
+        "Read these places of the statement again and hand the whole statement in once more. Do not change a figure or add a "
+        "line to make a sum fit: if it is printed like this, hand it in as it is with accept_mismatch=true, and the user sees "
+        "the difference."
     )
