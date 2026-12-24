@@ -25,7 +25,7 @@ from decimal import ROUND_DOWN, Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from financeproject.core.dates import add_months, month_start
+from financeproject.core.dates import add_months, month_start, on_day
 from financeproject.core.kinds import LIABILITY
 from financeproject.core.money import quantum
 from financeproject.errors import LedgerError
@@ -136,15 +136,41 @@ def not_billed(session: Session, month: date, on: date | None = None) -> dict[st
     return dict(out)
 
 
+def billed_after(amount: Decimal, count: int, first_due: date, purchased: date, on: date) -> Decimal:
+    """What of a purchase in installments the card bills after ``on``: every installment is billed on the purchase's
+    day of its month (the first in the month of ``first_due``)."""
+    return sum(
+        (
+            part for k, part in enumerate(split_amount(amount, count))
+            if on_day(add_months(month_start(first_due), k), purchased.day) > on
+        ),
+        Decimal(0),
+    )
+
+
+def not_billed_by(session: Session, card: Account, on: date) -> Decimal:
+    """What the ledger owes on ``card`` that its statement of the day ``on`` has not billed yet: the later installments
+    of the purchases made by then."""
+    return sum(
+        (
+            billed_after(p.total, p.count, p.first_due, p.transaction.date, on)
+            for p in plans(session) if p.account_id == card.id and p.transaction.date <= on
+        ),
+        Decimal(0),
+    )
+
+
 def matching_plan(
-    session: Session, card: Account, total: Decimal, count: int, purchased: date, days: int = 7
+    session: Session, card: Account, total: Decimal, count: int, purchased: date, days: int = 7,
+    slack: Decimal = Decimal(0),
 ) -> InstallmentPlan | None:
     """The card's plan for a purchase of ``total`` in ``count`` installments made within ``days`` of
-    ``purchased`` (the closest one), as a card list shows it month after month."""
+    ``purchased`` (the closest one), as a card list shows it month after month. ``slack``: how far off the
+    total may be, when it is worked out from one installment."""
     found = [
         p
         for p in plans(session)
-        if p.account_id == card.id and p.count == count and p.total == total
+        if p.account_id == card.id and p.count == count and abs(p.total - total) <= slack
         and abs((p.transaction.date - purchased).days) <= days
     ]
     return min(found, key=lambda p: abs((p.transaction.date - purchased).days), default=None)

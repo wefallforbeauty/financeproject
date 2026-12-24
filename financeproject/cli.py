@@ -123,6 +123,7 @@ basket_app = typer.Typer(
 )
 budget_app = typer.Typer(help="Monthly budgets of categories: this month's, set one, remove one, suggestions.")
 goal_app = typer.Typer(help="Goals: an amount by a month, what is there for it, and the chance of reaching it.")
+draft_app = typer.Typer(help="Statements an AI assistant read for you: look at one, import it, or discard it.", no_args_is_help=True)
 for sub, name in (
     (account_app, "account"),
     (txn_app, "txn"),
@@ -136,6 +137,7 @@ for sub, name in (
     (basket_app, "basket"),
     (budget_app, "budget"),
     (goal_app, "goal"),
+    (draft_app, "draft"),
 ):
     app.add_typer(sub, name=name)
 
@@ -862,6 +864,11 @@ def _print_import(result, dry_run: bool) -> None:
             f"{n} transaction{'s' if n != 1 else ''} without a category {'would become' if dry_run else 'became'} "
             f"{'transfers' if n != 1 else 'a transfer'}: the other side is in this file"
         )
+    if n := result.alike:
+        notes.append(
+            f"{n} line{'s' if n != 1 else ''} the ledger has in other words (the same day and amount), from "
+            "a draft, the bank's own file or by hand"
+        )
     if result.older_installments:
         n = result.older_installments
         notes.append(
@@ -881,11 +888,12 @@ def _print_import(result, dry_run: bool) -> None:
     check = result.balance_check
     if check is not None:
         ledger_text = "would be" if check.predicted else "is"
+        what = "the debt on the card's statement" if check.card else "the bank's balance"
         if check.ok:
-            console.print(f"[green]Balance check:[/] the bank's balance on {check.on} is {money(check.bank)}; the ledger's {ledger_text} the same.")
+            console.print(f"[green]Balance check:[/] {what} on {check.on} is {money(check.bank)}; the ledger's {ledger_text} the same.")
         else:
             err.print(
-                f"[yellow]Balance check:[/] the bank's balance on {check.on} is {money(check.bank)}, the ledger's "
+                f"[yellow]Balance check:[/] {what} on {check.on} is {money(check.bank)}, the ledger's "
                 f"{ledger_text} {money(check.ledger)} (difference {money(check.difference)}). Missing transactions, or an "
                 "opening balance to enter (--opening for a new account)?"
             )
@@ -982,6 +990,116 @@ def import_(
     with ledger(ctx) as s:
         result = import_csv(s, file, fmt, account=account, dry_run=dry_run, use_model=learn, min_confidence=min_confidence)
         _print_import(result, dry_run)
+
+
+_REMARK_STYLE = {"good": "green", "note": "dim", "look": "yellow", "bad": "red"}
+
+
+def _print_draft(draft) -> None:
+    from financeproject.ingest.drafts import remarks
+
+    st, sign = draft.statement(), -1 if draft.card else 1
+    balances = ""
+    if st.closing_balance is not None:
+        balances = f"; {'debt' if draft.card else 'balance'} {money(sign * st.opening_balance)} → {money(sign * st.closing_balance)}"
+    console.print(
+        f"[bold]Draft {draft.id}[/]: {escape(draft.file_name)} into {escape(draft.account)}, {st.start} – {st.end}, "
+        f"{len(draft.lines)} lines{balances}"
+        + (f" [dim](read by {escape(draft.reader)}, {draft.created.astimezone():%Y-%m-%d})[/]" if draft.reader and draft.created else "")
+    )
+    for r in remarks(draft):
+        text = _remark_text(r)
+        console.print(f"  [{_REMARK_STYLE[r.level]}]{escape(text)}[/]")
+
+
+def _remark_text(remark) -> str:
+    """A remark on a draft with its amounts in the chosen number format."""
+    from financeproject.ingest.drafts import REMARKS
+
+    args = {k: money(v) if isinstance(v, Decimal) else v for k, v in remark.args.items()}
+    return REMARKS[remark.code][1].format(**args)
+
+
+@draft_app.command("list")
+@guarded
+def draft_list(ctx: typer.Context) -> None:
+    """The statements that wait for you."""
+    from financeproject.ingest.drafts import remarks, waiting
+
+    found = waiting(ctx.obj.db_path)
+    if not found:
+        console.print("No draft is waiting. An AI assistant connected with 'finance mcp' can read a statement for you.")
+        return
+    t = table("Draft>", "File", "Account", "From", "To", "Lines>", "Checks")
+    for d in found:
+        st, levels = d.statement(), {r.level for r in remarks(d)}
+        checks = "[red]does not add up[/]" if "bad" in levels else "[yellow]look at it[/]" if "look" in levels else "[green]ok[/]"
+        t.add_row(str(d.id), escape(d.file_name), escape(d.account), str(st.start), str(st.end), str(len(d.lines)), checks)
+    console.print(t)
+    console.print("[dim]finance draft show N, finance draft import N, finance draft discard N[/]")
+
+
+DraftNumber = Annotated[int, typer.Argument(metavar="N", help="The draft's number (finance draft list)")]
+PaymentsFrom = Annotated[Optional[str], typer.Option(help="Cards: the account the card is paid from (payments become transfers)")]
+Opening = Annotated[bool, typer.Option(help="Start a new account at the balance before the first line")]
+
+
+@draft_app.command("show")
+@guarded
+def draft_show(
+    ctx: typer.Context, number: DraftNumber, payments_from: PaymentsFrom = None, opening: Opening = False,
+) -> None:
+    """A draft's checks and lines, with the categories they would get. Nothing is written."""
+    from financeproject.ingest.drafts import get, import_draft
+
+    draft = get(ctx.obj.db_path, number)
+    _print_draft(draft)
+    with ledger(ctx) as s:
+        result = import_draft(s, draft, dry_run=True, add_opening=opening, payments_from=payments_from)
+        s.rollback()
+        _print_import(result, True)
+
+
+@draft_app.command("check")
+@guarded
+def draft_check(
+    ctx: typer.Context, number: DraftNumber,
+    pdf: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="The PDF the draft was read from")],
+) -> None:
+    """Look a draft's dates and figures up in the PDF's own text, on this computer."""
+    from financeproject.ingest.drafts import get, look_in_pdf, save
+
+    draft = save(look_in_pdf(get(ctx.obj.db_path, number), pdf), replaces=number)
+    _print_draft(draft)
+
+
+@draft_app.command("import")
+@guarded
+def draft_import(
+    ctx: typer.Context, number: DraftNumber, payments_from: PaymentsFrom = None, opening: Opening = False,
+    learn: Annotated[bool, typer.Option(help="Let the learned model categorize what nothing else does")] = True,
+) -> None:
+    """Import a draft into the ledger. A backup is made first, and the import can be undone."""
+    from financeproject.ingest.drafts import discard, get, import_draft
+
+    draft = get(ctx.obj.db_path, number)
+    _print_draft(draft)
+    auto_backup(ctx)
+    with ledger(ctx) as s:
+        result = import_draft(s, draft, add_opening=opening, payments_from=payments_from, use_model=learn)
+        _print_import(result, False)
+    discard(ctx.obj.db_path, number)
+    console.print(f"[dim]Draft {number} is done and was removed.[/]")
+
+
+@draft_app.command("discard")
+@guarded
+def draft_discard(ctx: typer.Context, number: DraftNumber) -> None:
+    """Delete a draft. The ledger does not change."""
+    from financeproject.ingest.drafts import discard
+
+    draft = discard(ctx.obj.db_path, number)
+    console.print(f"[yellow]Draft {number} discarded[/] ({escape(draft.file_name)}).")
 
 
 @rule_app.command("add")

@@ -37,13 +37,19 @@ again adds nothing twice:
 - without it: a hash of the account, date, amount and description;
 - in both cases with the row's occurrence number among identical rows.
 
+A statement an assistant read (``ingest.drafts``) may word a line differently
+from the bank's own files, so its rows are also compared by day and amount: a
+transaction of the account with the same ones, that is no other row's, is the
+same movement. Later the bank's files are compared with those transactions in
+the same way.
+
 If any row is invalid, nothing is written and all errors are listed.
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -71,7 +77,9 @@ from financeproject.ledger.history import (
     log_change,
 )
 from financeproject.ledger.installments import (
+    billed_after,
     matching_plan,
+    not_billed_by,
     record_installment_purchase,
 )
 from financeproject.ledger.loans import loan_by_reference, owed, record_payment
@@ -86,14 +94,19 @@ from financeproject.ledger.models import (
 )
 from financeproject.ledger.queries import account_balance
 from financeproject.ledger.transactions import (
+    OPENING_SOURCE,
     Leg,
     add_transaction,
     move_posting,
     opening_balance,
+    signed_balance,
 )
 
 HOW_FILE, HOW_UNCATEGORIZED, HOW_LOAN, HOW_USER = "file", "uncategorized", "loan", "chosen"
 HOW_INSTALLMENT, HOW_TRANSFER, HOW_PAYMENT = "installment", "transfer", "card payment"
+HOW_SUGGESTED, HOW_ALIKE = "suggested", "same day and amount as"
+DRAFT_SOURCE = "assistant:"
+"""How the source of a transaction begins when its line was read by an assistant."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +133,8 @@ class Row:
     """The transaction that already holds this row (an installment of a purchase in the ledger)."""
     how: str = HOW_FILE
     """How the row's own ``counter_account`` was chosen, as the preview shows it."""
+    suggestion: str | None = None
+    """The counter account the reader of the line suggests: taken when no rule says otherwise."""
 
 
 def import_key(account_path: str, row: Row, occurrence: int) -> str:
@@ -146,13 +161,14 @@ class PreviewRow:
 
 @dataclass(frozen=True)
 class BalanceCheck:
-    """The bank's closing balance against the ledger's balance on the same day."""
+    """The bank's closing balance against the ledger's balance on the same day; for a card, what is owed on it."""
 
     on: date
     bank: Decimal
     ledger: Decimal
     predicted: bool
     """True on a dry run: the ledger balance is what it would be after the import."""
+    card: bool = False
 
     @property
     def difference(self) -> Decimal:
@@ -172,7 +188,7 @@ class ImportResult:
     errors: list[str] = field(default_factory=list)
     written: bool = False
     opening: tuple[date, Decimal] | None = None
-    """The opening balance taken from a statement (added, or to be added on a dry run)."""
+    """The opening balance taken from a statement (added, or to be added on a dry run); a debt has no sign."""
     balance_check: BalanceCheck | None = None
     completed: list[tuple[date, Decimal]] = field(default_factory=list)
     """Lines that were the other side of a transaction without a category, which became the transfer: its day, and the
@@ -223,6 +239,12 @@ class ImportResult:
         """Transfers the ledger already had from the other account."""
         return sum(1 for r in self.rows if r.duplicate and r.how.startswith(HOW_TRANSFER)) - len(self.completed)
 
+    @property
+    def alike(self) -> int:
+        """Lines the ledger already had in other words: read by an assistant once, and once from the bank's file or
+        entered by hand."""
+        return sum(1 for r in self.rows if r.duplicate and r.how.startswith(HOW_ALIKE))
+
 
 def _check_loan_row(session: Session, loan: Loan, row: Row) -> None:
     """Refuse an installment line the loan's start in the ledger cannot take."""
@@ -258,6 +280,49 @@ class _Entry:
         )
 
 
+def _suggested(session: Session, row: Row, account: Account, commodity: str) -> Account | None:
+    """The account a row's reader suggests, if the ledger (still) has it and it can be the row's other side."""
+    if row.suggestion is None:
+        return None
+    try:
+        found = find_account(session, row.suggestion)
+    except FinanceError:
+        return None
+    if row.installments is not None and found.type != EXPENSE:
+        return None
+    return found if found.id != account.id and found.commodity_code in (None, commodity) else None
+
+
+def _mark_alike(session: Session, entries: list[_Entry], drafted: bool, taken: set[int]) -> set[int]:
+    """Mark the rows that the ledger has in other words, and return their transactions. An account shows each movement
+    once, so a transaction of the same day and amount on it, which is no other row's (``taken``), is the same movement.
+    The rows of a draft are compared with everything, those of the bank's own files with what came from a draft."""
+    if not entries:
+        return set()
+    query = (
+        select(Transaction.id, Transaction.date, Posting.account_id, Posting.amount)
+        .join(Posting, Posting.transaction_id == Transaction.id)
+        .where(
+            Posting.account_id.in_({e.account.id for e in entries}), Transaction.source != OPENING_SOURCE,
+            Transaction.date >= min(e.row.date for e in entries), Transaction.date <= max(e.row.date for e in entries),
+        )
+        .order_by(Transaction.id)
+    )
+    if not drafted:
+        query = query.where(Transaction.source.startswith(DRAFT_SOURCE))
+    there: dict[tuple, list[int]] = defaultdict(list)
+    for number, on, account_id, amount in session.execute(query):
+        if number not in taken:
+            there[account_id, on, amount].append(number)
+    found = set()
+    for e in entries:
+        if same := there.get((e.account.id, e.row.date, e.row.amount)):
+            number = same.pop(0)
+            found.add(number)
+            e.duplicate, e.how = True, f"{HOW_ALIKE} #{number}"
+    return found
+
+
 def import_rows(
     session: Session,
     rows: list[Row],
@@ -272,12 +337,14 @@ def import_rows(
     min_confidence: float = learn.DEFAULT_MIN_CONFIDENCE,
     opening: tuple[date, Decimal] | None = None,
     overrides: dict[int, str] | None = None,
+    drafted: bool = False,
 ) -> ImportResult:
     """Categorize, check and (unless ``dry_run`` or any row is invalid) write ``rows``.
 
     ``account`` is used for rows without one. ``opening`` adds an opening
     balance to ``account`` in the same all-or-nothing step. ``overrides`` maps
     line numbers to the counter accounts chosen for them (in a preview).
+    ``drafted``: an assistant read them.
     """
     result = ImportResult(Path(path), source, errors=list(errors or []), opening=opening)
     overrides = overrides or {}
@@ -287,6 +354,7 @@ def import_rows(
     uncategorized_expense = find_account(session, UNCATEGORIZED_EXPENSE)
     uncategorized_income = find_account(session, UNCATEGORIZED_INCOME)
     seen: Counter[tuple] = Counter()
+    taken: set[int] = set()
     entries: list[_Entry | PreviewRow] = []
 
     for row in rows:
@@ -308,7 +376,10 @@ def import_rows(
             base = (acc.id, row.date, row.amount.normalize(), identity)
             seen[base] += 1
             key = import_key(acc.path, row, seen[base])
-            duplicate = session.scalar(select(Transaction.id).where(Transaction.import_key == key)) is not None
+            known = session.scalar(select(Transaction.id).where(Transaction.import_key == key))
+            duplicate = known is not None
+            if duplicate:
+                taken.add(known)
             if row.loan_id is not None:
                 loan = session.get(Loan, row.loan_id)
                 if not duplicate:
@@ -321,6 +392,8 @@ def import_rows(
                 counter, how = find_account(session, row.counter_account), row.how
             elif rule := match(rules, " ".join(filter(None, [row.description, row.payee])), {acc.id}, commodity):
                 counter, how = rule.account, f"rule #{rule.rule_id}"
+            elif (suggested := _suggested(session, row, acc, commodity)) is not None:
+                counter, how = suggested, HOW_SUGGESTED
             elif (
                 model is not None
                 and (guess := model.guess(row.description, row.payee, acc.id, row.amount)) is not None
@@ -341,8 +414,9 @@ def import_rows(
         except FinanceError as exc:
             result.errors.append(f"line {row.line}: {exc}")
 
+    alike = _mark_alike(session, [e for e in entries if isinstance(e, _Entry) and not e.duplicate], drafted, taken)
     moving = [(e, e.movement) for e in entries if isinstance(e, _Entry) and e.movement is not None]
-    sides = {id(moving[i][0]): side for i, side in pair(session, [m for _, m in moving]).items()}
+    sides = {id(moving[i][0]): side for i, side in pair(session, [m for _, m in moving], alike).items()}
     pending: list[_Entry] = []
     waited: list[tuple[Posting, Account]] = []
     for e in entries:
@@ -554,14 +628,25 @@ def _card_installment(session: Session, card: Account, line: StatementLine, row:
     plan (first installment), or the installment alone (purchase made before the ledger)."""
     number, count = line.installment, line.installment_count
     purchased = line.purchase_date or same_day_months_later(line.date, -(number - 1))
-    plan = matching_plan(session, card, line.purchase_total, count, purchased)
+    total, slack = line.purchase_total, Decimal(0)
+    if total is None:
+        # only "3/6" is printed: equal installments, but for the kuruş that the first may have more than the others
+        total, slack = -line.amount * count, Decimal(count * (count - 1)).scaleb(-2)
+    plan = matching_plan(session, card, total, count, purchased, slack=slack)
     if plan is not None:
         return replace(row, installment=number, installments=count, covered_by=plan.transaction_id), False
     if number == 1:
         first = month_start(line.date)
-        return replace(row, date=purchased, amount=-line.purchase_total, installments=count, first_due=first), False
-    note = f"Installment {number}/{count} of a purchase of {line.purchase_total} on {purchased}"
+        return replace(row, date=purchased, amount=-total, installments=count, first_due=first), False
+    note = f"Installment {number}/{count} of a purchase of {total} on {purchased}"
     return replace(row, note=note), True
+
+
+def _to_be_billed(rows: list[Row], result: ImportResult, on: date) -> Decimal:
+    """The installments of the purchases among ``rows``, to be booked in full, that the card bills after ``on``."""
+    new = {r.line for r in result.rows if not r.duplicate}
+    bought = (r for r in rows if r.line in new and r.installments is not None and r.covered_by is None and r.date <= on)
+    return sum((billed_after(-r.amount, r.installments, r.first_due, r.date, on) for r in bought), Decimal(0))
 
 
 def import_statement(
@@ -604,7 +689,7 @@ def import_statement(
             raise FinanceError("This statement has no balances, so no opening balance can be taken from it.")
         if has_postings(session, acc):
             raise FinanceError(f"{acc.path} already has transactions; an opening balance from the statement would count them twice.")
-        opening = (statement.start, statement.opening_balance)
+        opening = (statement.start, signed_balance(acc, statement.opening_balance))
     rows = []
     unknown_loans: Counter[str] = Counter()
     older: set[int] = set()
@@ -623,8 +708,9 @@ def import_statement(
             reference=line.reference,
             loan_id=loan.id if loan else None,
             installment=line.installment if loan else None,
+            suggestion=line.category,
         )
-        if line.kind == "installment" and line.purchase_total is not None:
+        if line.kind == "installment" and line.installment_count is not None and line.amount < 0:
             row, is_older = _card_installment(session, acc, line, row)
             if is_older:
                 older.add(i)
@@ -643,6 +729,7 @@ def import_statement(
         min_confidence=min_confidence,
         opening=opening,
         overrides=overrides,
+        drafted=statement.drafted,
     )
     result.unknown_loans = dict(unknown_loans)
     result.older_installments = sum(1 for r in result.rows if not r.duplicate and r.line in older)
@@ -658,6 +745,11 @@ def import_statement(
             ledger += sum((r.amount for r in result.rows if not r.duplicate and r.date <= on), Decimal(0))
             ledger += sum((amount for day, amount in result.completed if day <= on), Decimal(0))
             if opening is not None and opening[0] <= on:
-                ledger += opening[1]
-        result.balance_check = BalanceCheck(on, statement.closing_balance, ledger, not result.written)
+                ledger += signed_balance(acc, opening[1])
+        if statement.card:  # the ledger owes a purchase in installments whole, the statement what it has billed of it
+            ledger += not_billed_by(session, acc, on)
+            if not result.written:
+                ledger += _to_be_billed(rows, result, on)
+        bank = signed_balance(acc, statement.closing_balance)
+        result.balance_check = BalanceCheck(on, bank, signed_balance(acc, ledger), not result.written, statement.card)
     return result
