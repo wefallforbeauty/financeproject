@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -219,27 +219,16 @@ def _amounts_meant(text: str) -> set[Decimal]:
     return out
 
 
-def find_transactions(
-    session: Session,
-    *,
+def _matching(
     text: str | None = None,
     account_id: int | None = None,
     start: date | None = None,
     end: date | None = None,
     uncategorized: bool = False,
     import_id: int | None = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> tuple[list[TransactionRow], int]:
-    """Transactions newest first, with the total count, filtered by:
-
-    - ``text``: in the description, payee or note, ignoring case and Turkish
-      letters; a number, in either number format, also finds the amounts it equals;
-    - ``account_id``: a leg in this account (or a category);
-    - ``start``, ``end``: the dates, inclusive;
-    - ``uncategorized``: a leg in an uncategorized account;
-    - ``import_id``: added by this import.
-    """
+    among: Iterable[Collection[int]] = (),
+):
+    """The transactions :func:`find_transactions` filters by, in no order."""
     from financeproject.ledger.models import ImportLink
 
     stmt = select(Transaction)
@@ -254,6 +243,8 @@ def find_transactions(
         stmt = stmt.where(match)
     if account_id is not None:
         stmt = stmt.where(Transaction.postings.any(Posting.account_id == account_id))
+    for accounts in among:
+        stmt = stmt.where(Transaction.postings.any(Posting.account_id.in_(accounts)))
     if start is not None:
         stmt = stmt.where(Transaction.date >= start)
     if end is not None:
@@ -262,14 +253,57 @@ def find_transactions(
         stmt = stmt.where(Transaction.postings.any(Posting.account.has(Account.path.in_(UNCATEGORIZED))))
     if import_id is not None:
         stmt = stmt.where(Transaction.import_link.has(ImportLink.import_id == import_id))
+    return stmt
+
+
+def find_transactions(
+    session: Session, *, limit: int = 50, offset: int = 0, largest: bool = False, **filters,
+) -> tuple[list[TransactionRow], int]:
+    """Transactions newest first (or the ``largest`` first), with the total count, filtered by:
+
+    - ``text``: in the description, payee or note, ignoring case and Turkish
+      letters; a number, in either number format, also finds the amounts it equals;
+    - ``account_id``: a leg in this account (or a category);
+    - ``among``: for each of these sets of accounts, a leg in one of them;
+    - ``start``, ``end``: the dates, inclusive;
+    - ``uncategorized``: a leg in an uncategorized account;
+    - ``import_id``: added by this import.
+    """
+    stmt = _matching(**filters)
     total = session.scalar(select(func.count()).select_from(stmt.subquery()))
+    order = [Transaction.date.desc(), Transaction.id.desc()]
+    if largest:
+        size = select(func.max(func.abs(cast(Posting.amount, Float)))).where(Posting.transaction_id == Transaction.id)
+        order.insert(0, size.correlate(Transaction).scalar_subquery().desc())
     txs = session.scalars(
         stmt.options(selectinload(Transaction.postings).selectinload(Posting.account), selectinload(Transaction.import_link))
-        .order_by(Transaction.date.desc(), Transaction.id.desc())
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )
     return [_row(tx) for tx in txs], total
+
+
+def movements(session: Session, accounts: Collection[int] | None = None, **filters) -> dict[str, tuple[Decimal, Decimal]]:
+    """What the transactions that :func:`find_transactions` would list add up to: commodity → what left ``accounts`` and
+    what came into them, both positive (default: the asset and liability accounts together, so that a transfer between
+    two of them is neither)."""
+    legs = (
+        select(Posting.transaction_id, Posting.commodity_code, Posting.amount)
+        .where(Posting.transaction_id.in_(_matching(**filters).with_only_columns(Transaction.id)))
+    )
+    if accounts is None:
+        legs = legs.where(Posting.account.has(Account.type.in_(BALANCE_SHEET_TYPES)))
+    else:
+        legs = legs.where(Posting.account_id.in_(accounts))
+    net: dict[tuple[int, str], Decimal] = defaultdict(Decimal)
+    for transaction_id, code, amount in session.execute(legs):
+        net[transaction_id, code] += amount
+    out: dict[str, tuple[Decimal, Decimal]] = {}
+    for (_, code), amount in net.items():
+        left, came = out.get(code, (Decimal(0), Decimal(0)))
+        out[code] = (left - amount, came) if amount < 0 else (left, came + amount)
+    return dict(sorted(out.items()))
 
 
 __all__ = [
@@ -279,6 +313,7 @@ __all__ = [
     "balances_by_account",
     "commodity_totals",
     "find_transactions",
+    "movements",
     "positions_at",
     "positions_over_time",
     "to_position",

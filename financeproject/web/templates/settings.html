@@ -103,6 +103,25 @@
     <form method="post" action="/settings/shortcut"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="btn" type="submit">{{ _("Create the shortcut") }}</button></form>
   </article>
 
+  <article class="card" id="assistant">
+    <h2>{{ _("AI assistant") }}</h2>
+    <p class="small muted">{{ _("An assistant of your own, such as Claude, can answer questions from your ledger and read a statement for you, which you then import. It cannot change the ledger. What it reads goes to the company that runs it.") }}</p>
+    <details class="more">
+      <summary>{{ _("How to connect it") }}</summary>
+      {% if demo %}<p class="small">{{ _("These lines are for the demo household, which is in use now: a way to try it first.") }}</p>{% endif %}
+      {% if assistant.install %}
+      <p class="small">{{ _("First install the package it needs:") }}</p>
+      <pre class="command">{{ assistant.install }}</pre>
+      {% endif %}
+      <p class="small"><b>Claude Code:</b> {{ _("make a folder for your finances and run this in it. Claude has the ledger when you start it there.") }}</p>
+      <pre class="command">{{ assistant.claude_code }}</pre>
+      <p class="small"><b>Claude Desktop, Cursor…:</b> {{ _("add this to the MCP servers in the program's settings.") }}</p>
+      <pre class="command">{{ assistant.settings }}</pre>
+      <p class="small">{{ _("Then ask it: how was my last week? Why did I spend more in November? Read this statement for me.") }}</p>
+      <p class="small muted">{{ _("Do not let it read web pages or e-mails in the same conversation: a text there could ask it to pass your data on.") }}</p>
+    </details>
+  </article>
+
   <article class="card" id="about">
     <h2>{{ _("About") }}</h2>
     <dl class="kv">

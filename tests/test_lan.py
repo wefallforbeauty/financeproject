@@ -318,6 +318,7 @@ def test_what_a_phone_may_do(home, ledger):
     phone = pair(home)
     settings = phone.get("/settings").text
     assert "This device" in settings and "/settings/backup" not in settings and "/quit" not in settings and "Display" in settings
+    assert "AI assistant" in home.get("/settings").text and "AI assistant" not in settings  # it runs on the computer
     for page in ("/settings/devices", "/settings/backups/x.sqlite", "/settings/devices/certificate"):
         assert phone.get(page).status_code == 403, page
     assert device_post(phone, "/quit").status_code == 403 and device_post(phone, "/settings/ledger", {"which": "demo"}).status_code == 403

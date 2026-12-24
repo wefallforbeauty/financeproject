@@ -52,4 +52,5 @@ def read_statement(path: Path, bank: str | None = None) -> Statement:
         if template.INPUT == kind and template.sniff(data):
             return template.parse(data, file_format)
     names = ", ".join(f"{t.NAME} ({t.KEY})" for t in TEMPLATES.values() if t.INPUT == kind)
-    raise FinanceError(f"{Path(path).name} does not look like a statement of a known bank ({names}).")
+    hint = " An AI assistant of yours can read it for you: finance mcp --setup" if kind == "pdf" else ""
+    raise FinanceError(f"{Path(path).name} does not look like a statement of a known bank ({names}).{hint}")

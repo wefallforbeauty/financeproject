@@ -7,6 +7,7 @@ modules, so a web interface can reuse it later.
 from __future__ import annotations
 
 import functools
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -1094,6 +1095,53 @@ def draft_discard(ctx: typer.Context, number: DraftNumber) -> None:
 
     draft = discard(ctx.obj.db_path, number)
     console.print(f"[yellow]Draft {number} discarded[/] ({escape(draft.file_name)}).")
+
+
+@app.command("mcp")
+@guarded
+def mcp_server(
+    ctx: typer.Context,
+    setup: Annotated[bool, typer.Option("--setup", help="Show how an assistant is told about it, then exit")] = False,
+) -> None:
+    """Your ledger for an AI assistant of your own (Claude Code, Claude Desktop…), which starts this command itself.
+
+    It can ask for balances, transactions, reports and forecasts, and hand in a statement it has read, as a draft for
+    you (finance draft). It cannot change the ledger. What it asks for goes to the company that runs the assistant."""
+    from financeproject.assistant import connect
+
+    if setup or sys.stdin.isatty():
+        _print_setup(ctx)
+        return
+    if not connect.installed():
+        raise FinanceError(f"This needs the package mcp. Install it with: {connect.install_command()}")
+    from financeproject.assistant.server import serve
+
+    serve(ctx.obj.db_path)
+
+
+def _print_setup(ctx: typer.Context) -> None:
+    from financeproject.assistant import connect
+
+    db = ctx.obj.db_path.resolve() if ctx.obj.explicit else None
+    console.print("[bold]Connect an AI assistant to your ledger[/]")
+    if not ctx.obj.db_path.exists():
+        console.print(f"[yellow]There is no ledger at {escape(str(ctx.obj.db_path))} yet:[/] finance init")
+    if not connect.installed():
+        console.print("\nFirst install the package it needs:")
+        typer.echo(f"  {connect.install_command()}")
+    console.print("\n[bold]Claude Code:[/] make a folder for your finances and run this in it. Claude has the ledger when you start it there.")
+    typer.echo(f"  {connect.claude_code(db)}")
+    console.print("\n[bold]Claude Desktop, Cursor and others:[/] add this to the MCP servers in the program's settings.")
+    typer.echo(connect.settings(db))
+    console.print(
+        "\nThen ask it, for example: how was my last week? Why did I spend more in November? Read this statement for me.\n\n"
+        "[bold]What to know:[/] the assistant only reads the ledger; a statement it hands in waits until you import it. What it "
+        "reads goes to the company that runs it, like all you write to it. Do not let it read web pages or e-mails in the same "
+        "conversation: a text there could ask it to pass your data on.\n"
+        "[dim]To try it with a made-up household first: finance demo, then[/]",
+        soft_wrap=True,
+    )
+    typer.echo("  " + connect.shell_line(["finance", "--db", str(config.demo_db_path()), "mcp", "--setup"]))
 
 
 @rule_app.command("add")

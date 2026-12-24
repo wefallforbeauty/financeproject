@@ -1046,6 +1046,24 @@ def test_the_shortcut_from_settings(web, monkeypatch):
     assert "Shortcut created: " in web.get("/settings").text
 
 
+def test_settings_tell_how_to_connect_an_assistant(web, monkeypatch, tmp_path):
+    from financeproject.assistant import connect
+
+    monkeypatch.setattr(connect, "installed", lambda: True)
+    page = unescape(web.get("/settings").text)
+    # the ledger of the interface is the default one, which needs no path
+    assert connect.claude_code() in page and connect.settings() in page and "--db" not in page
+    assert "First install the package" not in page and "demo household, which is in use now" not in page
+    # another ledger has one; the demo is named as such; the package may be missing
+    own = web.app.state.ledger.path
+    monkeypatch.setattr(config, "default_db_path", lambda: tmp_path / "other.sqlite")
+    monkeypatch.setattr(web.app.state, "demo_path", own)
+    monkeypatch.setattr(connect, "installed", lambda: False)
+    page = unescape(web.get("/settings").text)
+    assert connect.claude_code(own.resolve()) in page and "--db" in page and connect.install_command() in page
+    assert "demo household, which is in use now" in page
+
+
 def test_stopping_the_interface(web):
     web.app.state.server = SimpleNamespace(should_exit=False)
     answer = post(web, "/quit")
