@@ -1,5 +1,101 @@
 # Update log
 
+## 10 (2026-12-25)
+
+Pull request #17. Version 10 puts a week or a month in short, and opens the
+ledger to an AI assistant you already have: it can ask but not change, and it
+can read a statement that no template knows into a draft, which is checked
+before you import it. The program itself calls no AI service, and everything
+else in it works without one.
+
+### A week or a month in short (`finance week`, `finance month`, Reports)
+
+- **Against an average one:** the spending next to the average of the weeks or
+  months before (a year of them at most) in the same prices, in how many of
+  them less was spent, and the categories that made the difference, with who
+  was paid. The differences of the categories add up to the whole one.
+- **Regular and everyday:** a week is compared by its everyday spending, for
+  the rent falls into one week of the month; a month by all of its spending.
+- **The rest at a glance:** what was expected and is not in the ledger, what
+  stands out, budgets that are tight or over, what the next 7 or 30 days bring,
+  the lowest the cash is likely to get, what cash and net worth did, and
+  accounts whose statements end before the days do.
+- **Any past week or month** (`finance week 2026-09-23`) is told from what the
+  ledger held by its end, so it reads the same whenever it is looked at.
+
+### Statements read by an assistant (`finance draft`, Import)
+
+- **A draft first:** what an assistant reads from a PDF or a photo waits, in a
+  file only you can read, until you import it like any other file (preview,
+  categories, a backup, undo) or discard it. A statement handed in again is a
+  new draft with a new number: what you looked at is what you import.
+- **Held against the bank's figures:** the amounts must lead from one printed
+  balance to the next and add up to the printed totals. Lines that do not are
+  refused, with the place, and the assistant reads it again; if the statement
+  is printed so, you see what is missing and where.
+- **Held against the PDF's own text:** every amount and balance must be in it,
+  the date and the description where this document has those of its amounts.
+  The lines to compare with the statement are marked, and rows that are none of
+  the lines are listed.
+- **Booked once:** a movement read by an assistant and one from the bank's own
+  file are matched by account, day and amount.
+- **Cards:** balances are shown as a debt, as they are printed; an installment
+  printed with the day of its purchase goes to the month it is billed in, and
+  finds its purchase; the balance check leaves out what is not billed yet.
+
+### The ledger for an AI assistant (`finance mcp`)
+
+- **Eighteen tools that read,** over the Model Context Protocol (Claude Code,
+  Claude Desktop, Cursor and others): the overview, accounts, transactions, the
+  reports, forecasts, scenarios, budgets, goals, debts and investments. Sums,
+  averages and differences are worked out by the program.
+- **For reading only:** the ledger is opened so at every call. The one thing
+  the assistant can hand in is a draft. Nothing listens on the network, and
+  nothing of what is asked is logged.
+- **Three ready requests:** my week, why did this month change, read a
+  statement for me.
+- **`finance mcp --setup`** and Settings → AI assistant show the lines that
+  connect a program, also to the demo household. The package it needs is an
+  extra: `pip install -e ".[mcp]"`.
+
+### In the interface
+
+- Reports opens on **the summary**, with the lists behind it folded; the
+  overview links to the last week, and tells when a draft waits. The Import
+  page lists the drafts. Settings has a card for the assistant. Turkish
+  translations for every new text (116).
+
+### The method
+
+- METHOD §39 (a week or a month in short), §40 (a statement read by an
+  assistant) and §41 (the ledger for an assistant), with 5 new references.
+- `tests/summary_bench.py`: in made-up households that go on as before, weeks
+  and months take every place among the earlier ones as often as chance would
+  have it, once earlier spending is in the same prices.
+- `tests/reading_bench.py`: mistakes planted in the reading of made-up
+  statements, and which of them the checks find.
+- A handful of trials with a real assistant on made-up data: what they showed,
+  and what was changed for it, is in METHOD §40.5 and §41.5.
+
+### Also
+
+- A what-if that names an income the ledger does not have is an error, with the
+  names there are; it was ignored before.
+- The error for a PDF no template knows says that an assistant can read it.
+
+### Tests
+
+- 774 tests (649 before). New: differences that add up for any spending; weeks
+  and months worked out by hand, one that is not over, a ledger that stops
+  early, a past week read again months later; amounts against balances and
+  totals, misread balances told from misread amounts; dates and amounts in rows
+  of text in both ways of writing; the figures looked up in PDFs; drafts
+  refused, marked, kept, replaced, imported once, and discarded; planted
+  mistakes of twelve kinds; the tools against the reports they come from and a
+  small household worked out by hand, on an empty ledger, and without a way to
+  write; the server as a client sees it, over a process of its own; the new
+  pages in English and Turkish.
+
 ## 09 (2026-12-22)
 
 Pull request #16. Version 09 turns to the household's own prices and plans: its
